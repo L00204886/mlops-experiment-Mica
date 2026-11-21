@@ -44,7 +44,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: donegal-mica-api
-          image: eamonfoy/donegal-mica-api:latest
+          image: l00204886/donegal-mica-api:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

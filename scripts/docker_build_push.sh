@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-IMAGE_NAME="${IMAGE_NAME:-eamonfoy/donegal-mica-api}"
+IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
 
 bash scripts/ensure_artifacts.sh

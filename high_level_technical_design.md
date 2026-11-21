@@ -13,7 +13,7 @@ The platform implements a decoupled, reproducible MLOps pipeline for predicting 
 (artifacts/model.onnx + reference_data.csv) -> [GitHub Actions CI]
          |                                             |
          |                                             v  Stage 3: Build & Push
-         |                                  [Docker Hub: eamonfoy/donegal-mica-api]
+         |                                  [Docker Hub: l00204886/donegal-mica-api]
          |                                             |
          |                                             v  Update Manifest Tag
          |                                  [Git Repo: k8s/base/deployment.yaml]

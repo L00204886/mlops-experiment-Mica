@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-IMAGE_NAME="${IMAGE_NAME:-eamonfoy/donegal-mica-api}"
+IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
 SHORT_SHA="${SHORT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo "${IMAGE_TAG:0:7}")}"
 COMMIT_AND_PUSH="${COMMIT_AND_PUSH:-true}"

@@ -6,7 +6,7 @@
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
-IMAGE_NAME="${IMAGE_NAME:-eamonfoy/donegal-mica-api}"
+IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
 IMAGE_TAG="${IMAGE_TAG:-latest}"
 INSTALL_ARGOCD="${INSTALL_ARGOCD:-false}"
 INGRESS_NGINX_MANIFEST="https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml"

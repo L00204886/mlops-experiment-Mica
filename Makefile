@@ -9,7 +9,7 @@ PIP ?= $(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; 
 PYTEST ?= $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
 GUNICORN ?= $(shell if [ -x .venv/bin/gunicorn ]; then echo .venv/bin/gunicorn; else echo gunicorn; fi)
 
-IMAGE_NAME ?= eamonfoy/donegal-mica-api
+IMAGE_NAME ?= l00204886/donegal-mica-api
 IMAGE_TAG ?= $(shell git rev-parse HEAD 2>/dev/null || echo latest)
 PORT ?= 5050
 

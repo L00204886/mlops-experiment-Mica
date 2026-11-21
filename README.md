@@ -18,7 +18,7 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 (artifacts/model.onnx + reference_data.csv) -> [GitHub Actions CI/CD]
          |                                             |
          |                                             v  Stage 3: Build & Push
-         |                                  [Docker Hub: eamonfoy/donegal-mica-api]
+         |                                  [Docker Hub: l00204886/donegal-mica-api]
          |                                             |
          |                                             v  GitOps Manifest Promotion
          |                                  [Git Repo: k8s/base/deployment.yaml]
@@ -36,7 +36,7 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 
 - **CSV-Only Storage (No Databases):** All pipeline stages use deterministic CSV files (`data/raw/mica_houses.csv`, `data/processed/clean_mica.csv`, `artifacts/reference_data.csv`, and `data/inference_logs.csv`).
 - **Strict Target Leakage Prevention:** `latent_exposure` (representing unobservable core-sample mineralogical mica content) is used to synthesize realistic ground-truth risk scores (`mica_risk_score`), and `house_id` is a record identifier. Both **`house_id` and `latent_exposure` are explicitly dropped** in `src/clean_preprocess.py` and verified absent by Pandera and `pytest`.
-- **Model-Baked ONNX Container Pattern:** Rather than fetching pickle models over the network at pod startup (which creates cold-start latency and runtime failure points in local KinD clusters), the trained `RandomForestRegressor` is exported to **ONNX** (`artifacts/model.onnx`) and baked directly into the immutable Docker image (`eamonfoy/donegal-mica-api:<git-sha>`) alongside `artifacts/reference_data.csv`.
+- **Model-Baked ONNX Container Pattern:** Rather than fetching pickle models over the network at pod startup (which creates cold-start latency and runtime failure points in local KinD clusters), the trained `RandomForestRegressor` is exported to **ONNX** (`artifacts/model.onnx`) and baked directly into the immutable Docker image (`l00204886/donegal-mica-api:<git-sha>`) alongside `artifacts/reference_data.csv`.
 - **Canary Inference Readiness Probe (`GET /health/deep`):** Beyond a basic `/health` liveness endpoint, Kubernetes readiness probes call `/health/deep`, which verifies the ONNX Runtime session and executes a live synthetic canary prediction (`year_built=2004`, high-risk profile), asserting a finite score in `[0.0, 10.0]` and measuring canary latency in milliseconds.
 
 ---
