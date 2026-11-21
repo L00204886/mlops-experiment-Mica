@@ -1,0 +1,59 @@
+name: "3 - Build Model-Baked Container & GitOps Promotion"
+
+on:
+  workflow_run:
+    workflows:
+      - "2 - Model Training, MLflow Lineage & ONNX Export"
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-and-promote:
+    name: "Build ONNX Container & Promote via Kustomize GitOps"
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+
+    steps:
+      - name: Checkout Repository (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Download ONNX Model & Reference Baseline from Stage 2
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: mica-onnx-model-artifacts
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Install Dependencies (if fallback build needed)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: make install
+
+      - name: Stage 3A - Build & Push Model-Baked Container
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: make docker-build-push
+
+      - name: Stage 3B - Update Kustomize Tag & Commit GitOps Promotion
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: make gitops-promote

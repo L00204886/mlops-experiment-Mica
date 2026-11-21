@@ -1,0 +1,18 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: donegal-mica-mlops
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # Flask ONNX API & UI (NodePort 30080 -> localhost:8080)
+      - containerPort: 30080
+        hostPort: 8080
+        protocol: TCP
+      # ArgoCD UI / Server (NodePort 30443 -> localhost:8443)
+      - containerPort: 30443
+        hostPort: 8443
+        protocol: TCP
+      # MLflow / Grafana Dashboard (NodePort 30300 -> localhost:3000)
+      - containerPort: 30300
+        hostPort: 3000
+        protocol: TCP

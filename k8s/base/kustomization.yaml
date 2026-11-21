@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/name: donegal-mica-api
+      app.kubernetes.io/part-of: donegal-mica-mlops
+      app.kubernetes.io/managed-by: kustomize
+
+resources:
+  - deployment.yaml
+  - service.yaml
+
+images:
+  - name: eamonfoy/donegal-mica-api
+    newName: eamonfoy/donegal-mica-api
+    newTag: latest

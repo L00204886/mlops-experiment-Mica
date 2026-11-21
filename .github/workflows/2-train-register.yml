@@ -1,0 +1,60 @@
+name: "2 - Model Training, MLflow Lineage & ONNX Export"
+
+on:
+  workflow_run:
+    workflows:
+      - "1 - Data Ingestion, Cleaning & Pandera Validation"
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      trigger_reason:
+        description: "Reason for training run (e.g., manual or drift-retrain)"
+        required: false
+        default: "manual_or_drift_trigger"
+
+jobs:
+  train-and-register:
+    name: "Train RandomForest, Enforce R2 Gate & Export ONNX via Makefile"
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: make install
+
+      - name: Download Cleaned Dataset from Upstream Workflow (if workflow_run)
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: cleaned-mica-dataset
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Stage 2 - Train Model, Log MLflow Lineage, Enforce R2 >= 0.80 & Export ONNX
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI || './mlruns' }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: make train
+
+      - name: Upload ONNX Model, Reference Baseline & MLflow Runs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mica-onnx-model-artifacts
+          path: |
+            artifacts/model.onnx
+            artifacts/reference_data.csv
+            mlruns/
+          retention-days: 30
