@@ -33,6 +33,7 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 ```
 
 ### Key Architectural Decisions
+
 - **CSV-Only Storage (No Databases):** All pipeline stages use deterministic CSV files (`data/raw/mica_houses.csv`, `data/processed/clean_mica.csv`, `artifacts/reference_data.csv`, and `data/inference_logs.csv`).
 - **Strict Target Leakage Prevention:** `latent_exposure` (representing unobservable core-sample mineralogical mica content) is used to synthesize realistic ground-truth risk scores (`mica_risk_score`), and `house_id` is a record identifier. Both **`house_id` and `latent_exposure` are explicitly dropped** in `src/clean_preprocess.py` and verified absent by Pandera and `pytest`.
 - **Model-Baked ONNX Container Pattern:** Rather than fetching pickle models over the network at pod startup (which creates cold-start latency and runtime failure points in local KinD clusters), the trained `RandomForestRegressor` is exported to **ONNX** (`artifacts/model.onnx`) and baked directly into the immutable Docker image (`eamonfoy/donegal-mica-api:<git-sha>`) alongside `artifacts/reference_data.csv`.
@@ -123,9 +124,11 @@ make all
 ```
 
 ### Launch the Flask + ONNX UI Locally
+
 ```bash
 make serve
 ```
+
 Open **http://localhost:5050** in your browser to test the 4 one-click Donegal property presets (*2004 Buncrana High-Risk*, *2012 Letterkenny Moderate-Risk*, *1978 Donegal Town Safe Baseline*, *2023 Post-Regulation New Build*) and click **"Run Advanced Health Check (`/health/deep`)"**.
 
 ---
@@ -133,11 +136,13 @@ Open **http://localhost:5050** in your browser to test the 4 one-click Donegal p
 ## 4. Docker, Kustomize, KinD Kubernetes & ArgoCD Deployment
 
 ### Validate Rendered Kustomize Manifests
+
 ```bash
 make kustomize-build
 ```
 
 ### Build Model-Baked Docker Container & Deploy to KinD via Kustomize
+
 ```bash
 # 1. Build (and optionally push) the Model-Baked ONNX Docker image
 make docker-build-push
@@ -145,25 +150,7 @@ make docker-build-push
 # 2. Create the KinD cluster, load the image, and apply Kustomize overlays (`kubectl apply -k k8s/overlays/kind`)
 make kind-deploy
 ```
+
 Once deployed in KinD, the Flask UI and API are accessible at **http://localhost:8080** (`NodePort 30080`).
 
 ---
-
-## 5. Video Presentation Walkthrough Guide (Rubric Checklist)
-
-Use this sequence during your live, unscripted camera demonstration to cover every marking requirement in [assignment-brief.md](file:///Users/eamonfoy/Documents/ATU/bigdata-architecture/mlops-experiment-Mica/assignment/assignment-brief.md):
-
-1. **Use Case & Data Pipeline (`src/generate_data.py` & `src/clean_preprocess.py`):**
-   - Explain the 6 input features (`year_built`, `supplier_risk`, `distance_to_risk_zone_km`, `rainfall_index`, `distance_to_coast_km`, `crack_severity`) and target `mica_risk_score` (`0`–`10`).
-   - Show how `generate_data.py` injects 15 `NaN` rainfall rows, 10 `-1.0` crack severity rows, and 5 duplicates.
-   - Show how `clean_preprocess.py` deduplicates, imputes medians, **drops `house_id` and `latent_exposure`** to prevent target leakage, validates the `CLEAN_MICA_SCHEMA` Pandera contract, and prints a SHA-256 dataset hash.
-2. **Model Summary & MLflow Lineage (`src/train.py`):**
-   - Mention the model type (`RandomForestRegressor`, `n_estimators=200`, `max_depth=12`), inputs (6 float features), output (`mica_risk_score` `0.0`–`10.0`), and the `R2 >= 0.80` quality gate (`R2 ~ 0.96`).
-   - Show how `train.py` logs parameters, metrics (`RMSE`, `MAE`, `R2`), and the dataset SHA-256 tag to MLflow, then exports `artifacts/model.onnx` and `artifacts/reference_data.csv`.
-3. **Flask API, UI & Canary Health (`src/app.py` & `src/templates/index.html`):**
-   - Walk through `src/app.py`: explain how `onnxruntime.InferenceSession` loads `artifacts/model.onnx` once, how `/predict` validates bounds, logs to `data/inference_logs.csv`, and increments Prometheus counters, and how `/health/deep` runs a live canary prediction.
-   - Demonstrate the live UI in the browser using the 4 Donegal preset buttons and `/health/deep` button.
-4. **GitHub Actions CI/CD & CT Workflows (`.github/workflows/`):**
-   - Walk through each of the 4 YAML files (`1-ingest-clean.yml`, `2-train-register.yml`, `3-build-deploy.yml`, `4-drift-retrain.yml`) and `src/drift_monitor.py` (Evidently drift report + exit code / `$GITHUB_OUTPUT` flag triggering `gh workflow run 2-train-register.yml`).
-5. **Deployment Architecture (`Dockerfile`, `kind-config.yaml`, `k8s/`):**
-   - Explain the multi-stage **Model-Baked ONNX Container** in `Dockerfile`, the Kubernetes `Deployment` liveness (`/health`) and readiness (`/health/deep`) probes, the `NodePort` service mapping (`30080 -> 8080`), and ArgoCD GitOps reconciliation (`k8s/argocd-app.yaml`).
