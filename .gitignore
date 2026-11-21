@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# MLflow & Local Runtime Logs
+mlruns/
+mlartifacts/
+data/inference_logs.csv
+artifacts/drift_report.html
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
