@@ -15,10 +15,10 @@ PORT ?= 5050
 
 .PHONY: help install generate-data clean-data ingest-clean test train ensure-artifacts \
         drift-check drift-retrain docker-build-push gitops-promote kustomize-build \
-        kind-deploy serve all
+        kind-deploy k8s-status k8s-info argocd-info serve all
 
 help: ## Show available MLOps pipeline targets
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 install: ## Install Python dependencies from requirements.txt
 	$(PYTHON) -m pip install --upgrade pip
@@ -58,6 +58,15 @@ kustomize-build: ## Render and validate Kubernetes manifests via Kustomize overl
 
 kind-deploy: ## Deploy Model-Baked container & Kustomize manifests to local KinD Kubernetes cluster
 	IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_deploy.sh
+
+k8s-status: ## Check live Kubernetes node, deployment, pod, ingress, and canary health status + URLs/credentials
+	bash scripts/k8s_status.sh all
+
+k8s-info: ## Show URLs and credentials for Flask App (NGINX Ingress), ArgoCD, MLflow, and MinIO
+	bash scripts/k8s_status.sh info
+
+argocd-info: ## Ensure ArgoCD is running, forward https://localhost:8444, and print admin credentials
+	bash scripts/k8s_status.sh info
 
 serve: ## Run the Flask + ONNX Runtime API & UI locally via Gunicorn
 	$(GUNICORN) --bind 0.0.0.0:$(PORT) --workers 2 src.app:app

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Deploy the Model-Baked ONNX Flask Container, NGINX Ingress Controller,
-# Kustomize overlays, and optional MinIO/MLflow + ArgoCD stack into a
-# multi-node (1 control-plane + 2 serving workers) KinD Kubernetes cluster.
+# Kustomize overlays, and MinIO/MLflow + ArgoCD stack (exposed via NGINX Ingress)
+# into a multi-node (1 control-plane + 2 serving workers) KinD Kubernetes cluster.
 
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
 IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
 IMAGE_TAG="${IMAGE_TAG:-latest}"
-INSTALL_ARGOCD="${INSTALL_ARGOCD:-false}"
+INSTALL_ARGOCD="${INSTALL_ARGOCD:-true}"
 INGRESS_NGINX_MANIFEST="https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml"
 
 # Ensure a 3-node (1 control-plane + 2 workers) KinD cluster exists
@@ -52,7 +52,6 @@ if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
   fi
 fi
 
-# Also tag whatever Kustomize currently references in k8s/overlays/kind/kustomization.yaml
 KUSTOMIZE_TAG=$(grep -E 'newTag:' k8s/overlays/kind/kustomization.yaml | head -n 1 | awk '{print $2}' | tr -d '"' || true)
 if [[ -n "${KUSTOMIZE_TAG}" ]] && [[ "${KUSTOMIZE_TAG}" != "${IMAGE_TAG}" ]]; then
   docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${KUSTOMIZE_TAG}"
@@ -69,9 +68,14 @@ kubectl apply -k k8s/infra
 kubectl apply -k k8s/overlays/kind
 
 if [[ "${INSTALL_ARGOCD}" == "true" ]]; then
-  echo "[kind_deploy] Installing ArgoCD and registering k8s/argocd-app.yaml..."
+  echo "[kind_deploy] Installing/verifying ArgoCD and exposing via NGINX Ingress (argocd.localtest.me:8080)..."
   kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
-  kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+  kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+  # Configure argocd-server to run in insecure mode behind NGINX Ingress HTTP/HTTPS proxy
+  kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
+  kubectl rollout restart deployment/argocd-server -n argocd >/dev/null
+  kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
+  kubectl apply -f k8s/infra/argocd-ingress.yaml
   kubectl apply -f k8s/argocd-app.yaml
 fi
 
@@ -86,4 +90,4 @@ for i in {1..15}; do
   fi
   sleep 2
 done
-echo "[kind_deploy] Multi-node Ingress deployment ready at http://localhost:8080 and http://mica.localtest.me:8080"
+echo "[kind_deploy] Multi-node Ingress deployment ready at http://localhost:8080, http://mica.localtest.me:8080, and http://argocd.localtest.me:8080"

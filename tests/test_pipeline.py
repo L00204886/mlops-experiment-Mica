@@ -248,6 +248,7 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
     expected_kustomize = [
         "k8s/base/kustomization.yaml",
         "k8s/base/ingress.yaml",
+        "k8s/infra/argocd-ingress.yaml",
         "k8s/overlays/kind/kustomization.yaml",
         "k8s/infra/kustomization.yaml",
     ]
