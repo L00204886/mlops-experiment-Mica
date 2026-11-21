@@ -1,0 +1,44 @@
+name: "1 - Data Ingestion, Cleaning & Pandera Validation"
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  ingest-and-clean:
+    name: "Generate, Clean, Validate & Test via Makefile"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: make install
+
+      - name: Stage 1 - Generate Raw CSV, Clean Leakage & Validate Pandera Contract
+        run: make ingest-clean
+
+      - name: Run End-to-End Pytest Verification Suite
+        run: make test
+
+      - name: Publish Cleaned Dataset Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cleaned-mica-dataset
+          path: |
+            data/raw/mica_houses.csv
+            data/processed/clean_mica.csv
+          retention-days: 14

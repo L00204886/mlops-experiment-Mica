@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Donegal Mica Risk Assessment Platform | ONNX MLOps</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
+          <h1 class="text-xl font-bold tracking-tight text-white">Donegal Mica Structural Risk Platform</h1>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">
+          Model-Baked ONNX Runtime Serving &bull; Pandera Data Contracts &bull; MLflow Lineage &bull; Evidently Drift Monitoring
+        </p>
+      </div>
+      <div class="flex items-center gap-3">
+        <a href="/metrics" target="_blank"
+           class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+          Prometheus <code>/metrics</code>
+        </a>
+        <button id="deepHealthBtn" onclick="runDeepHealthCheck()"
+                class="text-xs px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow transition">
+          Run Advanced Health Check (<code>/health/deep</code>)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-6 py-8 space-y-8">
+    <!-- Preset Donegal Scenarios -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+            One-Click Donegal Property Scenarios
+          </h2>
+          <p class="text-xs text-slate-400">
+            Select a historical Donegal housing profile to populate structural parameters and trigger live ONNX inference.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <button onclick="applyPreset(2004, 0.92, 4.5, 0.88, 2.0, 8.5, '2004 Buncrana High-Risk')"
+                class="text-left p-4 rounded-xl bg-red-950/40 hover:bg-red-900/50 border border-red-800/60 transition group">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-red-400 uppercase">High-Risk Peak Era</span>
+            <span class="text-xs px-2 py-0.5 rounded bg-red-900/70 text-red-200">2004</span>
+          </div>
+          <p class="font-semibold text-sm text-white mt-1.5 group-hover:text-red-200">2004 Buncrana High-Risk</p>
+          <p class="text-xs text-slate-400 mt-1">Inishowen coastal boom build, high quarry supplier risk &amp; severe cracking.</p>
+        </button>
+
+        <button onclick="applyPreset(2012, 0.45, 28.0, 0.65, 18.0, 4.2, '2012 Letterkenny Moderate-Risk')"
+                class="text-left p-4 rounded-xl bg-amber-950/40 hover:bg-amber-900/50 border border-amber-800/60 transition group">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-amber-400 uppercase">Moderate Exposure</span>
+            <span class="text-xs px-2 py-0.5 rounded bg-amber-900/70 text-amber-200">2012</span>
+          </div>
+          <p class="font-semibold text-sm text-white mt-1.5 group-hover:text-amber-200">2012 Letterkenny Moderate-Risk</p>
+          <p class="text-xs text-slate-400 mt-1">Inland transitional era property with moderate supplier exposure &amp; hairline cracking.</p>
+        </button>
+
+        <button onclick="applyPreset(1978, 0.05, 62.0, 0.55, 12.0, 0.8, '1978 Donegal Town Safe Baseline')"
+                class="text-left p-4 rounded-xl bg-emerald-950/40 hover:bg-emerald-900/50 border border-emerald-800/60 transition group">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-emerald-400 uppercase">Pre-Mica Baseline</span>
+            <span class="text-xs px-2 py-0.5 rounded bg-emerald-900/70 text-emerald-200">1978</span>
+          </div>
+          <p class="font-semibold text-sm text-white mt-1.5 group-hover:text-emerald-200">1978 Donegal Town Safe Baseline</p>
+          <p class="text-xs text-slate-400 mt-1">Pre-1985 traditional blockwork far from affected quarry zones.</p>
+        </button>
+
+        <button onclick="applyPreset(2023, 0.08, 15.0, 0.72, 8.0, 0.3, '2023 Post-Regulation New Build')"
+                class="text-left p-4 rounded-xl bg-sky-950/40 hover:bg-sky-900/50 border border-sky-800/60 transition group">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-sky-400 uppercase">Modern Regulated</span>
+            <span class="text-xs px-2 py-0.5 rounded bg-sky-900/70 text-sky-200">2023</span>
+          </div>
+          <p class="font-semibold text-sm text-white mt-1.5 group-hover:text-sky-200">2023 Post-Regulation New Build</p>
+          <p class="text-xs text-slate-400 mt-1">Constructed under strict IS 465 / post-2020 aggregate compliance standards.</p>
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Grid: Feature Controls + Prediction Output -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+      <!-- Left: Feature Sliders -->
+      <section class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-5">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h2 class="text-base font-semibold text-white">Structural &amp; Environmental Features</h2>
+          <span id="activePresetLabel" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">
+            Custom / Ready
+          </span>
+        </div>
+
+        <form id="predictForm" onsubmit="handleFormSubmit(event)" class="space-y-4">
+          <!-- 1. year_built -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="year_built" class="font-medium text-slate-300">Year Built (<code>year_built</code>)</label>
+              <span id="year_built_val" class="font-mono text-indigo-400 font-semibold">2004</span>
+            </div>
+            <input id="year_built" type="range" min="1970" max="2024" step="1" value="2004"
+                   oninput="syncVal('year_built')"
+                   class="w-full accent-indigo-500 cursor-pointer" />
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>1970 (Pre-Mica)</span><span>2004 (Peak Era)</span><span>2024 (Regulated)</span>
+            </div>
+          </div>
+
+          <!-- 2. supplier_risk -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="supplier_risk" class="font-medium text-slate-300">Supplier Risk Index (<code>supplier_risk</code>)</label>
+              <span id="supplier_risk_val" class="font-mono text-indigo-400 font-semibold">0.92</span>
+            </div>
+            <input id="supplier_risk" type="range" min="0" max="1" step="0.01" value="0.92"
+                   oninput="syncVal('supplier_risk')"
+                   class="w-full accent-indigo-500 cursor-pointer" />
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>0.00 (Certified Low-Mica)</span><span>1.00 (High-Risk Quarry Batch)</span>
+            </div>
+          </div>
+
+          <!-- 3. distance_to_risk_zone_km -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="distance_to_risk_zone_km" class="font-medium text-slate-300">Distance to Risk Zone (<code>distance_to_risk_zone_km</code>)</label>
+              <span id="distance_to_risk_zone_km_val" class="font-mono text-indigo-400 font-semibold">4.5 km</span>
+            </div>
+            <input id="distance_to_risk_zone_km" type="range" min="0" max="80" step="0.5" value="4.5"
+                   oninput="syncVal('distance_to_risk_zone_km', ' km')"
+                   class="w-full accent-indigo-500 cursor-pointer" />
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>0 km (Epicentre)</span><span>40 km</span><span>80 km</span>
+            </div>
+          </div>
+
+          <!-- 4. rainfall_index -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="rainfall_index" class="font-medium text-slate-300">Atlantic Rainfall Exposure Index (<code>rainfall_index</code>)</label>
+              <span id="rainfall_index_val" class="font-mono text-indigo-400 font-semibold">0.88</span>
+            </div>
+            <input id="rainfall_index" type="range" min="0" max="1" step="0.01" value="0.88"
+                   oninput="syncVal('rainfall_index')"
+                   class="w-full accent-indigo-500 cursor-pointer" />
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>0.00 (Sheltered)</span><span>1.00 (Severe Freeze-Thaw / Driving Rain)</span>
+            </div>
+          </div>
+
+          <!-- 5. distance_to_coast_km -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="distance_to_coast_km" class="font-medium text-slate-300">Distance to Atlantic Coast (<code>distance_to_coast_km</code>)</label>
+              <span id="distance_to_coast_km_val" class="font-mono text-indigo-400 font-semibold">2.0 km</span>
+            </div>
+            <input id="distance_to_coast_km" type="range" min="0" max="50" step="0.5" value="2.0"
+                   oninput="syncVal('distance_to_coast_km', ' km')"
+                   class="w-full accent-indigo-500 cursor-pointer" />
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>0 km (Coastal Headland)</span><span>25 km</span><span>50 km (Inland)</span>
+            </div>
+          </div>
+
+          <!-- 6. crack_severity -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="crack_severity" class="font-medium text-slate-300">Observed Crack Severity (<code>crack_severity</code>)</label>
+              <span id="crack_severity_val" class="font-mono text-indigo-400 font-semibold">8.5 / 10</span>
+            </div>
+            <input id="crack_severity" type="range" min="0" max="10" step="0.1" value="8.5"
+                   oninput="syncVal('crack_severity', ' / 10')"
+                   class="w-full accent-indigo-500 cursor-pointer" />
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>0.0 (None)</span><span>5.0 (Web Cracking)</span><span>10.0 (Structural Compromise)</span>
+            </div>
+          </div>
+
+          <div class="pt-2">
+            <button type="submit"
+                    class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-lg transition">
+              Run ONNX Mica Risk Prediction (<code>POST /predict</code>)
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Right: Live Prediction & Deep Health Readout -->
+      <section class="lg:col-span-5 space-y-6">
+        <!-- Risk Score Card -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-semibold text-white">ONNX Assessment Result</h2>
+            <span id="tierBadge"
+                  class="text-xs font-bold px-3 py-1 rounded-full bg-slate-800 text-slate-300 uppercase tracking-wide">
+              Awaiting Input
+            </span>
+          </div>
+
+          <div class="flex items-baseline justify-between">
+            <div>
+              <span class="text-xs text-slate-400 block">Predicted Mica Risk Score (0–10)</span>
+              <span id="scoreDisplay" class="text-5xl font-extrabold tracking-tight text-white">--</span>
+              <span class="text-lg text-slate-500">/ 10.0</span>
+            </div>
+            <div class="text-right">
+              <span class="text-xs text-slate-400 block">ONNX Latency</span>
+              <span id="latencyDisplay" class="text-sm font-mono text-emerald-400">-- ms</span>
+            </div>
+          </div>
+
+          <!-- Progress Bar -->
+          <div class="w-full h-3.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="scoreBar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div class="flex justify-between text-[11px] text-slate-400">
+            <span>0.0–3.9: LOW</span>
+            <span>4.0–6.9: MODERATE</span>
+            <span>7.0–10.0: HIGH (Priority)</span>
+          </div>
+
+          <!-- Remediation Priority Banner -->
+          <div id="remediationBox" class="p-4 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-slate-300">
+            Click a Donegal property scenario above or submit the feature sliders to evaluate IS 465 remediation priority.
+          </div>
+        </div>
+
+        <!-- Deep Health Canary Inspector Card -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Canary Pipeline Probe (<code>GET /health/deep</code>)</h3>
+              <p class="text-xs text-slate-400">Executes live synthetic inference through the ONNX Runtime session.</p>
+            </div>
+            <span id="healthStatusBadge" class="text-xs font-mono px-2.5 py-1 rounded bg-slate-800 text-slate-400">
+              Not Checked
+            </span>
+          </div>
+          <pre id="healthJsonOutput"
+               class="text-xs font-mono bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-slate-300 overflow-x-auto max-h-56">Click "Run Advanced Health Check (/health/deep)" to verify the ONNX session and canary prediction.</pre>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    function syncVal(id, suffix = '') {
+      const el = document.getElementById(id);
+      const display = document.getElementById(id + '_val');
+      display.textContent = el.value + suffix;
+    }
+
+    function applyPreset(year, supplier, distRisk, rain, distCoast, crack, label) {
+      document.getElementById('year_built').value = year;
+      syncVal('year_built');
+
+      document.getElementById('supplier_risk').value = supplier;
+      syncVal('supplier_risk');
+
+      document.getElementById('distance_to_risk_zone_km').value = distRisk;
+      syncVal('distance_to_risk_zone_km', ' km');
+
+      document.getElementById('rainfall_index').value = rain;
+      syncVal('rainfall_index');
+
+      document.getElementById('distance_to_coast_km').value = distCoast;
+      syncVal('distance_to_coast_km', ' km');
+
+      document.getElementById('crack_severity').value = crack;
+      syncVal('crack_severity', ' / 10');
+
+      document.getElementById('activePresetLabel').textContent = label;
+      submitPrediction();
+    }
+
+    function handleFormSubmit(event) {
+      event.preventDefault();
+      submitPrediction();
+    }
+
+    async function submitPrediction() {
+      const payload = {
+        year_built: parseFloat(document.getElementById('year_built').value),
+        supplier_risk: parseFloat(document.getElementById('supplier_risk').value),
+        distance_to_risk_zone_km: parseFloat(document.getElementById('distance_to_risk_zone_km').value),
+        rainfall_index: parseFloat(document.getElementById('rainfall_index').value),
+        distance_to_coast_km: parseFloat(document.getElementById('distance_to_coast_km').value),
+        crack_severity: parseFloat(document.getElementById('crack_severity').value),
+      };
+
+      try {
+        const res = await fetch('/predict', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert('Prediction Error: ' + (data.error || JSON.stringify(data)));
+          return;
+        }
+        renderPredictionResult(data);
+      } catch (err) {
+        alert('Failed to call /predict: ' + err);
+      }
+    }
+
+    function renderPredictionResult(data) {
+      const score = data.mica_risk_score;
+      const tier = data.risk_tier;
+      const priority = data.remediation_priority;
+
+      document.getElementById('scoreDisplay').textContent = score.toFixed(2);
+      document.getElementById('latencyDisplay').textContent = (data.latency_ms ?? 0).toFixed(2) + ' ms';
+
+      const pct = Math.max(2, Math.min(100, (score / 10.0) * 100));
+      const bar = document.getElementById('scoreBar');
+      const badge = document.getElementById('tierBadge');
+      const box = document.getElementById('remediationBox');
+
+      bar.style.width = pct + '%';
+
+      if (tier === 'HIGH') {
+        bar.className = 'h-full bg-red-500 transition-all duration-300';
+        badge.className = 'text-xs font-bold px-3 py-1 rounded-full bg-red-900/80 text-red-200 border border-red-700 uppercase tracking-wide';
+        badge.textContent = 'HIGH RISK';
+        box.className = 'p-4 rounded-xl bg-red-950/60 border border-red-800 text-xs text-red-200';
+        box.innerHTML = '<strong>Remediation Priority: TRUE</strong> &mdash; Score &ge; 7.0. Immediate IS 465 engineering core sampling and Defective Concrete Blocks Grant Scheme assessment recommended.';
+      } else if (tier === 'MODERATE') {
+        bar.className = 'h-full bg-amber-500 transition-all duration-300';
+        badge.className = 'text-xs font-bold px-3 py-1 rounded-full bg-amber-900/80 text-amber-200 border border-amber-700 uppercase tracking-wide';
+        badge.textContent = 'MODERATE RISK';
+        box.className = 'p-4 rounded-xl bg-amber-950/60 border border-amber-800 text-xs text-amber-200';
+        box.innerHTML = '<strong>Remediation Priority: FALSE</strong> &mdash; Score 4.0–6.99. Schedule annual structural crack gauge monitoring and moisture ingress inspection.';
+      } else {
+        bar.className = 'h-full bg-emerald-500 transition-all duration-300';
+        badge.className = 'text-xs font-bold px-3 py-1 rounded-full bg-emerald-900/80 text-emerald-200 border border-emerald-700 uppercase tracking-wide';
+        badge.textContent = 'LOW RISK';
+        box.className = 'p-4 rounded-xl bg-emerald-950/60 border border-emerald-800 text-xs text-emerald-200';
+        box.innerHTML = '<strong>Remediation Priority: FALSE</strong> &mdash; Score &lt; 4.0. Property exhibits low defective block risk profile.';
+      }
+    }
+
+    async function runDeepHealthCheck() {
+      const badge = document.getElementById('healthStatusBadge');
+      const output = document.getElementById('healthJsonOutput');
+      badge.textContent = 'Running...';
+      badge.className = 'text-xs font-mono px-2.5 py-1 rounded bg-indigo-900 text-indigo-200';
+
+      try {
+        const res = await fetch('/health/deep');
+        const data = await res.json();
+        output.textContent = JSON.stringify(data, null, 2);
+
+        if (res.ok && data.status === 'healthy') {
+          badge.textContent = '200 OK (HEALTHY)';
+          badge.className = 'text-xs font-mono px-2.5 py-1 rounded bg-emerald-900/80 text-emerald-200 border border-emerald-700';
+        } else {
+          badge.textContent = res.status + ' UNHEALTHY';
+          badge.className = 'text-xs font-mono px-2.5 py-1 rounded bg-red-900/80 text-red-200 border border-red-700';
+        }
+      } catch (err) {
+        badge.textContent = 'ERROR';
+        badge.className = 'text-xs font-mono px-2.5 py-1 rounded bg-red-900/80 text-red-200';
+        output.textContent = 'Error calling /health/deep: ' + err;
+      }
+    }
+
+    // Automatically run initial prediction on page load
+    window.addEventListener('DOMContentLoaded', () => {
+      submitPrediction();
+      runDeepHealthCheck();
+    });
+  </script>
+</body>
+</html>
