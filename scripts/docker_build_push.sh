@@ -16,8 +16,9 @@ docker build \
   .
 
 if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
-  echo "[docker_build_push] Logging in to Docker Hub as ${DOCKERHUB_USERNAME}..."
-  echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin
+  DOCKERHUB_USER_LOWER=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
+  echo "[docker_build_push] Logging in to Docker Hub as ${DOCKERHUB_USER_LOWER}..."
+  echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USER_LOWER}" --password-stdin
 
   echo "[docker_build_push] Pushing ${IMAGE_NAME}:${IMAGE_TAG} and ${IMAGE_NAME}:latest..."
   docker push "${IMAGE_NAME}:${IMAGE_TAG}"
