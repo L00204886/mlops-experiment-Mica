@@ -16,8 +16,11 @@ else
   echo "[kind_deploy] KinD cluster '${CLUSTER_NAME}' already exists."
 fi
 
-echo "[kind_deploy] Loading Docker image ${IMAGE_NAME}:${IMAGE_TAG} into KinD..."
+echo "[kind_deploy] Loading Docker image ${IMAGE_NAME}:${IMAGE_TAG} and ${IMAGE_NAME}:latest into KinD..."
 kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
+if [[ "${IMAGE_TAG}" != "latest" ]]; then
+  kind load docker-image "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
+fi
 
 echo "[kind_deploy] Applying Kustomize infrastructure (k8s/infra) and application overlay (k8s/overlays/kind)..."
 kubectl apply -k k8s/infra
