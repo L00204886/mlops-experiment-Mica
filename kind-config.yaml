@@ -3,16 +3,28 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: donegal-mica-mlops
 nodes:
   - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
     extraPortMappings:
-      # Flask ONNX API & UI (NodePort 30080 -> localhost:8080)
-      - containerPort: 30080
+      # NGINX Ingress Controller HTTP (containerPort 80 -> localhost:8080)
+      - containerPort: 80
         hostPort: 8080
         protocol: TCP
-      # ArgoCD UI / Server (NodePort 30443 -> localhost:8443)
-      - containerPort: 30443
+      # NGINX Ingress Controller HTTPS (containerPort 443 -> localhost:8443)
+      - containerPort: 443
         hostPort: 8443
         protocol: TCP
-      # MLflow / Grafana Dashboard (NodePort 30300 -> localhost:3000)
+      # MLflow Tracking UI NodePort (containerPort 30300 -> localhost:3000)
       - containerPort: 30300
         hostPort: 3000
         protocol: TCP
+  - role: worker
+    labels:
+      mlops.atu.ie/role: serving-worker
+  - role: worker
+    labels:
+      mlops.atu.ie/role: serving-worker

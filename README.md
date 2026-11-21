@@ -70,9 +70,10 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 ├── k8s/
 │   ├── argocd-app.yaml          # ArgoCD Application manifest watching `k8s/overlays/kind` on main
 │   ├── base/
-│   │   ├── kustomization.yaml   # Base Kustomize configuration (resources + image tags)
-│   │   ├── deployment.yaml      # Kubernetes Deployment (2 replicas, /health & /health/deep probes)
-│   │   ├── service.yaml         # NodePort Service (5000 -> 30080)
+│   │   ├── kustomization.yaml   # Base Kustomize configuration (Deployment, ClusterIP Service, Ingress)
+│   │   ├── deployment.yaml      # Multi-node Deployment (2 replicas pinned to worker nodes + anti-affinity)
+│   │   ├── service.yaml         # Internal ClusterIP Service (port 5000)
+│   │   ├── ingress.yaml         # NGINX Ingress routing `/` on localhost:8080 & mica.localtest.me:8080
 │   │   └── servicemonitor.yaml  # Prometheus ServiceMonitor scraping /metrics
 │   ├── overlays/
 │   │   └── kind/
@@ -141,16 +142,20 @@ Open **http://localhost:5050** in your browser to test the 4 one-click Donegal p
 make kustomize-build
 ```
 
-### Build Model-Baked Docker Container & Deploy to KinD via Kustomize
+### Build Model-Baked Docker Container & Deploy to 3-Node KinD Cluster via NGINX Ingress
 
 ```bash
 # 1. Build (and optionally push) the Model-Baked ONNX Docker image
 make docker-build-push
 
-# 2. Create the KinD cluster, load the image, and apply Kustomize overlays (`kubectl apply -k k8s/overlays/kind`)
+# 2. Provision the 3-node KinD cluster (1 control-plane + 2 workers), install ingress-nginx,
+#    load the image onto all nodes, and apply Kustomize overlays (`kubectl apply -k k8s/overlays/kind`)
 make kind-deploy
 ```
 
-Once deployed in KinD, the Flask UI and API are accessible at **http://localhost:8080** (`NodePort 30080`).
+Once deployed in the 3-node KinD cluster:
+- The **control-plane** node (`donegal-mica-mlops-control-plane`, labeled `ingress-ready=true`) hosts the **NGINX Ingress Controller** mapped to host port `8080` (`containerPort 80 -> hostPort 8080`).
+- The **2 worker nodes** (`donegal-mica-mlops-worker` and `donegal-mica-mlops-worker2`, labeled `mlops.atu.ie/role=serving-worker`) each run **1 replica** of `donegal-mica-api` (enforced via `nodeSelector`, `topologySpreadConstraints`, and `podAntiAffinity`).
+- Traffic enters through **NGINX Ingress** (`k8s/base/ingress.yaml`) → internal `ClusterIP` Service (`k8s/base/service.yaml`) → worker pods at **http://localhost:8080** (or **http://mica.localtest.me:8080**).
 
 ---

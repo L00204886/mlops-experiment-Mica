@@ -21,6 +21,27 @@ spec:
         prometheus.io/port: "5000"
         prometheus.io/path: "/metrics"
     spec:
+      nodeSelector:
+        mlops.atu.ie/role: serving-worker
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: donegal-mica-api
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - donegal-mica-api
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: donegal-mica-api
           image: eamonfoy/donegal-mica-api:latest

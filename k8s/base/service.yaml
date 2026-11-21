@@ -5,12 +5,11 @@ metadata:
   labels:
     app: donegal-mica-api
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: donegal-mica-api
   ports:
     - name: http
       port: 5000
       targetPort: 5000
-      nodePort: 30080
       protocol: TCP

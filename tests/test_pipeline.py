@@ -247,9 +247,18 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
 
     expected_kustomize = [
         "k8s/base/kustomization.yaml",
+        "k8s/base/ingress.yaml",
         "k8s/overlays/kind/kustomization.yaml",
         "k8s/infra/kustomization.yaml",
     ]
     for rel_kust in expected_kustomize:
         assert (repo_root / rel_kust).exists(), f"Missing Kustomize file {rel_kust}"
+
+    kind_cfg = (repo_root / "kind-config.yaml").read_text(encoding="utf-8")
+    assert kind_cfg.count("role: worker") == 2, "kind-config.yaml must define 2 worker nodes"
+    assert "ingress-ready=true" in kind_cfg, "control-plane must be labeled ingress-ready=true"
+
+    svc_cfg = (repo_root / "k8s/base/service.yaml").read_text(encoding="utf-8")
+    assert "type: ClusterIP" in svc_cfg, "Service must use ClusterIP behind NGINX Ingress"
+
 
