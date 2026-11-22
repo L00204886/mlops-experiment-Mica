@@ -50,7 +50,9 @@ The repository enforces a lightweight, disciplined **GitHub Flow + GitOps Promot
 
 ## 4. Detailed Workflows for CI/CD and CT/CM
 
-The pipeline is decomposed into **four modular GitHub Actions workflows** in `.github/workflows/`:
+The pipeline is decomposed into **four modular GitHub Actions workflows** in `.github/workflows/` (full visual execution-boundary diagrams are available in [`diagrams/end_to_end_mlops_architecture.md`](../diagrams/end_to_end_mlops_architecture.md) and [`diagrams/end_to_end_mlops_architecture.svg`](../diagrams/end_to_end_mlops_architecture.svg)):
+
+![End-to-End MLOps Architecture & Execution Boundaries](../diagrams/end_to_end_mlops_architecture.svg)
 
 ```text
 [Push / PR] ──> (1-ingest-clean.yml) ──workflow_run──> (2-train-register.yml) ──workflow_run──> (3-build-deploy.yml)

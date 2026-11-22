@@ -8,6 +8,10 @@ An end-to-end, reproducible MLOps platform in Python for **Donegal Defective Con
 
 The platform implements all **6 core MLOps stages** — **Data Acquisition & Preprocessing**, **Model Training & Testing**, **Model Deployment**, **Continuous Integration (CI)**, **Continuous Delivery (CD)**, and **Continuous Training & Monitoring (CT/CM)** — using **CSV-backed immutable pipeline artifacts**, **Pandera** data contracts, **MLflow** lineage tracking, a **Model-Baked ONNX Runtime Flask container**, **Evidently** drift monitoring, **Prometheus** metrics, **GitHub Actions**, **Docker Hub**, and **ArgoCD GitOps** on a local **KinD (Kubernetes in Docker)** cluster.
 
+> **Full Visual Architecture & Execution Flow Diagrams:** See [`diagrams/end_to_end_mlops_architecture.md`](diagrams/end_to_end_mlops_architecture.md) and [`diagrams/end_to_end_mlops_architecture.svg`](diagrams/end_to_end_mlops_architecture.svg).
+
+![End-to-End MLOps Architecture & Execution Boundaries](diagrams/end_to_end_mlops_architecture.svg)
+
 ```text
 [Synthetic CSV Generator] -> (data/raw/mica_houses.csv)
          |
