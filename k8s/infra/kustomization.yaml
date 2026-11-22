@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - mlflow.yaml
   - argocd-ingress.yaml
+  - monitoring.yaml

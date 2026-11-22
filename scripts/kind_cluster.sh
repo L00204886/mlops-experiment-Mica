@@ -311,8 +311,10 @@ deploy_cluster() {
     register_in_cluster_runner
   fi
 
-  echo "[kind_cluster] Waiting for mlflow-tracking and testing namespace candidate deployment..."
+  echo "[kind_cluster] Waiting for mlflow-tracking, prometheus, grafana, and testing namespace candidate deployment..."
   kubectl rollout status deployment/mlflow-tracking -n mlops-infra --timeout=120s
+  kubectl rollout status deployment/prometheus -n mlops-infra --timeout=120s
+  kubectl rollout status deployment/grafana -n mlops-infra --timeout=120s
   kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
 
   echo "[kind_cluster] Waiting for HTTPS NGINX Ingress on https://${APP_TEST_HOST}/health/deep..."

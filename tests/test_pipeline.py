@@ -342,4 +342,62 @@ def test_testing_namespace_validation_and_mlflow_promotion(
     assert report_json.exists()
 
 
+def test_monitor_dashboard_drift_injection_and_retrain_trigger(
+    pipeline_artifacts: dict[str, Path],
+) -> None:
+    """Verify /monitor UI, /api/monitor/status, drift injection, auto-retraining trigger, and baseline reset."""
+    log_csv = pipeline_artifacts["base_dir"] / "monitor_inference_logs.csv"
+    drift_html = pipeline_artifacts["base_dir"] / "monitor_drift_report.html"
+    app = create_app(
+        model_path=pipeline_artifacts["onnx_model"],
+        inference_log_path=log_csv,
+        reference_data_path=pipeline_artifacts["reference_csv"],
+        drift_report_path=drift_html,
+    )
+    client = app.test_client()
+
+    # 1. Monitor UI & Embedded Drift Report
+    ui_res = client.get("/monitor")
+    assert ui_res.status_code == 200
+    assert b"MLOps Observability, Drift &amp; Retraining Control Center" in ui_res.data
+
+    rep_res = client.get("/monitor/drift-report")
+    assert rep_res.status_code == 200
+    assert b"Donegal Mica Feature Distribution" in rep_res.data
+
+    # 2. Initial status should have 0% drift
+    st_res = client.get("/api/monitor/status")
+    assert st_res.status_code == 200
+    st_json = st_res.get_json()
+    assert st_json["drift"]["drift_detected"] is False
+    assert st_json["drift"]["drift_share"] == 0.0
+
+    # 3. Inject 35 drifted coastal high-risk property requests -> triggers drift >= 30% & auto-retrain
+    inj_res = client.post(
+        "/api/monitor/inject-drift",
+        json={"samples": 35, "auto_retrain": True},
+    )
+    assert inj_res.status_code == 200
+    inj_json = inj_res.get_json()
+    assert inj_json["injected_samples"] == 35
+    assert inj_json["drift"]["drift_detected"] is True
+    assert inj_json["drift"]["drift_share"] >= 0.30
+    assert inj_json["auto_retrain_triggered"] is True
+    assert inj_json["retrain_event"]["workflow"] == "2-train-register.yml"
+
+    # 4. Reset baseline -> returns drift_detected to False (0% drift)
+    rst_res = client.post("/api/monitor/reset-drift")
+    assert rst_res.status_code == 200
+    rst_json = rst_res.get_json()
+    assert rst_json["drift"]["drift_detected"] is False
+    assert rst_json["drift"]["drift_share"] == 0.0
+
+    # 5. Verify Prometheus /metrics exposes new drift and retrain metrics
+    metrics_res = client.get("/metrics")
+    assert metrics_res.status_code == 200
+    assert b"mica_drift_share" in metrics_res.data
+    assert b"mica_retrain_triggers_total" in metrics_res.data
+
+
+
 

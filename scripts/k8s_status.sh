@@ -26,6 +26,8 @@ APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
 APP_HOST="${APP_HOST:-mica-prod.localtest.me}"
 MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
 ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
+GRAFANA_HOST="${GRAFANA_HOST:-grafana.localtest.me}"
+PROMETHEUS_HOST="${PROMETHEUS_HOST:-prometheus.localtest.me}"
 
 print_header() {
   echo ""
@@ -88,24 +90,30 @@ print_urls_and_credentials() {
       -o jsonpath="{.data.password}" 2>/dev/null | base64 -d || echo "<pending>"
   )
 
-  local test_status prod_status argocd_status mlflow_status
+  local test_status prod_status argocd_status mlflow_status grafana_status prometheus_status
   test_status=$(probe_canary_status "https://${APP_TEST_HOST}")
   prod_status=$(probe_canary_status "https://${APP_HOST}")
   argocd_status=$(probe_http_status "https://${ARGOCD_HOST}")
   mlflow_status=$(probe_http_status "https://${MLFLOW_HOST}/health")
+  grafana_status=$(probe_http_status "https://${GRAFANA_HOST}/api/health")
+  prometheus_status=$(probe_http_status "https://${PROMETHEUS_HOST}/-/ready")
 
   print_header "[4/4] HTTPS (:443) ENDPOINTS, LIVE HEALTH & CREDENTIALS"
-  printf "%-17s %-13s %-32s %-38s %s\n" \
+  printf "%-17s %-13s %-35s %-38s %s\n" \
     "SERVICE" "NAMESPACE" "HTTPS URL (:443)" "LIVE STATUS" "INFO / CREDENTIALS"
-  printf "%-17s %-13s %-32s %-38s %s\n" \
-    "-----------------" "-------------" "--------------------------------" "--------------------------------------" "------------------------------"
-  printf "%-17s %-13s %-32s %-38s %s\n" \
-    "Mica Testing" "${TESTING_NAMESPACE}" "https://${APP_TEST_HOST}" "${test_status}" "1 replica (@candidate gate)"
-  printf "%-17s %-13s %-32s %-38s %s\n" \
-    "Mica Production" "${PRODUCTION_NAMESPACE}" "https://${APP_HOST}" "${prod_status}" "2 replicas (@production)"
-  printf "%-17s %-13s %-32s %-38s %s\n" \
+  printf "%-17s %-13s %-35s %-38s %s\n" \
+    "-----------------" "-------------" "-----------------------------------" "--------------------------------------" "------------------------------"
+  printf "%-17s %-13s %-35s %-38s %s\n" \
+    "Mica Testing" "${TESTING_NAMESPACE}" "https://${APP_TEST_HOST}" "${test_status}" "1 replica + /monitor UI"
+  printf "%-17s %-13s %-35s %-38s %s\n" \
+    "Mica Production" "${PRODUCTION_NAMESPACE}" "https://${APP_HOST}" "${prod_status}" "2 replicas + /monitor UI"
+  printf "%-17s %-13s %-35s %-38s %s\n" \
+    "Grafana Dash" "mlops-infra" "https://${GRAFANA_HOST}" "${grafana_status}" "user: admin | pass: admin"
+  printf "%-17s %-13s %-35s %-38s %s\n" \
+    "Prometheus" "mlops-infra" "https://${PROMETHEUS_HOST}" "${prometheus_status}" "5s scrape + 4 MLOps Alert Rules"
+  printf "%-17s %-13s %-35s %-38s %s\n" \
     "ArgoCD GitOps" "argocd" "https://${ARGOCD_HOST}" "${argocd_status}" "user: admin | pass: ${argocd_pass}"
-  printf "%-17s %-13s %-32s %-38s %s\n" \
+  printf "%-17s %-13s %-35s %-38s %s\n" \
     "MLflow Registry" "mlops-infra" "https://${MLFLOW_HOST}" "${mlflow_status}" "SQLite + Artifacts PVC"
   echo "=============================================================================================================="
 }
