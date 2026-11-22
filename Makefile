@@ -46,7 +46,7 @@ DRIFT_THRESHOLD ?= 0.30
         docker-build-push deploy-testing validate-testing promote-production gitops-promote \
         drift-check drift-retrain kustomize-build \
         kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate \
-        kind-deploy kind-tls kind-runner k8s-status k8s-info argocd-info serve all
+        kind-deploy kind-tls kind-runner k8s-status k8s-info argocd-info dockerhub-status serve all
 
 ##@ 1. Help, Environment Configuration (.env) & Portability
 help: ## Show available MLOps pipeline, .env configuration, and KinD cluster targets
@@ -162,6 +162,9 @@ k8s-info: ## Show URLs and credentials for Testing & Production Flask Apps, Argo
 
 argocd-info: ## Alias for k8s-info: print ArgoCD Ingress URL and initial admin password
 	bash scripts/k8s_status.sh info
+
+dockerhub-status: ## Query live Docker Hub Registry tags, digests, and push timestamps for l00204886/donegal-mica-api
+	bash scripts/k8s_status.sh dockerhub
 
 serve: ## Run the Flask + ONNX Runtime API & UI standalone via Gunicorn (outside Kubernetes)
 	$(GUNICORN) --bind 0.0.0.0:$(PORT) --workers 2 src.app:app

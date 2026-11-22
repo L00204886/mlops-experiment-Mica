@@ -154,9 +154,16 @@ run_train() {
 }
 
 sync_mlflow_metadata() {
-  if curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/health" >/dev/null 2>&1; then
-    local live_ver
-    live_ver=$(curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-api}" 2>/dev/null | python3 -c '
+  local live_ver=""
+  local mlflow_base=""
+  if curl -fsS --max-time 2 "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000/health" >/dev/null 2>&1; then
+    mlflow_base="http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
+  elif curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/health" >/dev/null 2>&1; then
+    mlflow_base="https://${MLFLOW_HOST}"
+  fi
+
+  if [[ -n "${mlflow_base}" ]]; then
+    live_ver=$(curl -kfsS --max-time 2 "${mlflow_base}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-api}" 2>/dev/null | python3 -c '
 import json, sys
 try:
     rm = json.load(sys.stdin).get("registered_model", {})
@@ -167,14 +174,25 @@ try:
 except Exception:
     pass
 ' 2>/dev/null || echo "")
-    if [[ -n "${live_ver}" ]]; then
-      MODEL_VER="${live_ver}"
-      SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
-      IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
-      python3 -c '
+  fi
+
+  if [[ -z "${live_ver}" ]] && [[ -f "${METADATA_OUT}" ]]; then
+    live_ver=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("registered_model_version") or d.get("model_version") or "")' "${METADATA_OUT}" 2>/dev/null || echo "")
+  fi
+
+  if [[ -n "${live_ver}" ]]; then
+    MODEL_VER="${live_ver}"
+  fi
+  MODEL_VER="${MODEL_VER:-1}"
+  SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
+  if [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+    IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
+  fi
+
+  python3 -c '
 import hashlib, json, sys
 from pathlib import Path
-ver, semver, tag, img = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+ver, semver, tag, img = int(sys.argv[1]) if sys.argv[1].isdigit() else sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 onnx_p = Path("artifacts/model.onnx")
 sha = hashlib.sha256(onnx_p.read_bytes()).hexdigest() if onnx_p.exists() else ""
 meta_p = Path("artifacts/model_metadata.json")
@@ -190,8 +208,6 @@ meta.update({
 meta_p.parent.mkdir(parents=True, exist_ok=True)
 meta_p.write_text(json.dumps(meta, indent=2))
 ' "${MODEL_VER}" "${SEMVER}" "${IMAGE_TAG}" "${IMAGE_NAME}" 2>/dev/null || true
-    fi
-  fi
 }
 
 run_ensure_artifacts() {
@@ -206,16 +222,18 @@ run_ensure_artifacts() {
 
 run_docker_build_push() {
   run_ensure_artifacts
+  local semver_tag="v${SEMVER}"
 
-  echo "[pipeline:docker] Building ${IMAGE_NAME}:${IMAGE_TAG} and ${IMAGE_NAME}:latest..."
+  echo "[pipeline:docker] Building ${IMAGE_NAME}:${IMAGE_TAG}, ${IMAGE_NAME}:${semver_tag}, and ${IMAGE_NAME}:latest..."
   docker build \
     -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+    -t "${IMAGE_NAME}:${semver_tag}" \
     -t "${IMAGE_NAME}:latest" \
     .
 
   if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
-    echo "[pipeline:docker] Loading ${IMAGE_NAME}:${IMAGE_TAG} into KinD cluster '${CLUSTER_NAME}'..."
-    kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
+    echo "[pipeline:docker] Loading ${IMAGE_NAME}:${IMAGE_TAG} and ${IMAGE_NAME}:${semver_tag} into KinD cluster '${CLUSTER_NAME}'..."
+    kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${semver_tag}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
   fi
 
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
@@ -223,8 +241,9 @@ run_docker_build_push() {
     user_lower=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
     echo "[pipeline:docker] Logging in to Docker Hub as ${user_lower}..."
     echo "${DOCKERHUB_TOKEN}" | docker login -u "${user_lower}" --password-stdin
-    echo "[pipeline:docker] Pushing ${IMAGE_NAME}:${IMAGE_TAG} and ${IMAGE_NAME}:latest..."
+    echo "[pipeline:docker] Pushing ${IMAGE_NAME}:${IMAGE_TAG}, ${IMAGE_NAME}:${semver_tag}, and ${IMAGE_NAME}:latest to Docker Hub..."
     docker push "${IMAGE_NAME}:${IMAGE_TAG}"
+    docker push "${IMAGE_NAME}:${semver_tag}"
     docker push "${IMAGE_NAME}:latest"
   else
     echo "[pipeline:docker] DOCKERHUB_USERNAME / DOCKERHUB_TOKEN not set; skipping remote Docker Hub push."

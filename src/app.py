@@ -384,6 +384,54 @@ def _update_github_kustomize_overlay(
     }
 
 
+def _dispatch_github_build_workflow(
+    model_version: str,
+    release_tag: str,
+) -> dict[str, Any]:
+    """Dispatch GitHub Actions 3-build-deploy.yml so Docker Hub receives v1.2.<N>-g<sha7>, v1.2.<N>, and latest."""
+    github_repo = os.environ.get("GITHUB_REPO", "L00204886/mlops-experiment-Mica")
+    git_branch = os.environ.get("GIT_BRANCH", "main")
+    github_token = (
+        os.environ.get("GITHUB_PAT")
+        or os.environ.get("GH_TOKEN")
+        or os.environ.get("GITHUB_TOKEN")
+        or ""
+    )
+    if not github_token:
+        return {"dispatched": False, "reason": "No GITHUB_PAT mounted"}
+
+    dispatch_url = (
+        f"https://api.github.com/repos/{github_repo}/actions/workflows/3-build-deploy.yml/dispatches"
+    )
+    gh_headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {github_token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "donegal-mica-mlops-gitops",
+    }
+    code, resp = _http_json(
+        dispatch_url,
+        method="POST",
+        payload={
+            "ref": git_branch,
+            "inputs": {
+                "model_version": str(model_version),
+                "release_tag": str(release_tag),
+            },
+        },
+        headers=gh_headers,
+        timeout=4.0,
+    )
+    return {
+        "dispatched": code in (200, 201, 204),
+        "http_status": code,
+        "workflow": "3-build-deploy.yml",
+        "model_version": str(model_version),
+        "release_tag": str(release_tag),
+        "response": resp,
+    }
+
+
 def _render_live_drift_html(summary: dict[str, Any]) -> str:
     """Render a self-contained HTML drift report showing per-feature KS statistics & mean shifts."""
     if summary["drift_detected"]:
@@ -933,6 +981,10 @@ def create_app(
             mlflow_alias="production",
             run_id=run_id,
         )
+        dockerhub_dispatch = _dispatch_github_build_workflow(
+            model_version=ver,
+            release_tag=rel_tag,
+        )
         app.config["APP_VERSION"] = rel_tag
         app.config["LAST_GITOPS_SYNC"]["production_version"] = rel_tag
         if gitops_res.get("short_sha"):
@@ -970,6 +1022,7 @@ def create_app(
             "release_tag": rel_tag,
             "run_id": run_id,
             "gitops_production": gitops_res,
+            "dockerhub_build_dispatch": dockerhub_dispatch,
         }
 
     def _seed_baseline_window(n_rows: int = 35) -> None:

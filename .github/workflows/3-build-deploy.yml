@@ -9,6 +9,17 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      model_version:
+        description: "Optional MLflow model version number (e.g., 1, 2) from drift retraining"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Optional explicit semantic release tag (e.g., v1.2.2-g4d5e551)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -45,10 +56,11 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
-      - name: Stage 3A - Build & Push Model-Baked Container
+      - name: Stage 3A - Build & Push Model-Baked Container (v1.2.<N>-g<sha7>, v1.2.<N>, latest)
         env:
           IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          IMAGE_TAG: ${{ github.sha }}
+          MODEL_VER: ${{ inputs.model_version || '' }}
+          IMAGE_TAG: ${{ inputs.release_tag || '' }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: make docker-build-push
@@ -56,13 +68,15 @@ jobs:
       - name: Stage 3B - Deploy Candidate Build to Testing Namespace (k8s/overlays/testing)
         env:
           IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          IMAGE_TAG: ${{ github.sha }}
+          MODEL_VER: ${{ inputs.model_version || '' }}
+          IMAGE_TAG: ${{ inputs.release_tag || '' }}
         run: make deploy-testing
 
-      - name: Stage 3C - Execute 4-Gate Testing Validation & Promote MLflow Model (@candidate -> @production)
+      - name: Stage 3C - Execute 4-Gate Testing Validation & Promote MLflow Model (@testing -> @production)
         env:
           IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          IMAGE_TAG: ${{ github.sha }}
+          MODEL_VER: ${{ inputs.model_version || '' }}
+          IMAGE_TAG: ${{ inputs.release_tag || '' }}
         run: make validate-testing
 
       - name: Upload Testing Namespace Validation Report Artifact
@@ -75,5 +89,6 @@ jobs:
       - name: Stage 3D - Gated Promotion to Production Namespace (k8s/overlays/production)
         env:
           IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          IMAGE_TAG: ${{ github.sha }}
+          MODEL_VER: ${{ inputs.model_version || '' }}
+          IMAGE_TAG: ${{ inputs.release_tag || '' }}
         run: make promote-production
