@@ -48,15 +48,17 @@ load_env_files() {
   ARGOCD_TEST_APP_NAME="${ARGOCD_TEST_APP_NAME:-donegal-mica-testing}"
   ARGOCD_APP_NAME="${ARGOCD_APP_NAME:-donegal-mica-production}"
 
-  INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
-  INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-8443}"
+  INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-80}"
+  INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-443}"
   MLFLOW_NODEPORT_HOST="${MLFLOW_NODEPORT_HOST:-3000}"
   LOCAL_SERVE_PORT="${LOCAL_SERVE_PORT:-5050}"
 
   APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
-  APP_HOST="${APP_HOST:-mica.localtest.me}"
+  APP_HOST="${APP_HOST:-mica-prod.localtest.me}"
+  APP_ALIAS_HOST="${APP_ALIAS_HOST:-mica.localtest.me}"
   MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
   ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
+  TLS_SECRET_NAME="${TLS_SECRET_NAME:-localtest-tls}"
 
   INSTALL_ARGOCD="${INSTALL_ARGOCD:-true}"
   INSTALL_RUNNER="${INSTALL_RUNNER:-true}"
@@ -108,13 +110,14 @@ check_env() {
     IMAGE_REPO             = ${IMAGE_REPO}
     IMAGE_NAME             = ${IMAGE_NAME}
 
-  [KinD Kubernetes, Namespaces & Ingress]
+  [KinD Kubernetes, Namespaces & HTTPS Ingress]
     CLUSTER_NAME           = ${CLUSTER_NAME}
-    TESTING_NAMESPACE      = ${TESTING_NAMESPACE} (Host: ${APP_TEST_HOST}:${INGRESS_HTTP_PORT})
-    PRODUCTION_NAMESPACE   = ${PRODUCTION_NAMESPACE} (Host: ${APP_HOST}:${INGRESS_HTTP_PORT})
+    TESTING_NAMESPACE      = ${TESTING_NAMESPACE} (URL: https://${APP_TEST_HOST})
+    PRODUCTION_NAMESPACE   = ${PRODUCTION_NAMESPACE} (URL: https://${APP_HOST})
     ARGOCD_APPS            = ${ARGOCD_TEST_APP_NAME}, ${ARGOCD_APP_NAME}
-    MLFLOW_HOST            = ${MLFLOW_HOST}:${INGRESS_HTTP_PORT}
-    ARGOCD_HOST            = ${ARGOCD_HOST}:${INGRESS_HTTP_PORT}
+    MLFLOW_URL             = https://${MLFLOW_HOST}
+    ARGOCD_URL             = https://${ARGOCD_HOST}
+    TLS_SECRET_NAME        = ${TLS_SECRET_NAME} (Ports: HTTP ${INGRESS_HTTP_PORT} -> HTTPS ${INGRESS_HTTPS_PORT})
     RUNNER_NAME            = ${RUNNER_NAME} (${RUNNER_LABELS})
 
   [MLOps Pipeline & MLflow Promotion Gate]
@@ -181,11 +184,6 @@ sync_manifests() {
   done
 
   # 5. Ingress Hostnames
-  if [[ -f "k8s/base/ingress.yaml" ]]; then
-    sed -i.bak -E "s|- host: .*|- host: ${APP_HOST}|g" k8s/base/ingress.yaml
-    rm -f k8s/base/ingress.yaml.bak
-    echo "  - Updated k8s/base/ingress.yaml (host: ${APP_HOST})"
-  fi
   if [[ -f "k8s/infra/mlflow.yaml" ]]; then
     sed -i.bak -E "s|- host: .*|- host: ${MLFLOW_HOST}|g" k8s/infra/mlflow.yaml
     rm -f k8s/infra/mlflow.yaml.bak

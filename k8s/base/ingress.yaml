@@ -7,10 +7,19 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "2m"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - mica-prod.localtest.me
+        - mica.localtest.me
+        - localhost
+      secretName: localtest-tls
   rules:
-    - http:
+    - host: mica-prod.localtest.me
+      http:
         paths:
           - path: /
             pathType: Prefix
@@ -21,6 +30,15 @@ spec:
                   number: 5000
     - host: mica.localtest.me
       http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: donegal-mica-api
+                port:
+                  number: 5000
+    - http:
         paths:
           - path: /
             pathType: Prefix

@@ -164,9 +164,10 @@ make kind-deploy
 ```
 
 Once deployed in the 3-node KinD cluster:
-- The **control-plane** node (`donegal-mica-mlops-control-plane`, labeled `ingress-ready=true`) hosts the **NGINX Ingress Controller** mapped to host port `8080` (`containerPort 80 -> hostPort 8080`).
-- The **`testing` namespace** (`k8s/overlays/testing`, reconciled by ArgoCD app `donegal-mica-testing`) runs 1 candidate replica at **http://mica-test.localtest.me:8080**, where `make validate-testing` (`src/validate_testing_env.py`) runs the 4-gate validation suite and promotes the MLflow Model Registry version from `@candidate` to **`@production` / `@champion`**.
-- The **`production` namespace** (`k8s/overlays/production`, reconciled by ArgoCD app `donegal-mica-production`) runs **2 anti-affinity replicas** across `donegal-mica-mlops-worker` and `donegal-mica-mlops-worker2` at **http://localhost:8080** and **http://mica.localtest.me:8080**.
+- The **control-plane** node (`donegal-mica-mlops-control-plane`, labeled `ingress-ready=true`) hosts the **NGINX Ingress Controller** mapped directly to standard host ports **`443` (HTTPS)** and **`80` (HTTP → HTTPS redirect)** with trusted `mkcert` / SAN wildcard TLS certificates (`*.localtest.me`).
+- The **`testing` namespace** (`k8s/overlays/testing`, reconciled by ArgoCD app `donegal-mica-testing`) runs 1 candidate replica at **https://mica-test.localtest.me**, where `make validate-testing` (`src/validate_testing_env.py`) runs the 4-gate validation suite and promotes the MLflow Model Registry version from `@candidate` to **`@production` / `@champion`**.
+- The **`production` namespace** (`k8s/overlays/production`, reconciled by ArgoCD app `donegal-mica-production`) runs **2 anti-affinity replicas** across `donegal-mica-mlops-worker` and `donegal-mica-mlops-worker2` at **https://mica-prod.localtest.me** (with **https://mica.localtest.me** and **https://localhost** aliases).
+- The **MLflow UI** is served at **https://mlflow.localtest.me** and the **ArgoCD GitOps UI** is served at **https://argocd.localtest.me**.
 
 ---
 

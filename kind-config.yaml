@@ -10,15 +10,15 @@ nodes:
           kubeletExtraArgs:
             node-labels: "ingress-ready=true"
     extraPortMappings:
-      # NGINX Ingress Controller HTTP (containerPort 80 -> localhost:8080)
+      # NGINX Ingress Controller HTTP (containerPort 80 -> localhost:80, redirects to 443)
       - containerPort: 80
-        hostPort: 8080
+        hostPort: 80
         protocol: TCP
-      # NGINX Ingress Controller HTTPS (containerPort 443 -> localhost:8443)
+      # NGINX Ingress Controller HTTPS (containerPort 443 -> localhost:443)
       - containerPort: 443
-        hostPort: 8443
+        hostPort: 443
         protocol: TCP
-      # MLflow Tracking UI NodePort (containerPort 30300 -> localhost:3000)
+      # MLflow Tracking UI NodePort fallback (containerPort 30300 -> localhost:3000)
       - containerPort: 30300
         hostPort: 3000
         protocol: TCP

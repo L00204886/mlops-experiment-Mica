@@ -64,9 +64,16 @@ CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
 TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
 PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
 APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
-APP_HOST="${APP_HOST:-mica.localtest.me}"
+APP_HOST="${APP_HOST:-mica-prod.localtest.me}"
 MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
-INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
+INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-80}"
+INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-443}"
+
+if [[ -f "certs/rootCA.pem" ]]; then
+  export SSL_CERT_FILE="${PWD}/certs/rootCA.pem"
+  export REQUESTS_CA_BUNDLE="${PWD}/certs/rootCA.pem"
+  export CURL_CA_BUNDLE="${PWD}/certs/rootCA.pem"
+fi
 
 resolve_python() {
   if [[ -x ".venv/bin/python" ]]; then
@@ -107,6 +114,8 @@ resolve_mlflow_uri() {
     echo "${MLFLOW_TRACKING_URI}"
   elif curl -fsS --max-time 2 http://mlflow-tracking.mlops-infra.svc.cluster.local:5000/health >/dev/null 2>&1; then
     echo "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
+  elif curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/health" >/dev/null 2>&1; then
+    echo "https://${MLFLOW_HOST}"
   elif curl -fsS --max-time 2 "http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}/health" >/dev/null 2>&1; then
     echo "http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}"
   else
@@ -189,7 +198,7 @@ run_deploy_testing() {
     kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     kubectl apply -k k8s/overlays/testing
     kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
-    echo "[pipeline:deploy-testing] Candidate pod ready in namespace '${TESTING_NAMESPACE}' (http://${APP_TEST_HOST}:${INGRESS_HTTP_PORT})."
+    echo "[pipeline:deploy-testing] Candidate pod ready in namespace '${TESTING_NAMESPACE}' (https://${APP_TEST_HOST})."
   else
     echo "[pipeline:deploy-testing] No live Kubernetes cluster on this runner; updated k8s/overlays/testing/kustomization.yaml for ArgoCD."
   fi
@@ -237,7 +246,7 @@ run_promote_production() {
     kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     kubectl apply -k k8s/overlays/production
     kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s
-    echo "[pipeline:promote-production] Production rollout complete in namespace '${PRODUCTION_NAMESPACE}' (http://${APP_HOST}:${INGRESS_HTTP_PORT})."
+    echo "[pipeline:promote-production] Production rollout complete in namespace '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})."
   fi
 
   if [[ "${commit_and_push}" == "true" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then

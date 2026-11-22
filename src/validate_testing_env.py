@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import ssl
 import sys
 import time
 
@@ -132,8 +133,17 @@ def _make_http_requester(
             headers["Content-Type"] = "application/json"
 
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+        ssl_ctx: ssl.SSLContext | None = None
+        if url.startswith("https://"):
+            ca_file = os.environ.get("SSL_CERT_FILE") or (
+                str(Path("certs/rootCA.pem")) if Path("certs/rootCA.pem").exists() else None
+            )
+            if ca_file and Path(ca_file).exists():
+                ssl_ctx = ssl.create_default_context(cafile=ca_file)
+            else:
+                ssl_ctx = ssl._create_unverified_context()
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with urllib.request.urlopen(req, timeout=8, context=ssl_ctx) as resp:
                 raw = resp.read().decode("utf-8")
                 status = int(resp.status)
         except urllib.error.HTTPError as exc:
@@ -187,7 +197,10 @@ def resolve_testing_requester(
     testing_ns = os.environ.get("TESTING_NAMESPACE", "testing")
     app_name = os.environ.get("APP_NAME", "donegal-mica-api")
     app_test_host = host_header or os.environ.get("APP_TEST_HOST", "mica-test.localtest.me")
-    ingress_port = os.environ.get("INGRESS_HTTP_PORT", "8080")
+    ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
+    ingress_http_port = os.environ.get("INGRESS_HTTP_PORT", "80")
+    https_suffix = "" if ingress_https_port == "443" else f":{ingress_https_port}"
+    http_suffix = "" if ingress_http_port == "80" else f":{ingress_http_port}"
 
     candidates: list[tuple[str, str | None, str]] = []
     if target_url:
@@ -201,14 +214,19 @@ def resolve_testing_requester(
                     f"k8s-in-cluster:{app_name}.{testing_ns}.svc.cluster.local:5000",
                 ),
                 (
-                    f"http://{app_test_host}:{ingress_port}",
+                    f"https://{app_test_host}{https_suffix}",
                     None,
-                    f"k8s-ingress:http://{app_test_host}:{ingress_port}",
+                    f"k8s-https-ingress:https://{app_test_host}{https_suffix}",
                 ),
                 (
-                    f"http://localhost:{ingress_port}",
+                    f"https://localhost{https_suffix}",
                     app_test_host,
-                    f"k8s-ingress-host-header:http://localhost:{ingress_port} (Host: {app_test_host})",
+                    f"k8s-https-host-header:https://localhost{https_suffix} (Host: {app_test_host})",
+                ),
+                (
+                    f"http://{app_test_host}{http_suffix}",
+                    None,
+                    f"k8s-http-ingress:http://{app_test_host}{http_suffix}",
                 ),
             ]
         )

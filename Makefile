@@ -41,7 +41,7 @@ DRIFT_THRESHOLD ?= 0.30
         docker-build-push deploy-testing validate-testing promote-production gitops-promote \
         drift-check drift-retrain kustomize-build \
         kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate \
-        kind-deploy kind-runner k8s-status k8s-info argocd-info serve all
+        kind-deploy kind-tls kind-runner k8s-status k8s-info argocd-info serve all
 
 ##@ 1. Help, Environment Configuration (.env) & Portability
 help: ## Show available MLOps pipeline, .env configuration, and KinD cluster targets
@@ -123,8 +123,11 @@ kind-delete: ## Delete and tear down the 3-node KinD cluster completely
 kind-recreate: ## Delete existing KinD cluster and bootstrap a fresh 3-node cluster from scratch
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh recreate
 
-kind-deploy: ## Deploy/update testing overlay, run 4-gate MLflow validation, and promote to production namespace
+kind-deploy: ## Deploy/update TLS certs, testing overlay, run 4-gate MLflow validation, and promote to production namespace
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh deploy
+
+kind-tls: ## Generate/install trusted mkcert TLS certificates for https://*.localtest.me and sync K8s TLS secrets
+	CLUSTER_NAME="$(CLUSTER_NAME)" bash scripts/kind_cluster.sh tls
 
 kind-runner: ## Register/refresh the in-cluster GitHub Actions self-hosted runner pod inside KinD
 	CLUSTER_NAME="$(CLUSTER_NAME)" bash scripts/kind_cluster.sh register-runner

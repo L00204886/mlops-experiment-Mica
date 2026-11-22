@@ -209,7 +209,7 @@
   <g transform="translate(858, 182)">
     <rect x="0" y="0" width="260" height="218" rx="16" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
     <text x="130" y="27" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">MLflow v2</text>
-    <text x="130" y="44" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">In-Cluster Server (mlflow.localtest.me:8080)</text>
+    <text x="130" y="44" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">In-Cluster Server (https://mlflow.localtest.me)</text>
 
     <!-- Sub-card Left: Tracking (Blue) -->
     <rect x="16" y="56" width="108" height="56" rx="10" fill="url(#blue-grad)"/>
@@ -245,7 +245,7 @@
     <rect x="30" y="-11" width="154" height="20" rx="10" fill="#7c2d12"/>
     <text x="107" y="3" text-anchor="middle" fill="#ffedd5" font-size="9.2" font-weight="800">KIND: argocd NAMESPACE</text>
     <text x="107" y="34" text-anchor="middle" fill="#ffffff" font-size="16.5" font-weight="800">ArgoCD GitOps</text>
-    <text x="107" y="52" text-anchor="middle" fill="#ffedd5" font-size="11" font-weight="600">argocd.localtest.me:8080</text>
+    <text x="107" y="52" text-anchor="middle" fill="#ffedd5" font-size="11" font-weight="600">https://argocd.localtest.me</text>
     <rect x="14" y="64" width="186" height="84" rx="8" fill="#ffffff" fill-opacity="0.18"/>
     <text x="107" y="83" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="800">2 GitOps Applications:</text>
     <text x="107" y="101" text-anchor="middle" fill="#ffedd5" font-size="10.2" font-family="ui-monospace, monospace">1. donegal-mica-testing</text>
@@ -263,7 +263,7 @@
     <rect x="28" y="-11" width="188" height="20" rx="10" fill="#134e4a"/>
     <text x="122" y="3" text-anchor="middle" fill="#99f6e4" font-size="9.2" font-weight="800">KIND: testing NAMESPACE (1 POD)</text>
     <text x="122" y="32" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Testing Namespace Gate</text>
-    <text x="122" y="49" text-anchor="middle" fill="#ccfbf1" font-size="10.8" font-weight="600" font-family="ui-monospace, monospace">mica-test.localtest.me:8080</text>
+    <text x="122" y="49" text-anchor="middle" fill="#ccfbf1" font-size="10.5" font-weight="600" font-family="ui-monospace, monospace">https://mica-test.localtest.me</text>
     <rect x="14" y="60" width="216" height="90" rx="8" fill="#ffffff" fill-opacity="0.18"/>
     <text x="122" y="78" text-anchor="middle" fill="#fde047" font-size="10.8" font-weight="800">validate_testing_env.py (4 Gates):</text>
     <text x="122" y="95" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">1. /health &amp; /health/deep Canary</text>
@@ -286,8 +286,8 @@
     <rect x="28" y="-11" width="178" height="20" rx="10" fill="#0f172a"/>
     <text x="117" y="3" text-anchor="middle" fill="#38bdf8" font-size="9.2" font-weight="800">KIND: CONTROL-PLANE NODE</text>
     <text x="117" y="31" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Client UI &amp; Ingress</text>
-    <text x="117" y="49" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">NGINX (:8080) • Tailwind Web UI</text>
-    <text x="117" y="66" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="ui-monospace, monospace">mica.localtest.me:8080</text>
+    <text x="117" y="49" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">NGINX HTTPS (:443) • Tailwind UI</text>
+    <text x="117" y="66" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="ui-monospace, monospace">https://mica-prod.localtest.me</text>
   </g>
 
   <!-- 10. PRODUCTION NAMESPACE CARD (Red Card - 2 Anti-Affinity Pods on Workers 1 & 2) -->

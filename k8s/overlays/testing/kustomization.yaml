@@ -29,6 +29,12 @@ patches:
       name: donegal-mica-api-ingress
     patch: |-
       - op: replace
+        path: /spec/tls
+        value:
+          - hosts:
+              - mica-test.localtest.me
+            secretName: localtest-tls
+      - op: replace
         path: /spec/rules
         value:
           - host: mica-test.localtest.me

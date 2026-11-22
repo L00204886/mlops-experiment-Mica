@@ -10,6 +10,7 @@ env/
 # Local Environment Variables & Secrets (Keep .env.example tracked)
 .env
 .env.local
+certs/
 
 # MLflow & Local Runtime Logs
 mlruns/
