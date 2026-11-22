@@ -14,12 +14,11 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 
 ```mermaid
 flowchart LR
-    S1["01. Data Ingestion<br/>(Raw CSV Generator)"] --> S2["02. Data Preparation<br/>(Pandera & Leakage Drop)"]
-    S2 --> S3["03. Model Training<br/>(Random Forest & MLflow)"]
-    S3 --> S4["04. Evaluation & ONNX<br/>(R² >= 0.80 Gate & Export)"]
-    S4 --> S5["05. Deployment<br/>(Model-Baked Docker & KinD)"]
-    S5 --> S6["06. Monitoring<br/>(Canary Probe & Evidently)"]
-    S6 -->|"Drift Detected -> Retrain"| S1
+    S1["01. Data Ingestion & Prep<br/>(Pandera & Leakage Drop)"] --> S2["02. Model Training<br/>(MLflow @candidate & ONNX)"]
+    S2 --> S3["03. Testing Namespace Gate<br/>(4-Gate Check -> MLflow @production)"]
+    S3 --> S4["04. Production Namespace<br/>(2 Anti-Affinity Pods on KinD)"]
+    S4 --> S5["05. Continuous Monitoring<br/>(Canary Probe & Evidently Drift)"]
+    S5 -->|"Drift >= 30% -> Retrain"| S1
 ```
 
 ### Key Architectural Decisions
@@ -166,7 +165,25 @@ make kind-deploy
 
 Once deployed in the 3-node KinD cluster:
 - The **control-plane** node (`donegal-mica-mlops-control-plane`, labeled `ingress-ready=true`) hosts the **NGINX Ingress Controller** mapped to host port `8080` (`containerPort 80 -> hostPort 8080`).
-- The **2 worker nodes** (`donegal-mica-mlops-worker` and `donegal-mica-mlops-worker2`, labeled `mlops.atu.ie/role=serving-worker`) each run **1 replica** of `donegal-mica-api` (enforced via `nodeSelector`, `topologySpreadConstraints`, and `podAntiAffinity`).
-- Traffic enters through **NGINX Ingress** (`k8s/base/ingress.yaml`) → internal `ClusterIP` Service (`k8s/base/service.yaml`) → worker pods at **http://localhost:8080** (or **http://mica.localtest.me:8080**).
+- The **`testing` namespace** (`k8s/overlays/testing`, reconciled by ArgoCD app `donegal-mica-testing`) runs 1 candidate replica at **http://mica-test.localtest.me:8080**, where `make validate-testing` (`src/validate_testing_env.py`) runs the 4-gate validation suite and promotes the MLflow Model Registry version from `@candidate` to **`@production` / `@champion`**.
+- The **`production` namespace** (`k8s/overlays/production`, reconciled by ArgoCD app `donegal-mica-production`) runs **2 anti-affinity replicas** across `donegal-mica-mlops-worker` and `donegal-mica-mlops-worker2` at **http://localhost:8080** and **http://mica.localtest.me:8080**.
 
 ---
+
+## 5. Video Presentation Walkthrough Guide (Rubric Checklist)
+
+Use this sequence during your live, unscripted camera demonstration to cover every marking requirement in [assignment-brief.md](assignment/assignment-brief.md):
+
+1. **Architecture Diagram & Portable `.env` Setup (`diagrams/end_to_end_mlops_architecture.svg` & `.env.example`):**
+   - Open `diagrams/end_to_end_mlops_architecture.svg` and point out **Zone 1 (GitHub Cloud & Docker Hub)** vs. **Zone 2 (Local 3-Node KinD Kubernetes Cluster)** and the **`.env` + `Makefile` portability layer** (`make configure` / `make github-secrets`).
+2. **Use Case & Data Pipeline (`src/generate_data.py` & `src/clean_preprocess.py`):**
+   - Explain the 6 input features (`year_built`, `supplier_risk`, `distance_to_risk_zone_km`, `rainfall_index`, `distance_to_coast_km`, `crack_severity`) and target `mica_risk_score` (`0`–`10`).
+   - Show how `generate_data.py` injects 15 `NaN` rainfall rows, 10 `-1.0` crack severity rows, and 5 duplicates, and how `clean_preprocess.py` deduplicates, imputes medians, **drops `house_id` and `latent_exposure`** to prevent target leakage, validates the Pandera schema, and prints a SHA-256 dataset hash.
+3. **Model Summary & MLflow `@candidate` Registration (`src/train.py`):**
+   - Mention the model type (`RandomForestRegressor`, `n_estimators=200`, `max_depth=12`), inputs (6 float features), output (`mica_risk_score` `0.0`–`10.0`), and the `R² >= 0.80` quality gate (`Holdout R² = 0.9454`, `5-Fold CV R² = 0.9697`).
+   - Show how `train.py` logs parameters, metrics, diagnostic plots, and dataset SHA-256 lineage to the in-cluster MLflow server (`http://mlflow.localtest.me:8080`), exports `artifacts/model.onnx`, and registers the new version as **`@candidate`**.
+4. **Gated `testing` Namespace Validation & `@production` Promotion (`src/validate_testing_env.py` & `k8s/overlays/`):**
+   - Walk through `src/validate_testing_env.py`: explain how candidate builds deploy first to the **`testing` namespace** (`http://mica-test.localtest.me:8080`), pass the **4 validation gates** (`/health/deep` canary check, 4 Donegal Golden Scenarios & tier ordering, HTTP 400 negative contract gate, and Prometheus `/metrics`), promote the MLflow model alias from `@candidate` to **`@production` / `@champion`**, and only then unlock promotion to the **`production` namespace** (`http://mica.localtest.me:8080`).
+5. **Flask API, UI & GitHub Actions Workflows (`src/app.py` & `.github/workflows/`):**
+   - Demonstrate the live UI (`http://localhost:8080`), clicking the 4 Donegal presets and the `/health/deep` canary button, then briefly show the 4 chained GitHub Actions workflows (`1-ingest-clean.yml` → `2-train-register.yml` → `3-build-deploy.yml` ← `4-drift-retrain.yml`) and the ArgoCD dashboard (`http://argocd.localtest.me:8080`).
+

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1540 940" width="100%" height="100%" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1620 960" width="100%" height="100%" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <defs>
     <!-- Soft Card Drop Shadows matching the reference ML Platform Architecture image -->
     <filter id="card-shadow" x="-6%" y="-6%" width="114%" height="118%">
@@ -8,7 +8,7 @@
       <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.05"/>
     </filter>
 
-    <!-- Vibrant Card Gradients (Exact match to reference image palette) -->
+    <!-- Vibrant Card Gradients -->
     <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f8fafc"/>
       <stop offset="100%" stop-color="#eef2f6"/>
@@ -20,6 +20,10 @@
     <linearGradient id="green-grad" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#10b981"/>
       <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="teal-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="100%" stop-color="#0f766e"/>
     </linearGradient>
     <linearGradient id="purple-grad" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#8b5cf6"/>
@@ -62,7 +66,7 @@
       <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#7c3aed"/>
     </marker>
     <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#10b981"/>
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#059669"/>
     </marker>
     <marker id="arrow-pink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#ec4899"/>
@@ -73,344 +77,391 @@
   </defs>
 
   <!-- Main Canvas Background -->
-  <rect width="1540" height="940" rx="20" fill="url(#bg-grad)"/>
+  <rect width="1620" height="960" rx="20" fill="url(#bg-grad)"/>
 
   <!-- ===================================================================== -->
   <!-- MAIN TITLE                                                            -->
   <!-- ===================================================================== -->
-  <text x="770" y="48" text-anchor="middle" fill="#1e293b" font-size="30" font-weight="800" letter-spacing="-0.3">Donegal Mica MLOps Platform Architecture</text>
-  <text x="770" y="72" text-anchor="middle" fill="#64748b" font-size="14" font-weight="600">Showing Pipeline Components, Data &amp; Model Flow, and Exact Runtime Execution Zones (GitHub Cloud vs. Local 3-Node KinD Kubernetes Cluster)</text>
+  <text x="810" y="46" text-anchor="middle" fill="#1e293b" font-size="30" font-weight="800" letter-spacing="-0.3">Donegal Mica MLOps Platform Architecture</text>
+  <text x="810" y="70" text-anchor="middle" fill="#64748b" font-size="13.5" font-weight="600">Portable .env Config  •  Execution Zones (GitHub Cloud vs. 3-Node KinD K8s)  •  Gated Testing Namespace → MLflow @production Promotion → Production Namespace</text>
 
   <!-- ===================================================================== -->
   <!-- ZONE 1 (LEFT): GITHUB CLOUD & DOCKER HUB REGISTRY                     -->
   <!-- ===================================================================== -->
-  <rect x="26" y="92" width="600" height="585" rx="18" fill="#eef2ff" fill-opacity="0.55" stroke="#818cf8" stroke-width="2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
-  <rect x="44" y="106" width="564" height="36" rx="9" fill="#e0e7ff" stroke="#a5b4fc" stroke-width="1.2"/>
-  <circle cx="64" cy="124" r="6" fill="#4f46e5"/>
-  <text x="78" y="129" fill="#1e1b4b" font-size="13" font-weight="800" letter-spacing="0.3">ZONE 1: GITHUB ACTIONS CLOUD (ubuntu-latest) &amp; DOCKER HUB</text>
+  <rect x="24" y="90" width="560" height="600" rx="18" fill="#eef2ff" fill-opacity="0.55" stroke="#818cf8" stroke-width="2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
+  <rect x="40" y="104" width="528" height="34" rx="9" fill="#e0e7ff" stroke="#a5b4fc" stroke-width="1.2"/>
+  <circle cx="58" cy="121" r="6" fill="#4f46e5"/>
+  <text x="72" y="126" fill="#1e1b4b" font-size="12.5" font-weight="800" letter-spacing="0.3">ZONE 1: GITHUB ACTIONS CLOUD (ubuntu-latest) &amp; DOCKER HUB</text>
 
   <!-- 1. Raw Data (Blue Card) -->
-  <g transform="translate(46, 166)">
-    <rect x="0" y="0" width="146" height="86" rx="14" fill="url(#blue-grad)" filter="url(#card-shadow)"/>
-    <text x="73" y="34" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Raw Data</text>
-    <text x="73" y="54" text-anchor="middle" fill="#dbeafe" font-size="12" font-weight="600">mica_houses.csv</text>
-    <text x="73" y="71" text-anchor="middle" fill="#bfdbfe" font-size="10.5" font-weight="500">505 Donegal Rows</text>
+  <g transform="translate(40, 162)">
+    <rect x="0" y="0" width="136" height="84" rx="14" fill="url(#blue-grad)" filter="url(#card-shadow)"/>
+    <text x="68" y="32" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Raw Data</text>
+    <text x="68" y="51" text-anchor="middle" fill="#dbeafe" font-size="11.5" font-weight="600">mica_houses.csv</text>
+    <text x="68" y="68" text-anchor="middle" fill="#bfdbfe" font-size="10.2" font-weight="500">505 Donegal Rows</text>
   </g>
 
   <!-- Arrow: Raw Data -> Pandera -->
-  <line x1="192" y1="209" x2="222" y2="209" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
+  <line x1="176" y1="204" x2="204" y2="204" stroke="#334155" stroke-width="2.3" marker-end="url(#arrow-dark)"/>
 
   <!-- 2. Pandera Validation (Green Card) -->
-  <g transform="translate(226, 166)">
-    <rect x="0" y="0" width="166" height="86" rx="14" fill="url(#green-grad)" filter="url(#card-shadow)"/>
-    <text x="83" y="32" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Pandera</text>
-    <text x="83" y="51" text-anchor="middle" fill="#d1fae5" font-size="12" font-weight="600">Data Validation</text>
-    <text x="83" y="69" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-weight="500">clean_preprocess.py</text>
+  <g transform="translate(208, 162)">
+    <rect x="0" y="0" width="154" height="84" rx="14" fill="url(#green-grad)" filter="url(#card-shadow)"/>
+    <text x="77" y="31" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Pandera</text>
+    <text x="77" y="49" text-anchor="middle" fill="#d1fae5" font-size="11.5" font-weight="600">Data Validation</text>
+    <text x="77" y="66" text-anchor="middle" fill="#a7f3d0" font-size="10.2" font-weight="500">clean_preprocess.py</text>
   </g>
 
   <!-- Dashed Red Line -> Rejected / Leakage Dropped Box -->
-  <line x1="309" y1="252" x2="309" y2="286" stroke="#ef4444" stroke-width="2" stroke-dasharray="4,3"/>
-  <g transform="translate(229, 286)">
+  <line x1="285" y1="246" x2="285" y2="280" stroke="#ef4444" stroke-width="2" stroke-dasharray="4,3"/>
+  <g transform="translate(205, 280)">
     <rect x="0" y="0" width="160" height="50" rx="10" fill="#ffffff" stroke="#ef4444" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <text x="80" y="20" text-anchor="middle" fill="#dc2626" font-size="12.5" font-weight="800">Rejected / Dropped</text>
-    <text x="80" y="37" text-anchor="middle" fill="#64748b" font-size="10.2" font-weight="600">Dupes, NaNs &amp; latent_exposure</text>
+    <text x="80" y="20" text-anchor="middle" fill="#dc2626" font-size="12" font-weight="800">Rejected / Dropped</text>
+    <text x="80" y="37" text-anchor="middle" fill="#64748b" font-size="10" font-weight="600">Dupes, NaNs &amp; latent_exposure</text>
   </g>
 
   <!-- Arrow: Pandera -> Processed CSV Store -->
-  <line x1="392" y1="209" x2="422" y2="209" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
+  <line x1="362" y1="204" x2="390" y2="204" stroke="#334155" stroke-width="2.3" marker-end="url(#arrow-dark)"/>
 
-  <!-- 3. Processed CSV Store (Purple Card - Feast Equivalent) -->
-  <g transform="translate(426, 152)">
-    <rect x="0" y="0" width="182" height="172" rx="16" fill="url(#purple-grad)" filter="url(#card-shadow)"/>
-    <text x="91" y="28" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">CSV Data Store</text>
-    <text x="91" y="45" text-anchor="middle" fill="#ddd6fe" font-size="11.5" font-weight="600">Validated Artifacts</text>
+  <!-- 3. Processed CSV Store (Purple Card) -->
+  <g transform="translate(394, 150)">
+    <rect x="0" y="0" width="174" height="168" rx="16" fill="url(#purple-grad)" filter="url(#card-shadow)"/>
+    <text x="87" y="27" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">CSV Data Store</text>
+    <text x="87" y="43" text-anchor="middle" fill="#ddd6fe" font-size="11" font-weight="600">Validated Artifacts</text>
 
-    <!-- Sub-pill Left: Cleaned CSV -->
-    <rect x="12" y="58" width="76" height="52" rx="8" fill="#ffffff" fill-opacity="0.18" stroke="#c4b5fd" stroke-width="1"/>
-    <text x="50" y="79" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800">Cleaned</text>
-    <text x="50" y="96" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="600">clean_mica.csv</text>
+    <rect x="10" y="55" width="73" height="50" rx="8" fill="#ffffff" fill-opacity="0.18" stroke="#c4b5fd" stroke-width="1"/>
+    <text x="46.5" y="75" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">Cleaned</text>
+    <text x="46.5" y="92" text-anchor="middle" fill="#ede9fe" font-size="9.2" font-weight="600">clean_mica.csv</text>
 
-    <!-- Sub-pill Right: Reference Baseline -->
-    <rect x="94" y="58" width="76" height="52" rx="8" fill="#ffffff" fill-opacity="0.18" stroke="#c4b5fd" stroke-width="1"/>
-    <text x="132" y="79" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800">Baseline</text>
-    <text x="132" y="96" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="600">reference.csv</text>
+    <rect x="91" y="55" width="73" height="50" rx="8" fill="#ffffff" fill-opacity="0.18" stroke="#c4b5fd" stroke-width="1"/>
+    <text x="127.5" y="75" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">Baseline</text>
+    <text x="127.5" y="92" text-anchor="middle" fill="#ede9fe" font-size="9.2" font-weight="600">reference.csv</text>
 
-    <!-- Bottom Pill: Lineage Hash -->
-    <rect x="12" y="120" width="158" height="38" rx="8" fill="#ffffff" fill-opacity="0.16" stroke="#c4b5fd" stroke-width="1"/>
-    <text x="91" y="137" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700">6 Features + mica_risk_score</text>
-    <text x="91" y="151" text-anchor="middle" fill="#ddd6fe" font-size="9.5" font-family="ui-monospace, monospace">SHA-256 Lineage Hash</text>
+    <rect x="10" y="115" width="154" height="40" rx="8" fill="#ffffff" fill-opacity="0.16" stroke="#c4b5fd" stroke-width="1"/>
+    <text x="87" y="132" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="700">6 Features + mica_risk_score</text>
+    <text x="87" y="147" text-anchor="middle" fill="#ddd6fe" font-size="9.2" font-family="ui-monospace, monospace">SHA-256 Lineage Hash</text>
   </g>
 
-  <!-- 4. Stage 3 Cloud Build, Docker Hub & Kustomize GitOps Card (Bottom Left of Zone 1) -->
-  <g transform="translate(46, 460)">
-    <rect x="0" y="0" width="562" height="190" rx="16" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <rect x="0" y="0" width="562" height="34" rx="14" fill="#334155"/>
-    <text x="281" y="22" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="800" letter-spacing="0.3">STAGE 3 PACKAGING &amp; REGISTRY (3-build-deploy.yml on ubuntu-latest)</text>
+  <!-- 4. Portable .env & Stage 3 Packaging / Kustomize Overlays Box (Bottom Left of Zone 1) -->
+  <g transform="translate(40, 444)">
+    <rect x="0" y="0" width="528" height="224" rx="16" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8" filter="url(#card-shadow)"/>
+    <rect x="0" y="0" width="528" height="32" rx="14" fill="#334155"/>
+    <text x="264" y="21" text-anchor="middle" fill="#ffffff" font-size="11.8" font-weight="800" letter-spacing="0.3">STAGE 3 PACKAGING, .ENV CONFIG &amp; DUAL KUSTOMIZE OVERLAYS (3-build-deploy.yml)</text>
+
+    <!-- .env Portability Strip -->
+    <rect x="16" y="42" width="496" height="30" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="264" y="61" text-anchor="middle" fill="#1e293b" font-size="10.8" font-weight="700" font-family="ui-monospace, monospace">.env + make configure → Syncs GITHUB_USER, REPO_NAME, IMAGE_NAME, CLUSTER_NAME</text>
 
     <!-- Docker Build & Docker Hub Sub-Card -->
-    <rect x="20" y="50" width="250" height="122" rx="12" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
-    <text x="145" y="76" text-anchor="middle" fill="#38bdf8" font-size="15" font-weight="800">Docker Hub Registry</text>
-    <text x="145" y="95" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="600">Model-Baked ONNX Container</text>
-    <rect x="34" y="108" width="222" height="48" rx="8" fill="#334155"/>
-    <text x="145" y="127" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700" font-family="ui-monospace, monospace">l00204886/donegal-mica-api</text>
-    <text x="145" y="144" text-anchor="middle" fill="#93c5fd" font-size="10" font-family="ui-monospace, monospace">Bakes model.onnx + reference.csv</text>
+    <rect x="16" y="82" width="234" height="126" rx="12" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
+    <text x="133" y="106" text-anchor="middle" fill="#38bdf8" font-size="14.5" font-weight="800">Docker Hub Registry</text>
+    <text x="133" y="124" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">Model-Baked ONNX Container</text>
+    <rect x="28" y="136" width="210" height="58" rx="8" fill="#334155"/>
+    <text x="133" y="154" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">l00204886/donegal-mica-api</text>
+    <text x="133" y="170" text-anchor="middle" fill="#93c5fd" font-size="9.8" font-family="ui-monospace, monospace">Bakes model.onnx + reference.csv</text>
+    <text x="133" y="185" text-anchor="middle" fill="#fde047" font-size="9.5" font-weight="700">make docker-build-push</text>
 
     <!-- Arrow inside Stage 3 box -->
-    <line x1="270" y1="111" x2="298" y2="111" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+    <line x1="250" y1="145" x2="274" y2="145" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
 
-    <!-- Kustomize GitOps Manifest Sub-Card -->
-    <rect x="302" y="50" width="240" height="122" rx="12" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <text x="422" y="76" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="800">Kustomize GitOps</text>
-    <text x="422" y="95" text-anchor="middle" fill="#cffafe" font-size="11.5" font-weight="600">GitHub Repo (main branch)</text>
-    <rect x="316" y="108" width="212" height="48" rx="8" fill="#0e7490"/>
-    <text x="422" y="127" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">k8s/overlays/kind/kustomization</text>
-    <text x="422" y="144" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">Updates newTag + [skip ci]</text>
+    <!-- Dual Kustomize GitOps Manifest Sub-Card -->
+    <rect x="278" y="82" width="234" height="126" rx="12" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <text x="395" y="106" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Dual Kustomize GitOps</text>
+    <text x="395" y="124" text-anchor="middle" fill="#cffafe" font-size="11" font-weight="600">Staged Overlay Promotion</text>
+    <rect x="290" y="136" width="210" height="58" rx="8" fill="#0e7490"/>
+    <text x="395" y="154" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">1. k8s/overlays/testing (1st)</text>
+    <text x="395" y="170" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">2. k8s/overlays/production (Gated)</text>
+    <text x="395" y="185" text-anchor="middle" fill="#cffafe" font-size="9.5" font-weight="600">Commits newTag with [skip ci]</text>
   </g>
 
   <!-- ===================================================================== -->
   <!-- ZONE 2 (RIGHT): LOCAL 3-NODE KIND KUBERNETES CLUSTER                  -->
   <!-- ===================================================================== -->
-  <rect x="650" y="92" width="864" height="585" rx="18" fill="#ecfeff" fill-opacity="0.6" stroke="#06b6d4" stroke-width="2.2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
-  <rect x="668" y="106" width="828" height="36" rx="9" fill="#cffafe" stroke="#22d3ee" stroke-width="1.2"/>
-  <circle cx="688" cy="124" r="6" fill="#0891b2"/>
-  <text x="702" y="129" fill="#083344" font-size="13" font-weight="800" letter-spacing="0.3">ZONE 2: LOCAL 3-NODE KIND KUBERNETES CLUSTER (donegal-mica-mlops — 1 Control-Plane + 2 Workers)</text>
+  <rect x="608" y="90" width="988" height="600" rx="18" fill="#ecfeff" fill-opacity="0.6" stroke="#06b6d4" stroke-width="2.2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
+  <rect x="624" y="104" width="956" height="34" rx="9" fill="#cffafe" stroke="#22d3ee" stroke-width="1.2"/>
+  <circle cx="644" cy="121" r="6" fill="#0891b2"/>
+  <text x="658" y="126" fill="#083344" font-size="12.5" font-weight="800" letter-spacing="0.3">ZONE 2: LOCAL 3-NODE KIND KUBERNETES CLUSTER (donegal-mica-mlops — mlops-infra, argocd, testing &amp; production Namespaces)</text>
 
   <!-- Sub-Boundary 2A: Namespace mlops-infra (Self-Hosted Runner + MLflow) -->
-  <rect x="668" y="154" width="490" height="300" rx="14" fill="#ffffff" fill-opacity="0.7" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3"/>
-  <text x="684" y="174" fill="#334155" font-size="11.5" font-weight="800">Namespace: mlops-infra (In-Cluster GitHub Runner Pod &amp; MLflow v2 Server)</text>
+  <rect x="624" y="150" width="510" height="266" rx="14" fill="#ffffff" fill-opacity="0.72" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3"/>
+  <text x="640" y="170" fill="#334155" font-size="11.2" font-weight="800">Namespace: mlops-infra (In-Cluster GitHub Runner Pod &amp; Standalone MLflow v2 Server)</text>
 
   <!-- 5. Training Pipeline (Orange Card - runs in KinD Runner Pod) -->
-  <g transform="translate(684, 232)">
-    <rect x="0" y="0" width="174" height="104" rx="14" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
-    <rect x="22" y="-11" width="130" height="20" rx="10" fill="#78350f"/>
-    <text x="87" y="3" text-anchor="middle" fill="#fef3c7" font-size="9.5" font-weight="800">KIND RUNNER POD</text>
-    <text x="87" y="36" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Training Pipeline</text>
-    <text x="87" y="55" text-anchor="middle" fill="#fef3c7" font-size="12" font-weight="600">scikit-learn + skl2onnx</text>
-    <text x="87" y="74" text-anchor="middle" fill="#fde68a" font-size="10.8" font-weight="700">RandomForest (R² = 0.95)</text>
-    <text x="87" y="90" text-anchor="middle" fill="#ffffff" font-size="10" font-family="ui-monospace, monospace">Gate: R² &gt;= 0.80</text>
+  <g transform="translate(640, 214)">
+    <rect x="0" y="0" width="182" height="114" rx="14" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
+    <rect x="24" y="-11" width="134" height="20" rx="10" fill="#78350f"/>
+    <text x="91" y="3" text-anchor="middle" fill="#fef3c7" font-size="9.2" font-weight="800">KIND RUNNER POD (WF2)</text>
+    <text x="91" y="34" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Training Pipeline</text>
+    <text x="91" y="52" text-anchor="middle" fill="#fef3c7" font-size="11.5" font-weight="600">src/train.py (make train)</text>
+    <text x="91" y="70" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">RandomForest (R² = 0.9454)</text>
+    <text x="91" y="86" text-anchor="middle" fill="#ffffff" font-size="10" font-family="ui-monospace, monospace">Gate: Holdout R² &gt;= 0.80</text>
+    <text x="91" y="102" text-anchor="middle" fill="#78350f" font-size="9.8" font-weight="800">Registers @candidate</text>
   </g>
 
   <!-- Dashed Purple Arrow: CSV Data Store (Zone 1) -> Training Pipeline (Zone 2) -->
-  <path d="M 517 324 L 517 368 L 640 368 L 640 284 L 680 284" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrow-purple)"/>
-  <text x="582" y="358" text-anchor="middle" fill="#6d28d9" font-size="11" font-weight="700">clean_mica.csv</text>
+  <path d="M 481 318 L 481 356 L 596 356 L 596 271 L 636 271" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrow-purple)"/>
+  <text x="540" y="347" text-anchor="middle" fill="#6d28d9" font-size="10.8" font-weight="700">clean_mica.csv</text>
 
   <!-- Arrow: Training Pipeline -> MLflow -->
-  <line x1="858" y1="284" x2="888" y2="284" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
+  <line x1="822" y1="271" x2="854" y2="271" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
 
-  <!-- 6. MLflow Dark Card (Exact Match to Reference MLflow Card) -->
-  <g transform="translate(892, 186)">
-    <rect x="0" y="0" width="250" height="212" rx="16" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
-    <text x="125" y="28" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">MLflow</text>
-    <text x="125" y="45" text-anchor="middle" fill="#94a3b8" font-size="10.8" font-weight="600">In-Cluster Server (mlflow.localtest.me)</text>
+  <!-- 6. MLflow Dark Card (With @candidate -> @production promotion lifecycle) -->
+  <g transform="translate(858, 182)">
+    <rect x="0" y="0" width="260" height="218" rx="16" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
+    <text x="130" y="27" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">MLflow v2</text>
+    <text x="130" y="44" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">In-Cluster Server (mlflow.localtest.me:8080)</text>
 
     <!-- Sub-card Left: Tracking (Blue) -->
-    <rect x="16" y="58" width="104" height="58" rx="10" fill="url(#blue-grad)"/>
-    <text x="68" y="81" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Tracking</text>
-    <text x="68" y="99" text-anchor="middle" fill="#dbeafe" font-size="10.5" font-weight="600">Params / Metrics</text>
+    <rect x="16" y="56" width="108" height="56" rx="10" fill="url(#blue-grad)"/>
+    <text x="70" y="78" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Tracking</text>
+    <text x="70" y="96" text-anchor="middle" fill="#dbeafe" font-size="10.2" font-weight="600">Params / Metrics</text>
 
     <!-- Sub-card Right: Registry (Green) -->
-    <rect x="130" y="58" width="104" height="58" rx="10" fill="url(#green-grad)"/>
-    <text x="182" y="81" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Registry</text>
-    <text x="182" y="99" text-anchor="middle" fill="#d1fae5" font-size="10.5" font-weight="600">Model Versions</text>
+    <rect x="136" y="56" width="108" height="56" rx="10" fill="url(#green-grad)"/>
+    <text x="190" y="78" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Registry</text>
+    <text x="190" y="96" text-anchor="middle" fill="#d1fae5" font-size="10.2" font-weight="600">Gated Aliases</text>
 
-    <!-- Staging & Production Status Dots Bar -->
-    <rect x="16" y="128" width="218" height="36" rx="8" fill="#334155" fill-opacity="0.7"/>
-    <circle cx="42" cy="146" r="7" fill="#f59e0b"/>
-    <text x="56" y="150" fill="#cbd5e1" font-size="11" font-weight="700">@candidate</text>
-    <circle cx="140" cy="146" r="7" fill="#10b981"/>
-    <text x="154" y="150" fill="#cbd5e1" font-size="11" font-weight="700">@production</text>
+    <!-- Candidate -> Production Status Dots Bar -->
+    <rect x="16" y="122" width="228" height="44" rx="8" fill="#334155" fill-opacity="0.75"/>
+    <circle cx="34" cy="144" r="6.5" fill="#f59e0b"/>
+    <text x="46" y="148" fill="#fde68a" font-size="10.8" font-weight="700">@candidate</text>
+    <text x="118" y="148" fill="#94a3b8" font-size="11" font-weight="800">──►</text>
+    <circle cx="150" cy="144" r="6.5" fill="#10b981"/>
+    <text x="162" y="148" fill="#6ee7b7" font-size="10.8" font-weight="700">@production</text>
 
     <!-- Bottom Artifact Pill -->
-    <rect x="16" y="174" width="218" height="26" rx="6" fill="#334155"/>
-    <text x="125" y="191" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600" font-family="ui-monospace, monospace">model.onnx • reference_data.csv</text>
+    <rect x="16" y="176" width="228" height="28" rx="6" fill="#334155"/>
+    <text x="130" y="194" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600" font-family="ui-monospace, monospace">model.onnx • model_metadata.json</text>
   </g>
 
   <!-- Arrow: MLflow Exported ONNX -> Stage 3 Docker Hub Bake (Zone 1) -->
-  <path d="M 1017 398 L 1017 434 L 190 434 L 190 456" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
-  <rect x="465" y="421" width="210" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
-  <text x="570" y="437" text-anchor="middle" fill="#334155" font-size="11" font-weight="700">Exports model.onnx to Bake</text>
+  <path d="M 731 328 L 731 428 L 160 428 L 160 440" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+  <rect x="315" y="415" width="220" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="425" y="431" text-anchor="middle" fill="#334155" font-size="10.8" font-weight="700">Exports model.onnx to Bake</text>
 
   <!-- 7. ArgoCD GitOps Card (Namespace: argocd inside KinD) -->
-  <g transform="translate(684, 488)">
-    <rect x="0" y="0" width="210" height="146" rx="16" fill="url(#argo-grad)" filter="url(#card-shadow)"/>
-    <rect x="28" y="-11" width="154" height="20" rx="10" fill="#7c2d12"/>
-    <text x="105" y="3" text-anchor="middle" fill="#ffedd5" font-size="9.5" font-weight="800">KIND: argocd NAMESPACE</text>
-    <text x="105" y="36" text-anchor="middle" fill="#ffffff" font-size="17" font-weight="800">ArgoCD GitOps</text>
-    <text x="105" y="55" text-anchor="middle" fill="#ffedd5" font-size="11.5" font-weight="600">argocd.localtest.me:8080</text>
-    <rect x="14" y="68" width="182" height="62" rx="8" fill="#ffffff" fill-opacity="0.18"/>
-    <text x="105" y="88" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700">1. overlays/testing (Gate)</text>
-    <text x="105" y="105" text-anchor="middle" fill="#ffedd5" font-size="10.8" font-weight="700">2. overlays/production</text>
-    <text x="105" y="121" text-anchor="middle" fill="#fde047" font-size="10" font-weight="700">Auto-Sync • Self-Heal</text>
+  <g transform="translate(624, 482)">
+    <rect x="0" y="0" width="214" height="164" rx="16" fill="url(#argo-grad)" filter="url(#card-shadow)"/>
+    <rect x="30" y="-11" width="154" height="20" rx="10" fill="#7c2d12"/>
+    <text x="107" y="3" text-anchor="middle" fill="#ffedd5" font-size="9.2" font-weight="800">KIND: argocd NAMESPACE</text>
+    <text x="107" y="34" text-anchor="middle" fill="#ffffff" font-size="16.5" font-weight="800">ArgoCD GitOps</text>
+    <text x="107" y="52" text-anchor="middle" fill="#ffedd5" font-size="11" font-weight="600">argocd.localtest.me:8080</text>
+    <rect x="14" y="64" width="186" height="84" rx="8" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="107" y="83" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="800">2 GitOps Applications:</text>
+    <text x="107" y="101" text-anchor="middle" fill="#ffedd5" font-size="10.2" font-family="ui-monospace, monospace">1. donegal-mica-testing</text>
+    <text x="107" y="117" text-anchor="middle" fill="#ffedd5" font-size="10.2" font-family="ui-monospace, monospace">2. donegal-mica-production</text>
+    <text x="107" y="136" text-anchor="middle" fill="#fde047" font-size="10" font-weight="700">Auto-Sync • Prune • Self-Heal</text>
   </g>
 
   <!-- Arrow: Kustomize GitOps (Zone 1) -> ArgoCD (Zone 2) -->
-  <line x1="608" y1="561" x2="680" y2="561" stroke="#ea580c" stroke-width="2.5" marker-end="url(#arrow-argo)"/>
-  <text x="644" y="549" text-anchor="middle" fill="#c2410c" font-size="10.5" font-weight="800">Git Sync</text>
+  <line x1="568" y1="564" x2="620" y2="564" stroke="#ea580c" stroke-width="2.5" marker-end="url(#arrow-argo)"/>
+  <text x="594" y="553" text-anchor="middle" fill="#c2410c" font-size="10" font-weight="800">Git Sync</text>
 
-  <!-- 8. Client Apps & NGINX Ingress (Slate Card - Top Right inside KinD) -->
-  <g transform="translate(954, 468)">
-    <rect x="0" y="0" width="218" height="84" rx="14" fill="url(#slate-grad)" filter="url(#card-shadow)"/>
-    <rect x="24" y="-11" width="170" height="20" rx="10" fill="#0f172a"/>
-    <text x="109" y="3" text-anchor="middle" fill="#38bdf8" font-size="9.5" font-weight="800">KIND: CONTROL-PLANE NODE</text>
-    <text x="109" y="32" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Client UI &amp; Ingress</text>
-    <text x="109" y="51" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="600">NGINX (:8080) • Tailwind Web UI</text>
-    <text x="109" y="68" text-anchor="middle" fill="#cbd5e1" font-size="10.2" font-family="ui-monospace, monospace">mica.localtest.me:8080</text>
+  <!-- 8. TESTING NAMESPACE CARD (Teal Card - Pre-Production 4-Gate Validator) -->
+  <g transform="translate(874, 482)">
+    <rect x="0" y="0" width="244" height="164" rx="16" fill="url(#teal-grad)" filter="url(#card-shadow)"/>
+    <rect x="28" y="-11" width="188" height="20" rx="10" fill="#134e4a"/>
+    <text x="122" y="3" text-anchor="middle" fill="#99f6e4" font-size="9.2" font-weight="800">KIND: testing NAMESPACE (1 POD)</text>
+    <text x="122" y="32" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Testing Namespace Gate</text>
+    <text x="122" y="49" text-anchor="middle" fill="#ccfbf1" font-size="10.8" font-weight="600" font-family="ui-monospace, monospace">mica-test.localtest.me:8080</text>
+    <rect x="14" y="60" width="216" height="90" rx="8" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="122" y="78" text-anchor="middle" fill="#fde047" font-size="10.8" font-weight="800">validate_testing_env.py (4 Gates):</text>
+    <text x="122" y="95" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">1. /health &amp; /health/deep Canary</text>
+    <text x="122" y="111" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">2. 4 Donegal Golden Scenarios</text>
+    <text x="122" y="127" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">3. HTTP 400 Negative Contract Check</text>
+    <text x="122" y="143" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">4. Prometheus /metrics Verification</text>
   </g>
 
-  <!-- 9. Flask + ONNX API (Red Card - Testing Gate -> Production Namespaces) -->
-  <g transform="translate(954, 566)">
-    <rect x="0" y="0" width="218" height="102" rx="16" fill="url(#red-grad)" filter="url(#card-shadow)"/>
-    <text x="109" y="24" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Flask + ONNX API</text>
-    <text x="109" y="41" text-anchor="middle" fill="#fee2e2" font-size="10.5" font-weight="700">testing NS (Gate) → production NS (2 Pods)</text>
-    <rect x="14" y="50" width="190" height="42" rx="8" fill="#ffffff" fill-opacity="0.18"/>
-    <text x="109" y="67" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">POST /predict • GET /metrics</text>
-    <text x="109" y="83" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">GET /health/deep (Canary)</text>
+  <!-- Arrow: ArgoCD -> Testing Namespace -->
+  <line x1="838" y1="564" x2="870" y2="564" stroke="#ea580c" stroke-width="2.4" marker-end="url(#arrow-argo)"/>
+
+  <!-- GREEN FEEDBACK ARROW: Testing Namespace Validation -> MLflow (@candidate -> @production) -->
+  <line x1="996" y1="471" x2="996" y2="404" stroke="#059669" stroke-width="2.8" marker-end="url(#arrow-green)"/>
+  <rect x="886" y="425" width="220" height="26" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5" filter="url(#zone-shadow)"/>
+  <text x="996" y="442" text-anchor="middle" fill="#065f46" font-size="10.5" font-weight="800">Promotes @candidate → @production</text>
+
+  <!-- 9. Client UI & NGINX Ingress (Slate Card - Control-Plane Node) -->
+  <g transform="translate(1162, 412)">
+    <rect x="0" y="0" width="234" height="82" rx="14" fill="url(#slate-grad)" filter="url(#card-shadow)"/>
+    <rect x="28" y="-11" width="178" height="20" rx="10" fill="#0f172a"/>
+    <text x="117" y="3" text-anchor="middle" fill="#38bdf8" font-size="9.2" font-weight="800">KIND: CONTROL-PLANE NODE</text>
+    <text x="117" y="31" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Client UI &amp; Ingress</text>
+    <text x="117" y="49" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">NGINX (:8080) • Tailwind Web UI</text>
+    <text x="117" y="66" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="ui-monospace, monospace">mica.localtest.me:8080</text>
   </g>
 
-  <!-- Arrow: ArgoCD -> Flask + ONNX API -->
-  <line x1="894" y1="595" x2="950" y2="595" stroke="#ea580c" stroke-width="2.4" marker-end="url(#arrow-argo)"/>
-  <text x="922" y="585" text-anchor="middle" fill="#c2410c" font-size="10" font-weight="800">Deploys</text>
-
-  <!-- Request / Response Arrows between Client UI & Flask API -->
-  <line x1="1030" y1="552" x2="1030" y2="564" stroke="#334155" stroke-width="2" marker-end="url(#arrow-dark)"/>
-  <line x1="1096" y1="566" x2="1096" y2="554" stroke="#10b981" stroke-width="2" marker-end="url(#arrow-green)"/>
-
-  <!-- 10. Evidently ML Monitoring (Pink Card - Far Right inside KinD) -->
-  <g transform="translate(1236, 176)">
-    <rect x="0" y="0" width="256" height="176" rx="16" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
-    <rect x="48" y="-11" width="160" height="20" rx="10" fill="#831843"/>
-    <text x="128" y="3" text-anchor="middle" fill="#fce7f3" font-size="9.5" font-weight="800">KIND RUNNER POD (STAGE 4)</text>
-    <text x="128" y="34" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">Evidently AI</text>
-    <text x="128" y="53" text-anchor="middle" fill="#fce7f3" font-size="12.5" font-weight="600">ML &amp; Drift Monitoring</text>
-
-    <rect x="18" y="66" width="220" height="92" rx="10" fill="#ffffff" fill-opacity="0.18"/>
-    <text x="128" y="88" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Feature Data Drift (&gt;= 30%)</text>
-    <text x="128" y="108" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Prometheus Telemetry (/metrics)</text>
-    <text x="128" y="128" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Canary Latency &amp; Health</text>
-    <text x="128" y="147" text-anchor="middle" fill="#fde047" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">artifacts/drift_report.html</text>
+  <!-- 10. PRODUCTION NAMESPACE CARD (Red Card - 2 Anti-Affinity Pods on Workers 1 & 2) -->
+  <g transform="translate(1162, 520)">
+    <rect x="0" y="0" width="234" height="126" rx="16" fill="url(#red-grad)" filter="url(#card-shadow)"/>
+    <rect x="20" y="-11" width="194" height="20" rx="10" fill="#7f1d1d"/>
+    <text x="117" y="3" text-anchor="middle" fill="#fecaca" font-size="9.2" font-weight="800">KIND: production NAMESPACE (2 PODS)</text>
+    <text x="117" y="31" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Flask + ONNX (Prod)</text>
+    <text x="117" y="48" text-anchor="middle" fill="#fee2e2" font-size="10.5" font-weight="700">2 Anti-Affinity Pods (Workers 1 &amp; 2)</text>
+    <rect x="14" y="58" width="206" height="54" rx="8" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="117" y="76" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">POST /predict • GET /metrics</text>
+    <text x="117" y="92" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">GET /health/deep (Canary)</text>
+    <text x="117" y="106" text-anchor="middle" fill="#fee2e2" font-size="9.5" font-weight="600">Unlocked Only After Testing Gate</text>
   </g>
 
-  <!-- Dashed Pink Line: Flask API Predictions -> Evidently -->
-  <path d="M 1172 617 L 1208 617 L 1208 264 L 1232 264" fill="none" stroke="#ec4899" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arrow-pink)"/>
-  <text x="1190" y="455" text-anchor="middle" fill="#db2777" font-size="11" font-weight="700" transform="rotate(-90 1190 455)">Predictions (inference_logs.csv)</text>
+  <!-- Arrow: Testing Namespace Gate -> Production Namespace -->
+  <line x1="1118" y1="583" x2="1158" y2="583" stroke="#059669" stroke-width="2.8" marker-end="url(#arrow-green)"/>
+  <text x="1138" y="571" text-anchor="middle" fill="#065f46" font-size="9.8" font-weight="800">PASS</text>
+
+  <!-- Request / Response Arrows between Client UI & Production Flask API -->
+  <line x1="1250" y1="494" x2="1250" y2="508" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+  <line x1="1308" y1="509" x2="1308" y2="496" stroke="#059669" stroke-width="2.2" marker-end="url(#arrow-green)"/>
+
+  <!-- 11. Evidently ML Monitoring (Pink Card - Far Right inside KinD) -->
+  <g transform="translate(1330, 166)">
+    <rect x="0" y="0" width="246" height="162" rx="16" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
+    <rect x="43" y="-11" width="160" height="20" rx="10" fill="#831843"/>
+    <text x="123" y="3" text-anchor="middle" fill="#fce7f3" font-size="9.2" font-weight="800">KIND RUNNER POD (STAGE 4)</text>
+    <text x="123" y="32" text-anchor="middle" fill="#ffffff" font-size="17.5" font-weight="800">Evidently AI</text>
+    <text x="123" y="49" text-anchor="middle" fill="#fce7f3" font-size="11.5" font-weight="600">ML &amp; Drift Monitoring</text>
+
+    <rect x="16" y="60" width="214" height="86" rx="10" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="123" y="80" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Feature Data Drift (&gt;= 30%)</text>
+    <text x="123" y="99" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Prometheus Telemetry (/metrics)</text>
+    <text x="123" y="118" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Canary Latency &amp; Health</text>
+    <text x="123" y="136" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">artifacts/drift_report.html</text>
+  </g>
+
+  <!-- Dashed Pink Line: Production Flask API Predictions -> Evidently -->
+  <path d="M 1396 583 L 1426 583 L 1426 332" fill="none" stroke="#ec4899" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arrow-pink)"/>
 
   <!-- Arrow: Evidently -> ALERT Box -->
-  <line x1="1364" y1="352" x2="1364" y2="394" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+  <line x1="1505" y1="328" x2="1505" y2="358" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
 
-  <!-- 11. ALERT Box (White with Red Border - Exact Match to Reference) -->
-  <g transform="translate(1269, 398)">
-    <rect x="0" y="0" width="190" height="64" rx="12" fill="#ffffff" stroke="#ef4444" stroke-width="2.2" filter="url(#card-shadow)"/>
-    <text x="95" y="27" text-anchor="middle" fill="#dc2626" font-size="16" font-weight="800">ALERT</text>
-    <text x="95" y="47" text-anchor="middle" fill="#64748b" font-size="12" font-weight="600">Drift Threshold (&gt;= 30%)</text>
+  <!-- 12. ALERT Box (White with Red Border) -->
+  <g transform="translate(1432, 362)">
+    <rect x="0" y="0" width="146" height="58" rx="12" fill="#ffffff" stroke="#ef4444" stroke-width="2.2" filter="url(#card-shadow)"/>
+    <text x="73" y="24" text-anchor="middle" fill="#dc2626" font-size="15" font-weight="800">ALERT</text>
+    <text x="73" y="43" text-anchor="middle" fill="#64748b" font-size="11" font-weight="600">Drift &gt;= 30%</text>
   </g>
 
   <!-- Dashed Pink Retrain Trigger Loop: ALERT -> Retrain Trigger Pill -> Training Pipeline -->
-  <path d="M 1364 462 L 1364 656 L 664 656 L 664 310 L 680 310" fill="none" stroke="#ec4899" stroke-width="2.6" stroke-dasharray="8,5" marker-end="url(#arrow-pink)"/>
-  <g transform="translate(1190, 636)">
-    <rect x="0" y="0" width="210" height="36" rx="10" fill="#ffffff" stroke="#ec4899" stroke-width="2" filter="url(#card-shadow)"/>
-    <text x="105" y="23" text-anchor="middle" fill="#db2777" font-size="13" font-weight="800">Retrain Trigger (WF4 → WF2)</text>
+  <path d="M 1505 420 L 1505 670 L 614 670 L 614 295 L 636 295" fill="none" stroke="#ec4899" stroke-width="2.6" stroke-dasharray="8,5" marker-end="url(#arrow-pink)"/>
+  <g transform="translate(1240, 652)">
+    <rect x="0" y="0" width="218" height="34" rx="10" fill="#ffffff" stroke="#ec4899" stroke-width="2" filter="url(#card-shadow)"/>
+    <text x="109" y="22" text-anchor="middle" fill="#db2777" font-size="12.5" font-weight="800">Retrain Trigger (WF4 → WF2)</text>
   </g>
 
   <!-- ===================================================================== -->
-  <!-- BOTTOM LIGHT-BLUE CI/CD BAR (Exact Match to Reference CI/CD Bar)      -->
+  <!-- BOTTOM LIGHT-BLUE CI/CD & CT BAR (Expanded 8-Step Gated Pipeline)     -->
   <!-- ===================================================================== -->
-  <rect x="26" y="704" width="1488" height="106" rx="16" fill="#e0f2fe" stroke="#38bdf8" stroke-width="2" filter="url(#zone-shadow)"/>
+  <rect x="24" y="714" width="1572" height="108" rx="16" fill="#e0f2fe" stroke="#38bdf8" stroke-width="2" filter="url(#zone-shadow)"/>
 
-  <text x="54" y="748" fill="#0284c7" font-size="18" font-weight="800">CI/CD &amp; CT</text>
-  <text x="54" y="769" fill="#475569" font-size="12.5" font-weight="600">GitHub Actions</text>
-  <text x="54" y="786" fill="#0369a1" font-size="11" font-weight="700" font-family="ui-monospace, monospace">Unified Makefile</text>
+  <text x="46" y="756" fill="#0284c7" font-size="17" font-weight="800">CI/CD &amp; CT</text>
+  <text x="46" y="776" fill="#475569" font-size="12" font-weight="600">GitHub Actions</text>
+  <text x="46" y="793" fill="#0369a1" font-size="10.8" font-weight="700" font-family="ui-monospace, monospace">Makefile + .env</text>
 
-  <!-- Step 1: Checkout & Install -->
-  <g transform="translate(178, 725)">
-    <rect x="0" y="0" width="136" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <text x="68" y="27" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">make install</text>
-    <text x="68" y="46" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">Checkout &amp; Deps</text>
+  <!-- Step 1: .env Config -->
+  <g transform="translate(156, 736)">
+    <rect x="0" y="0" width="142" height="64" rx="10" fill="url(#slate-grad)" filter="url(#card-shadow)"/>
+    <rect x="26" y="-9" width="90" height="17" rx="8" fill="#0f172a"/>
+    <text x="71" y="3" text-anchor="middle" fill="#38bdf8" font-size="8.5" font-weight="800">PORTABILITY</text>
+    <text x="71" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">.env Config</text>
+    <text x="71" y="47" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="600">make configure</text>
   </g>
-  <line x1="314" y1="757" x2="336" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+  <line x1="298" y1="768" x2="314" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
   <!-- Step 2: WF1 Ingest & Clean -->
-  <g transform="translate(336, 725)">
-    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <rect x="38" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
-    <text x="88" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.8" font-weight="800">CLOUD RUNNER</text>
-    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">1-Ingest-Clean</text>
-    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">Pandera &amp; Pytest (8/8)</text>
+  <g transform="translate(314, 736)">
+    <rect x="0" y="0" width="154" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <rect x="27" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
+    <text x="77" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.5" font-weight="800">CLOUD RUNNER</text>
+    <text x="77" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">1-Ingest-Clean</text>
+    <text x="77" y="47" text-anchor="middle" fill="#cffafe" font-size="10" font-weight="600">Pandera &amp; Pytest (9/9)</text>
   </g>
-  <line x1="512" y1="757" x2="534" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+  <line x1="468" y1="768" x2="484" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
-  <!-- Step 3: WF2 Train & Register -->
-  <g transform="translate(534, 725)">
-    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <rect x="33" y="-9" width="110" height="17" rx="8" fill="#065f46"/>
-    <text x="88" y="3" text-anchor="middle" fill="#d1fae5" font-size="8.8" font-weight="800">KIND RUNNER POD</text>
-    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">2-Train-Register</text>
-    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">MLflow &amp; ONNX Export</text>
+  <!-- Step 3: WF2 Train (@candidate) -->
+  <g transform="translate(484, 736)">
+    <rect x="0" y="0" width="158" height="64" rx="10" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
+    <rect x="24" y="-9" width="110" height="17" rx="8" fill="#78350f"/>
+    <text x="79" y="3" text-anchor="middle" fill="#fef3c7" font-size="8.5" font-weight="800">KIND RUNNER POD</text>
+    <text x="79" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">2-Train Model</text>
+    <text x="79" y="47" text-anchor="middle" fill="#fef3c7" font-size="10" font-weight="700">MLflow @candidate</text>
   </g>
-  <line x1="710" y1="757" x2="732" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+  <line x1="642" y1="768" x2="658" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
-  <!-- Step 4: WF3 Build, Validate in Testing & Promote Production -->
-  <g transform="translate(732, 725)">
-    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <rect x="28" y="-9" width="120" height="17" rx="8" fill="#1e3a8a"/>
-    <text x="88" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.5" font-weight="800">TESTING → PROD GATE</text>
-    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">3-Build-Deploy</text>
-    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.2" font-weight="600">Test NS Gate → MLflow Prod</text>
-  </g>
-  <line x1="908" y1="757" x2="930" y2="757" stroke="#0284c7" stroke-width="2.2"/>
-
-  <!-- Step 5: WF4 Drift & Retrain -->
-  <g transform="translate(930, 725)">
-    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#green-grad)" filter="url(#card-shadow)"/>
-    <rect x="33" y="-9" width="110" height="17" rx="8" fill="#831843"/>
-    <text x="88" y="3" text-anchor="middle" fill="#fce7f3" font-size="8.8" font-weight="800">KIND RUNNER POD</text>
-    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">4-Drift-Retrain</text>
-    <text x="88" y="47" text-anchor="middle" fill="#d1fae5" font-size="10.5" font-weight="600">Evidently Cron Loop</text>
-  </g>
-  <line x1="1106" y1="757" x2="1128" y2="757" stroke="#059669" stroke-width="2.2"/>
-
-  <!-- Step 6: Docker Model-Baked Container (Dark Card matching sample) -->
-  <g transform="translate(1128, 725)">
+  <!-- Step 4: Stage 3A Docker Bake -->
+  <g transform="translate(658, 736)">
     <rect x="0" y="0" width="150" height="64" rx="10" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
-    <text x="75" y="27" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Docker + ONNX</text>
-    <text x="75" y="46" text-anchor="middle" fill="#94a3b8" font-size="10.8" font-weight="600">Model-Baked Image</text>
+    <rect x="25" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
+    <text x="75" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.5" font-weight="800">STAGE 3A (CD)</text>
+    <text x="75" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">3A-Docker Bake</text>
+    <text x="75" y="47" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="600">Bake model.onnx</text>
   </g>
-  <line x1="1278" y1="757" x2="1300" y2="757" stroke="#1e293b" stroke-width="2.2"/>
+  <line x1="808" y1="768" x2="824" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
-  <!-- Step 7: KinD K8s & ArgoCD Sync -->
-  <g transform="translate(1300, 725)">
-    <rect x="0" y="0" width="132" height="64" rx="10" fill="url(#argo-grad)" filter="url(#card-shadow)"/>
-    <text x="66" y="27" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">ArgoCD Sync</text>
-    <text x="66" y="46" text-anchor="middle" fill="#ffedd5" font-size="10.8" font-weight="600">3-Node KinD K8s</text>
+  <!-- Step 5: Stage 3B Deploy Testing -->
+  <g transform="translate(824, 736)">
+    <rect x="0" y="0" width="158" height="64" rx="10" fill="url(#teal-grad)" filter="url(#card-shadow)"/>
+    <rect x="24" y="-9" width="110" height="17" rx="8" fill="#134e4a"/>
+    <text x="79" y="3" text-anchor="middle" fill="#99f6e4" font-size="8.5" font-weight="800">STAGE 3B (TEST NS)</text>
+    <text x="79" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">3B-Deploy Testing</text>
+    <text x="79" y="47" text-anchor="middle" fill="#ccfbf1" font-size="10" font-weight="600">overlays/testing</text>
+  </g>
+  <line x1="982" y1="768" x2="998" y2="768" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 6: Stage 3C Validate & MLflow Promote -->
+  <g transform="translate(998, 736)">
+    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#green-grad)" filter="url(#card-shadow)"/>
+    <rect x="23" y="-9" width="130" height="17" rx="8" fill="#064e3b"/>
+    <text x="88" y="3" text-anchor="middle" fill="#fde047" font-size="8.5" font-weight="800">4-GATE MLFLOW PROMOTE</text>
+    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">3C-Validate Testing</text>
+    <text x="88" y="47" text-anchor="middle" fill="#d1fae5" font-size="10" font-weight="700">Promotes → @production</text>
+  </g>
+  <line x1="1174" y1="768" x2="1190" y2="768" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 7: Stage 3D Promote Production -->
+  <g transform="translate(1190, 736)">
+    <rect x="0" y="0" width="162" height="64" rx="10" fill="url(#red-grad)" filter="url(#card-shadow)"/>
+    <rect x="26" y="-9" width="110" height="17" rx="8" fill="#7f1d1d"/>
+    <text x="81" y="3" text-anchor="middle" fill="#fecaca" font-size="8.5" font-weight="800">STAGE 3D (PROD NS)</text>
+    <text x="81" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">3D-Promote Prod</text>
+    <text x="81" y="47" text-anchor="middle" fill="#fee2e2" font-size="10" font-weight="600">overlays/production</text>
+  </g>
+  <line x1="1352" y1="768" x2="1368" y2="768" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 8: WF4 Drift & Retrain -->
+  <g transform="translate(1368, 736)">
+    <rect x="0" y="0" width="154" height="64" rx="10" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
+    <rect x="22" y="-9" width="110" height="17" rx="8" fill="#831843"/>
+    <text x="77" y="3" text-anchor="middle" fill="#fce7f3" font-size="8.5" font-weight="800">KIND RUNNER POD</text>
+    <text x="77" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">4-Drift-Retrain</text>
+    <text x="77" y="47" text-anchor="middle" fill="#fce7f3" font-size="10" font-weight="600">Evidently CT Loop</text>
   </g>
 
-  <!-- Green Checkmark Circle (Exact match to sample) -->
-  <g transform="translate(1448, 735)">
-    <circle cx="22" cy="22" r="22" fill="#22c55e" filter="url(#card-shadow)"/>
-    <path d="M14 22 L20 28 L31 16" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Green Checkmark Circle -->
+  <g transform="translate(1536, 746)">
+    <circle cx="21" cy="21" r="21" fill="#22c55e" filter="url(#card-shadow)"/>
+    <path d="M13 21 L19 27 L30 15" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 
   <!-- ===================================================================== -->
-  <!-- FOOTER STACK TEXT & COLOR LAYER LEGEND PILLS (Matches Sample Bottom)  -->
+  <!-- FOOTER STACK TEXT & COLOR LAYER LEGEND PILLS                          -->
   <!-- ===================================================================== -->
-  <text x="770" y="842" text-anchor="middle" fill="#64748b" font-size="14.5" font-weight="600">
-    Pandera  |  scikit-learn  |  MLflow v2  |  ONNX Runtime  |  Flask  |  Evidently AI  |  Docker  |  Kustomize  |  ArgoCD  |  3-Node KinD  |  GitHub Actions
+  <text x="810" y="852" text-anchor="middle" fill="#64748b" font-size="14" font-weight="600">
+    .env Portability  |  Pandera  |  scikit-learn  |  MLflow v2 (@candidate → @production)  |  ONNX Runtime  |  Flask  |  Evidently AI  |  Docker  |  Kustomize (testing &amp; production)  |  ArgoCD  |  3-Node KinD
   </text>
 
   <!-- 5 Bottom Layer Pills -->
-  <g transform="translate(205, 864)">
+  <g transform="translate(245, 874)">
     <rect x="0" y="0" width="205" height="46" rx="10" fill="url(#blue-grad)" filter="url(#card-shadow)"/>
-    <text x="102.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Data &amp; Contracts</text>
+    <text x="102.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">Data &amp; Contracts</text>
 
     <rect x="230" y="0" width="205" height="46" rx="10" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
-    <text x="332.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Training &amp; MLflow</text>
+    <text x="332.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">Training &amp; MLflow</text>
 
-    <rect x="460" y="0" width="205" height="46" rx="10" fill="url(#red-grad)" filter="url(#card-shadow)"/>
-    <text x="562.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Serving &amp; GitOps (KinD)</text>
+    <rect x="460" y="0" width="205" height="46" rx="10" fill="url(#teal-grad)" filter="url(#card-shadow)"/>
+    <text x="562.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">Testing Gate (KinD)</text>
 
-    <rect x="690" y="0" width="205" height="46" rx="10" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
-    <text x="792.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Observability &amp; Drift</text>
+    <rect x="690" y="0" width="205" height="46" rx="10" fill="url(#red-grad)" filter="url(#card-shadow)"/>
+    <text x="792.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">Production &amp; GitOps</text>
 
-    <rect x="920" y="0" width="205" height="46" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <text x="1022.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">CI/CD Automation</text>
+    <rect x="920" y="0" width="205" height="46" rx="10" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
+    <text x="1022.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">Observability &amp; CT</text>
   </g>
 </svg>

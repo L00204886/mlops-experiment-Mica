@@ -56,12 +56,11 @@ The pipeline is decomposed into **four modular GitHub Actions workflows** in `.g
 
 ```mermaid
 flowchart LR
-    S1["01. Data Ingestion<br/>(Raw CSV Generator)"] --> S2["02. Data Preparation<br/>(Pandera & Leakage Drop)"]
-    S2 --> S3["03. Model Training<br/>(Random Forest & MLflow)"]
-    S3 --> S4["04. Evaluation & ONNX<br/>(R² >= 0.80 Gate & Export)"]
-    S4 --> S5["05. Deployment<br/>(Model-Baked Docker & KinD)"]
-    S5 --> S6["06. Monitoring<br/>(Canary Probe & Evidently)"]
-    S6 -->|"Drift Detected -> Retrain"| S1
+    S1["01. Data Ingestion & Prep<br/>(Pandera & Leakage Drop)"] --> S2["02. Model Training<br/>(MLflow @candidate & ONNX)"]
+    S2 --> S3["03. Testing Namespace Gate<br/>(4-Gate Check -> MLflow @production)"]
+    S3 --> S4["04. Production Namespace<br/>(2 Anti-Affinity Pods on KinD)"]
+    S4 --> S5["05. Continuous Monitoring<br/>(Canary Probe & Evidently Drift)"]
+    S5 -->|"Drift >= 30% -> Retrain"| S1
 ```
 
 1. **Stage 1 — CI Ingestion & Contract Validation (`1-ingest-clean.yml` → `make ingest-clean && make test` on `ubuntu-latest`):**
