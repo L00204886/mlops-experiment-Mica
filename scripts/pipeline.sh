@@ -171,8 +171,13 @@ run_validate_testing() {
 run_promote_production() {
   sync_mlflow_metadata
   local commit_and_push="${COMMIT_AND_PUSH:-true}"
+  local testing_tag
+  testing_tag=$(grep -E 'newTag:' k8s/overlays/testing/kustomization.yaml 2>/dev/null | head -n 1 | awk '{print $2}' | tr -d '"' || true)
+  if [[ -n "${testing_tag}" ]]; then
+    IMAGE_TAG="${testing_tag}"
+  fi
 
-  echo "[pipeline:promote-production] Promoting ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlay..."
+  echo "[pipeline:promote-production] Promoting validated testing tag ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlay..."
   update_kustomize_version_fields "k8s/overlays/production/kustomization.yaml"
 
   if command -v kubectl >/dev/null 2>&1; then
