@@ -1,308 +1,416 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 760" width="100%" height="100%" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1540 940" width="100%" height="100%" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <defs>
-    <!-- Soft card shadow matching the reference infographic -->
-    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="114%">
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.06"/>
+    <!-- Soft Card Drop Shadows matching the reference ML Platform Architecture image -->
+    <filter id="card-shadow" x="-6%" y="-6%" width="114%" height="118%">
+      <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#0f172a" flood-opacity="0.12"/>
+    </filter>
+    <filter id="zone-shadow" x="-3%" y="-3%" width="106%" height="108%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.05"/>
     </filter>
 
+    <!-- Vibrant Card Gradients (Exact match to reference image palette) -->
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eef2f6"/>
+    </linearGradient>
+    <linearGradient id="blue-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="green-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="purple-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#6d28d9"/>
+    </linearGradient>
+    <linearGradient id="orange-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="argo-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="red-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#dc2626"/>
+    </linearGradient>
+    <linearGradient id="pink-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#db2777"/>
+    </linearGradient>
+    <linearGradient id="slate-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="dark-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="cyan-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#0891b2"/>
+    </linearGradient>
+
     <!-- Arrow Markers -->
-    <marker id="arrow-solid" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1e293b"/>
+    <marker id="arrow-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#334155"/>
     </marker>
-    <marker id="arrow-dashed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#475569"/>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#10b981"/>
+    </marker>
+    <marker id="arrow-pink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#ec4899"/>
+    </marker>
+    <marker id="arrow-argo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#ea580c"/>
     </marker>
   </defs>
 
-  <!-- Clean White Background -->
-  <rect width="1320" height="760" rx="20" fill="#ffffff"/>
+  <!-- Main Canvas Background -->
+  <rect width="1540" height="940" rx="20" fill="url(#bg-grad)"/>
 
   <!-- ===================================================================== -->
-  <!-- TITLE & SUBTITLE (Exact Match to Reference Infographic Style)         -->
+  <!-- MAIN TITLE                                                            -->
   <!-- ===================================================================== -->
-  <text x="660" y="54" text-anchor="middle" fill="#0f172a" font-size="32" font-weight="800" letter-spacing="-0.3">Donegal Mica MLOps Pipeline</text>
-  <line x1="370" y1="80" x2="510" y2="80" stroke="#64748b" stroke-width="1.5"/>
-  <circle cx="370" cy="80" r="3" fill="#64748b"/>
-  <text x="660" y="86" text-anchor="middle" fill="#334155" font-size="18" font-weight="500">Diagram and Architecture</text>
-  <line x1="810" y1="80" x2="950" y2="80" stroke="#64748b" stroke-width="1.5"/>
-  <circle cx="950" cy="80" r="3" fill="#64748b"/>
+  <text x="770" y="48" text-anchor="middle" fill="#1e293b" font-size="30" font-weight="800" letter-spacing="-0.3">Donegal Mica MLOps Platform Architecture</text>
+  <text x="770" y="72" text-anchor="middle" fill="#64748b" font-size="14" font-weight="600">Showing Pipeline Components, Data &amp; Model Flow, and Exact Runtime Execution Zones (GitHub Cloud vs. Local 3-Node KinD Kubernetes Cluster)</text>
 
   <!-- ===================================================================== -->
-  <!-- TOP ROW: 6 NUMBERED PIPELINE STAGE CARDS                              -->
+  <!-- ZONE 1 (LEFT): GITHUB CLOUD & DOCKER HUB REGISTRY                     -->
   <!-- ===================================================================== -->
+  <rect x="26" y="92" width="600" height="585" rx="18" fill="#eef2ff" fill-opacity="0.55" stroke="#818cf8" stroke-width="2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
+  <rect x="44" y="106" width="564" height="36" rx="9" fill="#e0e7ff" stroke="#a5b4fc" stroke-width="1.2"/>
+  <circle cx="64" cy="124" r="6" fill="#4f46e5"/>
+  <text x="78" y="129" fill="#1e1b4b" font-size="13" font-weight="800" letter-spacing="0.3">ZONE 1: GITHUB ACTIONS CLOUD (ubuntu-latest) &amp; DOCKER HUB</text>
 
-  <!-- CARD 01: Data Ingestion (Blue #2563eb) -->
-  <g transform="translate(55, 138)">
-    <rect x="0" y="0" width="175" height="245" rx="14" fill="#ffffff" stroke="#93c5fd" stroke-width="2" filter="url(#card-shadow)"/>
-    <circle cx="87.5" cy="0" r="19" fill="#2563eb"/>
-    <text x="87.5" y="6" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">01</text>
-    <text x="87.5" y="42" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Data</text>
-    <text x="87.5" y="61" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Ingestion</text>
-    <!-- Icon: Database + CSV Document -->
-    <g transform="translate(57, 82)">
-      <ellipse cx="24" cy="10" rx="22" ry="8" fill="#2563eb"/>
-      <path d="M2 16 C2 21, 46 21, 46 16 L46 26 C46 31, 2 31, 2 26 Z" fill="#2563eb"/>
-      <path d="M2 31 C2 36, 46 36, 46 31 L46 41 C46 46, 2 46, 2 41 Z" fill="#2563eb"/>
-      <rect x="34" y="24" width="24" height="30" rx="3" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/>
-      <line x1="39" y1="33" x2="53" y2="33" stroke="#2563eb" stroke-width="2"/>
-      <line x1="39" y1="40" x2="53" y2="40" stroke="#2563eb" stroke-width="2"/>
-      <line x1="39" y1="47" x2="48" y2="47" stroke="#2563eb" stroke-width="2"/>
-    </g>
-    <text x="87.5" y="172" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Generate synthetic</text>
-    <text x="87.5" y="189" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Donegal housing data</text>
-    <rect x="32" y="207" width="111" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
-    <text x="87.5" y="223" text-anchor="middle" fill="#1d4ed8" font-size="11" font-weight="700">Raw CSV Data</text>
+  <!-- 1. Raw Data (Blue Card) -->
+  <g transform="translate(46, 166)">
+    <rect x="0" y="0" width="146" height="86" rx="14" fill="url(#blue-grad)" filter="url(#card-shadow)"/>
+    <text x="73" y="34" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Raw Data</text>
+    <text x="73" y="54" text-anchor="middle" fill="#dbeafe" font-size="12" font-weight="600">mica_houses.csv</text>
+    <text x="73" y="71" text-anchor="middle" fill="#bfdbfe" font-size="10.5" font-weight="500">505 Donegal Rows</text>
   </g>
 
-  <!-- CARD 02: Data Preparation (Green #16a34a) -->
-  <g transform="translate(263, 138)">
-    <rect x="0" y="0" width="175" height="245" rx="14" fill="#ffffff" stroke="#86efac" stroke-width="2" filter="url(#card-shadow)"/>
-    <circle cx="87.5" cy="0" r="19" fill="#16a34a"/>
-    <text x="87.5" y="6" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">02</text>
-    <text x="87.5" y="42" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Data</text>
-    <text x="87.5" y="61" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Preparation</text>
-    <!-- Icon: Data Table Grid + Check/Filter -->
-    <g transform="translate(56, 82)">
-      <rect x="2" y="4" width="48" height="42" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="2.5"/>
-      <rect x="2" y="4" width="48" height="11" rx="3" fill="#16a34a"/>
-      <line x1="18" y1="15" x2="18" y2="46" stroke="#16a34a" stroke-width="2"/>
-      <line x1="34" y1="15" x2="34" y2="46" stroke="#16a34a" stroke-width="2"/>
-      <line x1="2" y1="25" x2="50" y2="25" stroke="#16a34a" stroke-width="2"/>
-      <line x1="2" y1="35" x2="50" y2="35" stroke="#16a34a" stroke-width="2"/>
-      <circle cx="48" cy="42" r="13" fill="#16a34a"/>
-      <path d="M42 42 L46 46 L55 37" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-    <text x="87.5" y="172" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Clean defects, drop</text>
-    <text x="87.5" y="189" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">leakage &amp; validate</text>
-    <rect x="28" y="207" width="119" height="24" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
-    <text x="87.5" y="223" text-anchor="middle" fill="#15803d" font-size="11" font-weight="700">Pandera Schema</text>
+  <!-- Arrow: Raw Data -> Pandera -->
+  <line x1="192" y1="209" x2="222" y2="209" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
+
+  <!-- 2. Pandera Validation (Green Card) -->
+  <g transform="translate(226, 166)">
+    <rect x="0" y="0" width="166" height="86" rx="14" fill="url(#green-grad)" filter="url(#card-shadow)"/>
+    <text x="83" y="32" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Pandera</text>
+    <text x="83" y="51" text-anchor="middle" fill="#d1fae5" font-size="12" font-weight="600">Data Validation</text>
+    <text x="83" y="69" text-anchor="middle" fill="#a7f3d0" font-size="10.5" font-weight="500">clean_preprocess.py</text>
   </g>
 
-  <!-- CARD 03: Model Training (Amber #f59e0b) -->
-  <g transform="translate(471, 138)">
-    <rect x="0" y="0" width="175" height="245" rx="14" fill="#ffffff" stroke="#fcd34d" stroke-width="2" filter="url(#card-shadow)"/>
-    <circle cx="87.5" cy="0" r="19" fill="#f59e0b"/>
-    <text x="87.5" y="6" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">03</text>
-    <text x="87.5" y="42" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Model</text>
-    <text x="87.5" y="61" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Training</text>
-    <!-- Icon: AI Model / Neural Network Nodes -->
-    <g transform="translate(57, 82)">
-      <circle cx="30" cy="27" r="24" fill="#fffbeb" stroke="#f59e0b" stroke-width="2.5"/>
-      <line x1="18" y1="17" x2="30" y2="27" stroke="#f59e0b" stroke-width="2.2"/>
-      <line x1="18" y1="37" x2="30" y2="27" stroke="#f59e0b" stroke-width="2.2"/>
-      <line x1="30" y1="27" x2="43" y2="17" stroke="#f59e0b" stroke-width="2.2"/>
-      <line x1="30" y1="27" x2="43" y2="37" stroke="#f59e0b" stroke-width="2.2"/>
-      <line x1="18" y1="17" x2="18" y2="37" stroke="#f59e0b" stroke-width="2"/>
-      <line x1="43" y1="17" x2="43" y2="37" stroke="#f59e0b" stroke-width="2"/>
-      <circle cx="18" cy="17" r="5" fill="#f59e0b"/>
-      <circle cx="18" cy="37" r="5" fill="#f59e0b"/>
-      <circle cx="30" cy="27" r="5.5" fill="#d97706"/>
-      <circle cx="43" cy="17" r="5" fill="#f59e0b"/>
-      <circle cx="43" cy="37" r="5" fill="#f59e0b"/>
-    </g>
-    <text x="87.5" y="172" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Train regression model</text>
-    <text x="87.5" y="189" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">&amp; log run lineage</text>
-    <rect x="26" y="207" width="123" height="24" rx="12" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
-    <text x="87.5" y="223" text-anchor="middle" fill="#b45309" font-size="11" font-weight="700">Random Forest</text>
+  <!-- Dashed Red Line -> Rejected / Leakage Dropped Box -->
+  <line x1="309" y1="252" x2="309" y2="286" stroke="#ef4444" stroke-width="2" stroke-dasharray="4,3"/>
+  <g transform="translate(229, 286)">
+    <rect x="0" y="0" width="160" height="50" rx="10" fill="#ffffff" stroke="#ef4444" stroke-width="1.8" filter="url(#card-shadow)"/>
+    <text x="80" y="20" text-anchor="middle" fill="#dc2626" font-size="12.5" font-weight="800">Rejected / Dropped</text>
+    <text x="80" y="37" text-anchor="middle" fill="#64748b" font-size="10.2" font-weight="600">Dupes, NaNs &amp; latent_exposure</text>
   </g>
 
-  <!-- CARD 04: Model Evaluation & ONNX (Teal #0d9488) -->
-  <g transform="translate(679, 138)">
-    <rect x="0" y="0" width="175" height="245" rx="14" fill="#ffffff" stroke="#5eead4" stroke-width="2" filter="url(#card-shadow)"/>
-    <circle cx="87.5" cy="0" r="19" fill="#0d9488"/>
-    <text x="87.5" y="6" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">04</text>
-    <text x="87.5" y="42" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Evaluation &amp;</text>
-    <text x="87.5" y="61" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">ONNX Export</text>
-    <!-- Icon: Bar Chart + Trend Line + Checkmark -->
-    <g transform="translate(56, 82)">
-      <rect x="4" y="28" width="9" height="20" rx="2" fill="#0d9488"/>
-      <rect x="17" y="18" width="9" height="30" rx="2" fill="#0d9488"/>
-      <rect x="30" y="10" width="9" height="38" rx="2" fill="#0d9488"/>
-      <polyline points="6,22 21,12 35,5 48,10" fill="none" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
-      <circle cx="46" cy="37" r="12" fill="#0f766e"/>
-      <path d="M40 37 L44 41 L52 33" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-    <text x="87.5" y="172" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Enforce R² &gt;= 0.80 gate</text>
-    <text x="87.5" y="189" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">&amp; compile to ONNX</text>
-    <rect x="26" y="207" width="123" height="24" rx="12" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1"/>
-    <text x="87.5" y="223" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">ONNX + Pytest</text>
+  <!-- Arrow: Pandera -> Processed CSV Store -->
+  <line x1="392" y1="209" x2="422" y2="209" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
+
+  <!-- 3. Processed CSV Store (Purple Card - Feast Equivalent) -->
+  <g transform="translate(426, 152)">
+    <rect x="0" y="0" width="182" height="172" rx="16" fill="url(#purple-grad)" filter="url(#card-shadow)"/>
+    <text x="91" y="28" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">CSV Data Store</text>
+    <text x="91" y="45" text-anchor="middle" fill="#ddd6fe" font-size="11.5" font-weight="600">Validated Artifacts</text>
+
+    <!-- Sub-pill Left: Cleaned CSV -->
+    <rect x="12" y="58" width="76" height="52" rx="8" fill="#ffffff" fill-opacity="0.18" stroke="#c4b5fd" stroke-width="1"/>
+    <text x="50" y="79" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800">Cleaned</text>
+    <text x="50" y="96" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="600">clean_mica.csv</text>
+
+    <!-- Sub-pill Right: Reference Baseline -->
+    <rect x="94" y="58" width="76" height="52" rx="8" fill="#ffffff" fill-opacity="0.18" stroke="#c4b5fd" stroke-width="1"/>
+    <text x="132" y="79" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800">Baseline</text>
+    <text x="132" y="96" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="600">reference.csv</text>
+
+    <!-- Bottom Pill: Lineage Hash -->
+    <rect x="12" y="120" width="158" height="38" rx="8" fill="#ffffff" fill-opacity="0.16" stroke="#c4b5fd" stroke-width="1"/>
+    <text x="91" y="137" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700">6 Features + mica_risk_score</text>
+    <text x="91" y="151" text-anchor="middle" fill="#ddd6fe" font-size="9.5" font-family="ui-monospace, monospace">SHA-256 Lineage Hash</text>
   </g>
 
-  <!-- CARD 05: Deployment (Indigo/Blue #2563eb) -->
-  <g transform="translate(887, 138)">
-    <rect x="0" y="0" width="175" height="245" rx="14" fill="#ffffff" stroke="#93c5fd" stroke-width="2" filter="url(#card-shadow)"/>
-    <circle cx="87.5" cy="0" r="19" fill="#2563eb"/>
-    <text x="87.5" y="6" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">05</text>
-    <text x="87.5" y="42" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Model-Baked</text>
-    <text x="87.5" y="61" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Deployment</text>
-    <!-- Icon: Cloud + Up Arrow + Server Rack -->
-    <g transform="translate(56, 80)">
-      <path d="M16 30 C9 30, 5 25, 6 19 C7 13, 13 11, 16 12 C19 5, 29 4, 35 9 C40 6, 48 9, 49 16 C54 18, 55 26, 49 30 Z" fill="none" stroke="#2563eb" stroke-width="2.5"/>
-      <path d="M30 27 L30 14 M24 19 L30 13 L36 19" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      <rect x="12" y="35" width="36" height="8" rx="2" fill="#1e3a8a"/>
-      <circle cx="17" cy="39" r="1.5" fill="#ffffff"/>
-      <circle cx="22" cy="39" r="1.5" fill="#ffffff"/>
-      <rect x="12" y="46" width="36" height="8" rx="2" fill="#1e3a8a"/>
-      <circle cx="17" cy="50" r="1.5" fill="#ffffff"/>
-      <circle cx="22" cy="50" r="1.5" fill="#ffffff"/>
-    </g>
-    <text x="87.5" y="172" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Bake ONNX into Docker</text>
-    <text x="87.5" y="189" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">&amp; deploy to KinD K8s</text>
-    <rect x="26" y="207" width="123" height="24" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
-    <text x="87.5" y="223" text-anchor="middle" fill="#1d4ed8" font-size="11" font-weight="700">Flask + Docker</text>
-  </g>
+  <!-- 4. Stage 3 Cloud Build, Docker Hub & Kustomize GitOps Card (Bottom Left of Zone 1) -->
+  <g transform="translate(46, 460)">
+    <rect x="0" y="0" width="562" height="190" rx="16" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8" filter="url(#card-shadow)"/>
+    <rect x="0" y="0" width="562" height="34" rx="14" fill="#334155"/>
+    <text x="281" y="22" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="800" letter-spacing="0.3">STAGE 3 PACKAGING &amp; REGISTRY (3-build-deploy.yml on ubuntu-latest)</text>
 
-  <!-- CARD 06: Monitoring (Rose/Pink #e11d48) -->
-  <g transform="translate(1095, 138)">
-    <rect x="0" y="0" width="175" height="245" rx="14" fill="#ffffff" stroke="#fda4af" stroke-width="2" filter="url(#card-shadow)"/>
-    <circle cx="87.5" cy="0" r="19" fill="#e11d48"/>
-    <text x="87.5" y="6" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">06</text>
-    <text x="87.5" y="42" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Continuous</text>
-    <text x="87.5" y="61" text-anchor="middle" fill="#0f172a" font-size="15.5" font-weight="800">Monitoring</text>
-    <!-- Icon: Monitor Screen + Drift Wave -->
-    <g transform="translate(56, 84)">
-      <rect x="6" y="4" width="48" height="34" rx="4" fill="#fff1f2" stroke="#e11d48" stroke-width="2.5"/>
-      <polyline points="12,26 22,16 32,23 46,12" fill="none" stroke="#e11d48" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="22" cy="16" r="2.8" fill="#e11d48"/>
-      <circle cx="32" cy="23" r="2.8" fill="#e11d48"/>
-      <circle cx="46" cy="12" r="2.8" fill="#e11d48"/>
-      <path d="M24 38 L20 47 L40 47 L36 38" fill="#e11d48"/>
-    </g>
-    <text x="87.5" y="172" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Canary health checks</text>
-    <text x="87.5" y="189" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">&amp; data drift retraining</text>
-    <rect x="28" y="207" width="119" height="24" rx="12" fill="#fff1f2" stroke="#fecdd3" stroke-width="1"/>
-    <text x="87.5" y="223" text-anchor="middle" fill="#be123c" font-size="11" font-weight="700">Evidently AI</text>
+    <!-- Docker Build & Docker Hub Sub-Card -->
+    <rect x="20" y="50" width="250" height="122" rx="12" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
+    <text x="145" y="76" text-anchor="middle" fill="#38bdf8" font-size="15" font-weight="800">Docker Hub Registry</text>
+    <text x="145" y="95" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="600">Model-Baked ONNX Container</text>
+    <rect x="34" y="108" width="222" height="48" rx="8" fill="#334155"/>
+    <text x="145" y="127" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700" font-family="ui-monospace, monospace">l00204886/donegal-mica-api</text>
+    <text x="145" y="144" text-anchor="middle" fill="#93c5fd" font-size="10" font-family="ui-monospace, monospace">Bakes model.onnx + reference.csv</text>
+
+    <!-- Arrow inside Stage 3 box -->
+    <line x1="270" y1="111" x2="298" y2="111" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+
+    <!-- Kustomize GitOps Manifest Sub-Card -->
+    <rect x="302" y="50" width="240" height="122" rx="12" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <text x="422" y="76" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="800">Kustomize GitOps</text>
+    <text x="422" y="95" text-anchor="middle" fill="#cffafe" font-size="11.5" font-weight="600">GitHub Repo (main branch)</text>
+    <rect x="316" y="108" width="212" height="48" rx="8" fill="#0e7490"/>
+    <text x="422" y="127" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">k8s/overlays/kind/kustomization</text>
+    <text x="422" y="144" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">Updates newTag + [skip ci]</text>
   </g>
 
   <!-- ===================================================================== -->
-  <!-- SOLID ARROWS BETWEEN TOP PIPELINE CARDS (01 -> 02 -> 03 -> 04 -> 05 -> 06) -->
+  <!-- ZONE 2 (RIGHT): LOCAL 3-NODE KIND KUBERNETES CLUSTER                  -->
   <!-- ===================================================================== -->
-  <line x1="230" y1="260" x2="259" y2="260" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow-solid)"/>
-  <line x1="438" y1="260" x2="467" y2="260" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow-solid)"/>
-  <line x1="646" y1="260" x2="675" y2="260" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow-solid)"/>
-  <line x1="854" y1="260" x2="883" y2="260" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow-solid)"/>
-  <line x1="1062" y1="260" x2="1091" y2="260" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow-solid)"/>
+  <rect x="650" y="92" width="864" height="585" rx="18" fill="#ecfeff" fill-opacity="0.6" stroke="#06b6d4" stroke-width="2.2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
+  <rect x="668" y="106" width="828" height="36" rx="9" fill="#cffafe" stroke="#22d3ee" stroke-width="1.2"/>
+  <circle cx="688" cy="124" r="6" fill="#0891b2"/>
+  <text x="702" y="129" fill="#083344" font-size="13" font-weight="800" letter-spacing="0.3">ZONE 2: LOCAL 3-NODE KIND KUBERNETES CLUSTER (donegal-mica-mlops — 1 Control-Plane + 2 Workers)</text>
 
-  <!-- ===================================================================== -->
-  <!-- WRAP-AROUND CONTINUOUS FEEDBACK LOOP LINE (Matches Reference Image)   -->
-  <!-- ===================================================================== -->
-  <path d="M 1270 260 L 1292 260 Q 1302 260 1302 270 L 1302 415 Q 1302 425 1292 425 L 32 425 Q 22 425 22 415 L 22 270 Q 22 260 32 260 L 51 260"
-        fill="none" stroke="#1e293b" stroke-width="1.8" marker-end="url(#arrow-solid)"/>
+  <!-- Sub-Boundary 2A: Namespace mlops-infra (Self-Hosted Runner + MLflow) -->
+  <rect x="668" y="154" width="490" height="300" rx="14" fill="#ffffff" fill-opacity="0.7" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3"/>
+  <text x="684" y="174" fill="#334155" font-size="11.5" font-weight="800">Namespace: mlops-infra (In-Cluster GitHub Runner Pod &amp; MLflow v2 Server)</text>
 
-  <!-- ===================================================================== -->
-  <!-- BOTTOM ROW: 5 SUPPORTING PLATFORM & INFRASTRUCTURE CARDS              -->
-  <!-- ===================================================================== -->
-
-  <!-- BOTTOM 1: CSV Data Storage (Green #16a34a) -->
-  <g transform="translate(65, 485)">
-    <rect x="0" y="0" width="205" height="165" rx="14" fill="#ffffff" stroke="#86efac" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <text x="102.5" y="32" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">CSV Data Storage</text>
-    <!-- Icon: Cylinder Database -->
-    <g transform="translate(80, 48)">
-      <ellipse cx="22" cy="9" rx="22" ry="7" fill="none" stroke="#16a34a" stroke-width="2.4"/>
-      <path d="M0 9 L0 39 C0 44, 44 44, 44 39 L44 9" fill="none" stroke="#16a34a" stroke-width="2.4"/>
-      <path d="M0 19 C0 24, 44 24, 44 19" fill="none" stroke="#16a34a" stroke-width="2.2"/>
-      <path d="M0 29 C0 34, 44 34, 44 29" fill="none" stroke="#16a34a" stroke-width="2.2"/>
-    </g>
-    <text x="102.5" y="122" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">Raw, Cleaned, Reference</text>
-    <text x="102.5" y="138" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">&amp; Inference Log CSVs</text>
+  <!-- 5. Training Pipeline (Orange Card - runs in KinD Runner Pod) -->
+  <g transform="translate(684, 232)">
+    <rect x="0" y="0" width="174" height="104" rx="14" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
+    <rect x="22" y="-11" width="130" height="20" rx="10" fill="#78350f"/>
+    <text x="87" y="3" text-anchor="middle" fill="#fef3c7" font-size="9.5" font-weight="800">KIND RUNNER POD</text>
+    <text x="87" y="36" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Training Pipeline</text>
+    <text x="87" y="55" text-anchor="middle" fill="#fef3c7" font-size="12" font-weight="600">scikit-learn + skl2onnx</text>
+    <text x="87" y="74" text-anchor="middle" fill="#fde68a" font-size="10.8" font-weight="700">RandomForest (R² = 0.95)</text>
+    <text x="87" y="90" text-anchor="middle" fill="#ffffff" font-size="10" font-family="ui-monospace, monospace">Gate: R² &gt;= 0.80</text>
   </g>
 
-  <!-- BOTTOM 2: GitHub Actions & Makefile (Purple #7c3aed) -->
-  <g transform="translate(312, 485)">
-    <rect x="0" y="0" width="205" height="165" rx="14" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <text x="102.5" y="30" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">CI/CD Orchestration</text>
-    <text x="102.5" y="47" text-anchor="middle" fill="#475569" font-size="12" font-weight="600">(GitHub Actions &amp; Make)</text>
-    <!-- Icon: Scheduler Calendar + Clock -->
-    <g transform="translate(78, 58)">
-      <rect x="2" y="6" width="38" height="34" rx="4" fill="none" stroke="#7c3aed" stroke-width="2.3"/>
-      <line x1="2" y1="15" x2="40" y2="15" stroke="#7c3aed" stroke-width="2.2"/>
-      <line x1="12" y1="2" x2="12" y2="9" stroke="#7c3aed" stroke-width="2.5" stroke-linecap="round"/>
-      <line x1="30" y1="2" x2="30" y2="9" stroke="#7c3aed" stroke-width="2.5" stroke-linecap="round"/>
-      <circle cx="38" cy="34" r="10" fill="#ffffff" stroke="#7c3aed" stroke-width="2.2"/>
-      <polyline points="38,29 38,34 42,36" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round"/>
-    </g>
-    <text x="102.5" y="126" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">4 Automated Workflows</text>
-    <text x="102.5" y="142" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">Driven by Unified Makefile</text>
+  <!-- Dashed Purple Arrow: CSV Data Store (Zone 1) -> Training Pipeline (Zone 2) -->
+  <path d="M 517 324 L 517 368 L 640 368 L 640 284 L 680 284" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrow-purple)"/>
+  <text x="582" y="358" text-anchor="middle" fill="#6d28d9" font-size="11" font-weight="700">clean_mica.csv</text>
+
+  <!-- Arrow: Training Pipeline -> MLflow -->
+  <line x1="858" y1="284" x2="888" y2="284" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
+
+  <!-- 6. MLflow Dark Card (Exact Match to Reference MLflow Card) -->
+  <g transform="translate(892, 186)">
+    <rect x="0" y="0" width="250" height="212" rx="16" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
+    <text x="125" y="28" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">MLflow</text>
+    <text x="125" y="45" text-anchor="middle" fill="#94a3b8" font-size="10.8" font-weight="600">In-Cluster Server (mlflow.localtest.me)</text>
+
+    <!-- Sub-card Left: Tracking (Blue) -->
+    <rect x="16" y="58" width="104" height="58" rx="10" fill="url(#blue-grad)"/>
+    <text x="68" y="81" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Tracking</text>
+    <text x="68" y="99" text-anchor="middle" fill="#dbeafe" font-size="10.5" font-weight="600">Params / Metrics</text>
+
+    <!-- Sub-card Right: Registry (Green) -->
+    <rect x="130" y="58" width="104" height="58" rx="10" fill="url(#green-grad)"/>
+    <text x="182" y="81" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Registry</text>
+    <text x="182" y="99" text-anchor="middle" fill="#d1fae5" font-size="10.5" font-weight="600">Model Versions</text>
+
+    <!-- Staging & Production Status Dots Bar -->
+    <rect x="16" y="128" width="218" height="36" rx="8" fill="#334155" fill-opacity="0.7"/>
+    <circle cx="46" cy="146" r="7" fill="#f59e0b"/>
+    <text x="62" y="150" fill="#cbd5e1" font-size="11.5" font-weight="600">Candidate</text>
+    <circle cx="142" cy="146" r="7" fill="#10b981"/>
+    <text x="158" y="150" fill="#cbd5e1" font-size="11.5" font-weight="600">@champion</text>
+
+    <!-- Bottom Artifact Pill -->
+    <rect x="16" y="174" width="218" height="26" rx="6" fill="#334155"/>
+    <text x="125" y="191" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600" font-family="ui-monospace, monospace">model.onnx • reference_data.csv</text>
   </g>
 
-  <!-- BOTTOM 3: MLflow & ONNX Registry (Teal #0d9488) -->
-  <g transform="translate(559, 485)">
-    <rect x="0" y="0" width="205" height="165" rx="14" fill="#ffffff" stroke="#5eead4" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <text x="102.5" y="32" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">MLflow &amp; ONNX Store</text>
-    <!-- Icon: Folder + 3D Cube -->
-    <g transform="translate(78, 50)">
-      <path d="M2 8 L18 8 L23 14 L46 14 L46 42 L2 42 Z" fill="none" stroke="#0d9488" stroke-width="2.3" stroke-linejoin="round"/>
-      <polygon points="24,19 34,24 24,29 14,24" fill="#0d9488"/>
-      <polygon points="14,25 23,30 23,39 14,34" fill="#0f766e"/>
-      <polygon points="34,25 25,30 25,39 34,34" fill="#14b8a6"/>
-    </g>
-    <text x="102.5" y="122" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">Experiment Metrics, Lineage</text>
-    <text x="102.5" y="138" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">&amp; Baked model.onnx Artifact</text>
+  <!-- Arrow: MLflow Exported ONNX -> Stage 3 Docker Hub Bake (Zone 1) -->
+  <path d="M 1017 398 L 1017 434 L 190 434 L 190 456" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+  <rect x="465" y="421" width="210" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="570" y="437" text-anchor="middle" fill="#334155" font-size="11" font-weight="700">Exports model.onnx to Bake</text>
+
+  <!-- 7. ArgoCD GitOps Card (Namespace: argocd inside KinD) -->
+  <g transform="translate(684, 488)">
+    <rect x="0" y="0" width="210" height="146" rx="16" fill="url(#argo-grad)" filter="url(#card-shadow)"/>
+    <rect x="28" y="-11" width="154" height="20" rx="10" fill="#7c2d12"/>
+    <text x="105" y="3" text-anchor="middle" fill="#ffedd5" font-size="9.5" font-weight="800">KIND: argocd NAMESPACE</text>
+    <text x="105" y="36" text-anchor="middle" fill="#ffffff" font-size="17" font-weight="800">ArgoCD GitOps</text>
+    <text x="105" y="55" text-anchor="middle" fill="#ffedd5" font-size="11.5" font-weight="600">argocd.localtest.me:8080</text>
+    <rect x="16" y="68" width="178" height="62" rx="8" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="105" y="88" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">Watches k8s/overlays/kind</text>
+    <text x="105" y="105" text-anchor="middle" fill="#ffedd5" font-size="10.5" font-weight="600">Pulls Baked Image &amp; Syncs</text>
+    <text x="105" y="121" text-anchor="middle" fill="#fde047" font-size="10" font-weight="700">Auto-Sync • Self-Heal</text>
   </g>
 
-  <!-- BOTTOM 4: GitOps & KinD Kubernetes (Blue #2563eb) -->
-  <g transform="translate(806, 485)">
-    <rect x="0" y="0" width="205" height="165" rx="14" fill="#ffffff" stroke="#93c5fd" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <text x="102.5" y="32" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">ArgoCD &amp; KinD Cluster</text>
-    <!-- Icon: Container / Kubernetes Cluster Box -->
-    <g transform="translate(80, 50)">
-      <rect x="2" y="6" width="40" height="34" rx="5" fill="none" stroke="#2563eb" stroke-width="2.3"/>
-      <line x1="2" y1="17" x2="42" y2="17" stroke="#2563eb" stroke-width="2"/>
-      <circle cx="9" cy="11.5" r="2" fill="#2563eb"/>
-      <circle cx="16" cy="11.5" r="2" fill="#2563eb"/>
-      <rect x="9" y="23" width="11" height="11" rx="2" fill="#2563eb"/>
-      <rect x="24" y="23" width="11" height="11" rx="2" fill="#2563eb"/>
-    </g>
-    <text x="102.5" y="122" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">Docker Hub, Kustomize</text>
-    <text x="102.5" y="138" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">&amp; 3-Node KinD Kubernetes</text>
+  <!-- Arrow: Kustomize GitOps (Zone 1) -> ArgoCD (Zone 2) -->
+  <line x1="608" y1="561" x2="680" y2="561" stroke="#ea580c" stroke-width="2.5" marker-end="url(#arrow-argo)"/>
+  <text x="644" y="549" text-anchor="middle" fill="#c2410c" font-size="10.5" font-weight="800">Git Sync</text>
+
+  <!-- 8. Client Apps & NGINX Ingress (Slate Card - Top Right inside KinD) -->
+  <g transform="translate(954, 468)">
+    <rect x="0" y="0" width="218" height="84" rx="14" fill="url(#slate-grad)" filter="url(#card-shadow)"/>
+    <rect x="24" y="-11" width="170" height="20" rx="10" fill="#0f172a"/>
+    <text x="109" y="3" text-anchor="middle" fill="#38bdf8" font-size="9.5" font-weight="800">KIND: CONTROL-PLANE NODE</text>
+    <text x="109" y="32" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Client UI &amp; Ingress</text>
+    <text x="109" y="51" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="600">NGINX (:8080) • Tailwind Web UI</text>
+    <text x="109" y="68" text-anchor="middle" fill="#cbd5e1" font-size="10.2" font-family="ui-monospace, monospace">mica.localtest.me:8080</text>
   </g>
 
-  <!-- BOTTOM 5: Monitoring & Alerting (Rose #e11d48) -->
-  <g transform="translate(1053, 485)">
-    <rect x="0" y="0" width="205" height="165" rx="14" fill="#ffffff" stroke="#fda4af" stroke-width="1.8" filter="url(#card-shadow)"/>
-    <text x="102.5" y="30" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Monitoring &amp;</text>
-    <text x="102.5" y="47" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Retraining Trigger</text>
-    <!-- Icon: Notification Bell -->
-    <g transform="translate(82, 56)">
-      <path d="M20 6 C11 6, 6 13, 6 22 L6 30 L2 34 L38 34 L34 30 L34 22 C34 13, 29 6, 20 6 Z" fill="#fb7185"/>
-      <circle cx="20" cy="38" r="4" fill="#e11d48"/>
-    </g>
-    <text x="102.5" y="122" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">Deep Canary Probe, Prometheus</text>
-    <text x="102.5" y="138" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">&amp; Drift Retraining Alert</text>
+  <!-- 9. Flask + ONNX API (Red Card - FastAPI Equivalent on 2 KinD Workers) -->
+  <g transform="translate(954, 566)">
+    <rect x="0" y="0" width="218" height="102" rx="16" fill="url(#red-grad)" filter="url(#card-shadow)"/>
+    <text x="109" y="25" text-anchor="middle" fill="#ffffff" font-size="16.5" font-weight="800">Flask + ONNX API</text>
+    <text x="109" y="42" text-anchor="middle" fill="#fee2e2" font-size="11" font-weight="700">2 Pods on KinD Worker Nodes 1 &amp; 2</text>
+    <rect x="14" y="50" width="190" height="42" rx="8" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="109" y="67" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">POST /predict • GET /metrics</text>
+    <text x="109" y="83" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">GET /health/deep (Canary)</text>
+  </g>
+
+  <!-- Arrow: ArgoCD -> Flask + ONNX API -->
+  <line x1="894" y1="595" x2="950" y2="595" stroke="#ea580c" stroke-width="2.4" marker-end="url(#arrow-argo)"/>
+  <text x="922" y="585" text-anchor="middle" fill="#c2410c" font-size="10" font-weight="800">Deploys</text>
+
+  <!-- Request / Response Arrows between Client UI & Flask API -->
+  <line x1="1030" y1="552" x2="1030" y2="564" stroke="#334155" stroke-width="2" marker-end="url(#arrow-dark)"/>
+  <line x1="1096" y1="566" x2="1096" y2="554" stroke="#10b981" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <!-- 10. Evidently ML Monitoring (Pink Card - Far Right inside KinD) -->
+  <g transform="translate(1236, 176)">
+    <rect x="0" y="0" width="256" height="176" rx="16" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
+    <rect x="48" y="-11" width="160" height="20" rx="10" fill="#831843"/>
+    <text x="128" y="3" text-anchor="middle" fill="#fce7f3" font-size="9.5" font-weight="800">KIND RUNNER POD (STAGE 4)</text>
+    <text x="128" y="34" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">Evidently AI</text>
+    <text x="128" y="53" text-anchor="middle" fill="#fce7f3" font-size="12.5" font-weight="600">ML &amp; Drift Monitoring</text>
+
+    <rect x="18" y="66" width="220" height="92" rx="10" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="128" y="88" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Feature Data Drift (&gt;= 30%)</text>
+    <text x="128" y="108" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Prometheus Telemetry (/metrics)</text>
+    <text x="128" y="128" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Canary Latency &amp; Health</text>
+    <text x="128" y="147" text-anchor="middle" fill="#fde047" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">artifacts/drift_report.html</text>
+  </g>
+
+  <!-- Dashed Pink Line: Flask API Predictions -> Evidently -->
+  <path d="M 1172 617 L 1208 617 L 1208 264 L 1232 264" fill="none" stroke="#ec4899" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arrow-pink)"/>
+  <text x="1190" y="455" text-anchor="middle" fill="#db2777" font-size="11" font-weight="700" transform="rotate(-90 1190 455)">Predictions (inference_logs.csv)</text>
+
+  <!-- Arrow: Evidently -> ALERT Box -->
+  <line x1="1364" y1="352" x2="1364" y2="394" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
+
+  <!-- 11. ALERT Box (White with Red Border - Exact Match to Reference) -->
+  <g transform="translate(1269, 398)">
+    <rect x="0" y="0" width="190" height="64" rx="12" fill="#ffffff" stroke="#ef4444" stroke-width="2.2" filter="url(#card-shadow)"/>
+    <text x="95" y="27" text-anchor="middle" fill="#dc2626" font-size="16" font-weight="800">ALERT</text>
+    <text x="95" y="47" text-anchor="middle" fill="#64748b" font-size="12" font-weight="600">Drift Threshold (&gt;= 30%)</text>
+  </g>
+
+  <!-- Dashed Pink Retrain Trigger Loop: ALERT -> Retrain Trigger Pill -> Training Pipeline -->
+  <path d="M 1364 462 L 1364 656 L 664 656 L 664 310 L 680 310" fill="none" stroke="#ec4899" stroke-width="2.6" stroke-dasharray="8,5" marker-end="url(#arrow-pink)"/>
+  <g transform="translate(1190, 636)">
+    <rect x="0" y="0" width="210" height="36" rx="10" fill="#ffffff" stroke="#ec4899" stroke-width="2" filter="url(#card-shadow)"/>
+    <text x="105" y="23" text-anchor="middle" fill="#db2777" font-size="13" font-weight="800">Retrain Trigger (WF4 → WF2)</text>
   </g>
 
   <!-- ===================================================================== -->
-  <!-- DASHED VERTICAL & HORIZONTAL CONNECTIONS (Matches Reference Layout)   -->
+  <!-- BOTTOM LIGHT-BLUE CI/CD BAR (Exact Match to Reference CI/CD Bar)      -->
   <!-- ===================================================================== -->
-  <!-- Vertical dashed links between Top Row and Bottom Row -->
-  <line x1="142" y1="388" x2="142" y2="480" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="350" y1="388" x2="350" y2="480" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="558" y1="388" x2="558" y2="480" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="766" y1="388" x2="766" y2="480" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="974" y1="388" x2="974" y2="480" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="1182" y1="388" x2="1182" y2="480" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
+  <rect x="26" y="704" width="1488" height="106" rx="16" fill="#e0f2fe" stroke="#38bdf8" stroke-width="2" filter="url(#zone-shadow)"/>
 
-  <!-- Horizontal dashed links between Bottom Platform Cards -->
-  <line x1="274" y1="567" x2="308" y2="567" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="521" y1="567" x2="555" y2="567" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="768" y1="567" x2="802" y2="567" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
-  <line x1="1015" y1="567" x2="1049" y2="567" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,4" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
+  <text x="54" y="748" fill="#0284c7" font-size="18" font-weight="800">CI/CD &amp; CT</text>
+  <text x="54" y="769" fill="#475569" font-size="12.5" font-weight="600">GitHub Actions</text>
+  <text x="54" y="786" fill="#0369a1" font-size="11" font-weight="700" font-family="ui-monospace, monospace">Unified Makefile</text>
+
+  <!-- Step 1: Checkout & Install -->
+  <g transform="translate(178, 725)">
+    <rect x="0" y="0" width="136" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <text x="68" y="27" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">make install</text>
+    <text x="68" y="46" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">Checkout &amp; Deps</text>
+  </g>
+  <line x1="314" y1="757" x2="336" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 2: WF1 Ingest & Clean -->
+  <g transform="translate(336, 725)">
+    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <rect x="38" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
+    <text x="88" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.8" font-weight="800">CLOUD RUNNER</text>
+    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">1-Ingest-Clean</text>
+    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">Pandera &amp; Pytest (8/8)</text>
+  </g>
+  <line x1="512" y1="757" x2="534" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 3: WF2 Train & Register -->
+  <g transform="translate(534, 725)">
+    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <rect x="33" y="-9" width="110" height="17" rx="8" fill="#065f46"/>
+    <text x="88" y="3" text-anchor="middle" fill="#d1fae5" font-size="8.8" font-weight="800">KIND RUNNER POD</text>
+    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">2-Train-Register</text>
+    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">MLflow &amp; ONNX Export</text>
+  </g>
+  <line x1="710" y1="757" x2="732" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 4: WF3 Build & GitOps Promote -->
+  <g transform="translate(732, 725)">
+    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <rect x="38" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
+    <text x="88" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.8" font-weight="800">CLOUD RUNNER</text>
+    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">3-Build-Deploy</text>
+    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">Bake Image &amp; Kustomize</text>
+  </g>
+  <line x1="908" y1="757" x2="930" y2="757" stroke="#0284c7" stroke-width="2.2"/>
+
+  <!-- Step 5: WF4 Drift & Retrain -->
+  <g transform="translate(930, 725)">
+    <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#green-grad)" filter="url(#card-shadow)"/>
+    <rect x="33" y="-9" width="110" height="17" rx="8" fill="#831843"/>
+    <text x="88" y="3" text-anchor="middle" fill="#fce7f3" font-size="8.8" font-weight="800">KIND RUNNER POD</text>
+    <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">4-Drift-Retrain</text>
+    <text x="88" y="47" text-anchor="middle" fill="#d1fae5" font-size="10.5" font-weight="600">Evidently Cron Loop</text>
+  </g>
+  <line x1="1106" y1="757" x2="1128" y2="757" stroke="#059669" stroke-width="2.2"/>
+
+  <!-- Step 6: Docker Model-Baked Container (Dark Card matching sample) -->
+  <g transform="translate(1128, 725)">
+    <rect x="0" y="0" width="150" height="64" rx="10" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
+    <text x="75" y="27" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Docker + ONNX</text>
+    <text x="75" y="46" text-anchor="middle" fill="#94a3b8" font-size="10.8" font-weight="600">Model-Baked Image</text>
+  </g>
+  <line x1="1278" y1="757" x2="1300" y2="757" stroke="#1e293b" stroke-width="2.2"/>
+
+  <!-- Step 7: KinD K8s & ArgoCD Sync -->
+  <g transform="translate(1300, 725)">
+    <rect x="0" y="0" width="132" height="64" rx="10" fill="url(#argo-grad)" filter="url(#card-shadow)"/>
+    <text x="66" y="27" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="800">ArgoCD Sync</text>
+    <text x="66" y="46" text-anchor="middle" fill="#ffedd5" font-size="10.8" font-weight="600">3-Node KinD K8s</text>
+  </g>
+
+  <!-- Green Checkmark Circle (Exact match to sample) -->
+  <g transform="translate(1448, 735)">
+    <circle cx="22" cy="22" r="22" fill="#22c55e" filter="url(#card-shadow)"/>
+    <path d="M14 22 L20 28 L31 16" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
 
   <!-- ===================================================================== -->
-  <!-- BOTTOM LEGEND BAR (Exact Match to Reference Infographic)              -->
+  <!-- FOOTER STACK TEXT & COLOR LAYER LEGEND PILLS (Matches Sample Bottom)  -->
   <!-- ===================================================================== -->
-  <rect x="285" y="688" width="750" height="46" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" filter="url(#card-shadow)"/>
+  <text x="770" y="842" text-anchor="middle" fill="#64748b" font-size="14.5" font-weight="600">
+    Pandera  |  scikit-learn  |  MLflow v2  |  ONNX Runtime  |  Flask  |  Evidently AI  |  Docker  |  Kustomize  |  ArgoCD  |  3-Node KinD  |  GitHub Actions
+  </text>
 
-  <!-- Legend 1: Main Pipeline Flow -->
-  <line x1="330" y1="711" x2="375" y2="711" stroke="#1e293b" stroke-width="2" marker-end="url(#arrow-solid)"/>
-  <text x="388" y="716" fill="#1e293b" font-size="13" font-weight="600">Main Pipeline Flow</text>
+  <!-- 5 Bottom Layer Pills -->
+  <g transform="translate(205, 864)">
+    <rect x="0" y="0" width="205" height="46" rx="10" fill="url(#blue-grad)" filter="url(#card-shadow)"/>
+    <text x="102.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Data &amp; Contracts</text>
 
-  <!-- Legend 2: Metadata / Control Flow -->
-  <line x1="545" y1="711" x2="590" y2="711" stroke="#475569" stroke-width="1.6" stroke-dasharray="4,4" marker-end="url(#arrow-dashed)"/>
-  <text x="603" y="716" fill="#1e293b" font-size="13" font-weight="600">Metadata / Control Flow</text>
+    <rect x="230" y="0" width="205" height="46" rx="10" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
+    <text x="332.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Training &amp; MLflow</text>
 
-  <!-- Legend 3: Feedback / Retraining Loop -->
-  <line x1="790" y1="711" x2="835" y2="711" stroke="#1e293b" stroke-width="1.8" marker-end="url(#arrow-solid)"/>
-  <text x="848" y="716" fill="#1e293b" font-size="13" font-weight="600">Feedback / Retraining Loop</text>
+    <rect x="460" y="0" width="205" height="46" rx="10" fill="url(#red-grad)" filter="url(#card-shadow)"/>
+    <text x="562.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Serving &amp; GitOps (KinD)</text>
+
+    <rect x="690" y="0" width="205" height="46" rx="10" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
+    <text x="792.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">Observability &amp; Drift</text>
+
+    <rect x="920" y="0" width="205" height="46" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
+    <text x="1022.5" y="28" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="800">CI/CD Automation</text>
+  </g>
 </svg>

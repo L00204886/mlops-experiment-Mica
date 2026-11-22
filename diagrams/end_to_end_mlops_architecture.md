@@ -1,30 +1,46 @@
-# Donegal Mica MLOps Pipeline — High-Level Architecture
+# Donegal Mica MLOps Platform Architecture — Visual Guide & Runtime Locations
 
-This diagram illustrates the 6-stage Donegal Mica Machine Learning Pipeline and its 5 supporting platform layers. It is designed as a clean, presentation-ready visual overview for the video walkthrough and assessment report.
+This document presents the high-level architecture diagram for the **Donegal Mica Structural Risk MLOps Platform**, showing both the **machine learning component flow** and **exact execution boundaries** (**Zone 1: GitHub Actions Cloud & Docker Hub** vs. **Zone 2: Local 3-Node KinD Kubernetes Cluster**).
 
-![Donegal Mica MLOps Pipeline Architecture](end_to_end_mlops_architecture.svg)
+![Donegal Mica MLOps Platform Architecture](end_to_end_mlops_architecture.svg)
 
 ---
 
-## Simple Mermaid Overview
+## 1. Where Everything Runs (Presentation Cheat-Sheet)
+
+| Component / Stage | Where It Runs (Execution Location) | Role in the Pipeline |
+| :--- | :--- | :--- |
+| **Raw Data (`mica_houses.csv`) & Pandera Validation** | **Zone 1: GitHub Actions Cloud (`ubuntu-latest`)** *(Workflow 1: `1-ingest-clean.yml` via `make ingest-clean`)* | Generates 505 Donegal housing records, cleans dirty data defects, **drops `house_id` & `latent_exposure`** (target leakage removal), and validates the Pandera schema. |
+| **CSV Data Store (`clean_mica.csv` & `reference_data.csv`)** | **Zone 1: GitHub Artifacts & Repository** *(Baked into container & mounted in KinD runner)* | Stores the 500 validated training rows (`SHA-256` hashed) and the 400-row `X_train` baseline distribution for drift detection. |
+| **Training Pipeline (`src/train.py`)** | **Zone 2: KinD Cluster (`mlops-infra` Self-Hosted Runner Pod)** *(Workflow 2: `2-train-register.yml` via `make train`, with Cloud fallback)* | Trains `RandomForestRegressor` (80/20 split + 5-Fold CV), enforces the **`R² >= 0.80` quality gate** (`R² = 0.9454`), and compiles `artifacts/model.onnx`. |
+| **MLflow Server (`mlflow-tracking:5000`)** | **Zone 2: KinD Cluster (`namespace: mlops-infra`)** *(Exposed at `http://mlflow.localtest.me:8080`)* | Standalone MLflow v2 server (`--serve-artifacts` on a Kubernetes PVC) storing experiment parameters, metrics, lineage tags, and the `@champion` registered model. |
+| **Docker Hub & Kustomize GitOps** | **Zone 1: GitHub Actions Cloud & Docker Hub** *(Workflow 3: `3-build-deploy.yml` via `make docker-build-push` & `make gitops-promote`)* | Bakes `model.onnx` + `reference_data.csv` into `l00204886/donegal-mica-api:<git-sha>`, pushes to Docker Hub, and updates `newTag` in `k8s/overlays/kind/kustomization.yaml` (`[skip ci]`). |
+| **ArgoCD GitOps Controller** | **Zone 2: KinD Cluster (`namespace: argocd`)** *(Exposed at `http://argocd.localtest.me:8080`)* | Watches `k8s/overlays/kind` on the `main` branch and automatically reconciles the KinD cluster (`prune: true`, `selfHeal: true`). |
+| **Client UI & NGINX Ingress Controller** | **Zone 2: KinD Cluster (`control-plane` node, `namespace: ingress-nginx`)** *(Listening on `localhost:8080` / `mica.localtest.me:8080`)* | Routes external browser and API traffic to the Flask ONNX service, MLflow UI, and ArgoCD UI. |
+| **Flask + ONNX Prediction API (`src/app.py`)** | **Zone 2: KinD Cluster (`worker` & `worker2` nodes, `namespace: default`)** *(2 Pod Replicas with Pod Anti-Affinity)* | Serves the Tailwind Donegal presets UI (`GET /`), ONNX inference (`POST /predict`), liveness (`GET /health`), **live 2004 canary readiness probe (`GET /health/deep`)**, and Prometheus metrics (`GET /metrics`). |
+| **Evidently AI Drift Monitor (`src/drift_monitor.py`)** | **Zone 2: KinD Cluster (`mlops-infra` Self-Hosted Runner Pod)** *(Workflow 4: `4-drift-retrain.yml` via `make drift-retrain`)* | Compares `reference_data.csv` against live/simulated prediction logs (`data/inference_logs.csv`), publishes `drift_report.html`, and triggers **Workflow 2 (`Retrain Trigger`)** when drift $\ge 30\%$. |
+
+---
+
+## 2. Companion Mermaid Diagram (Execution Zones)
 
 ```mermaid
 flowchart LR
-    S1["01. Data Ingestion<br/>(Raw CSV Generator)"] --> S2["02. Data Preparation<br/>(Pandera & Leakage Drop)"]
-    S2 --> S3["03. Model Training<br/>(Random Forest & MLflow)"]
-    S3 --> S4["04. Evaluation & ONNX<br/>(R² >= 0.80 Gate & Export)"]
-    S4 --> S5["05. Deployment<br/>(Model-Baked Docker & KinD)"]
-    S5 --> S6["06. Monitoring<br/>(Canary Probe & Evidently)"]
-    S6 -->|"Drift Detected -> Retrain"| S1
+    subgraph Z1["Zone 1: GitHub Actions Cloud (ubuntu-latest) & Docker Hub"]
+        RAW["Raw Data<br/>(mica_houses.csv)"] --> PANDERA["Pandera Validation<br/>(Drops Leakage & Defects)"]
+        PANDERA --> CSV["CSV Data Store<br/>(clean_mica.csv & reference.csv)"]
+        DHUB["Docker Hub Registry<br/>(Model-Baked ONNX Image)"] --> KUST["Kustomize GitOps<br/>(k8s/overlays/kind [skip ci])"]
+    end
+
+    subgraph Z2["Zone 2: Local 3-Node KinD Kubernetes Cluster (donegal-mica-mlops)"]
+        TRAIN["Training Pipeline<br/>(KinD Runner Pod • R² >= 0.80)"] --> MLFLOW["MLflow v2 Server<br/>(Tracking & @champion Registry)"]
+        ARGO["ArgoCD GitOps<br/>(argocd Namespace)"] --> FLASK["Flask + ONNX API<br/>(2 Pods on Worker Nodes 1 & 2)"]
+        CLIENT["Client UI & NGINX Ingress<br/>(Control-Plane :8080)"] <--> FLASK
+        FLASK -.->|"inference_logs.csv"| EVID["Evidently AI Monitoring<br/>(KinD Runner Pod • Drift >= 30%)"]
+        EVID ==>|"ALERT: Retrain Trigger"| TRAIN
+    end
+
+    CSV -->|"clean_mica.csv"| TRAIN
+    MLFLOW -->|"Exports model.onnx"| DHUB
+    KUST -->|"GitOps Watch"| ARGO
 ```
-
----
-
-## Quick Presentation Talking Points (1 Sentence Per Stage)
-
-1. **01 — Data Ingestion:** Generates 500 synthetic Donegal housing records with realistic dirty-data defects (`data/raw/mica_houses.csv`).
-2. **02 — Data Preparation:** Cleans defects, removes `house_id` and `latent_exposure` to prevent target leakage, and validates the schema with **Pandera** (`data/processed/clean_mica.csv`).
-3. **03 — Model Training:** Trains a `RandomForestRegressor` on an 80/20 split and logs parameters, metrics, and dataset SHA-256 lineage to **MLflow**.
-4. **04 — Evaluation & ONNX Export:** Enforces the automated **`R² >= 0.80` quality gate** (`R² = 0.9454`), runs `pytest`, and compiles the model to **ONNX** (`artifacts/model.onnx`).
-5. **05 — Model-Baked Deployment:** Bakes `model.onnx` and `reference_data.csv` into a multi-stage **Flask + Gunicorn Docker image** and deploys to the **KinD Kubernetes cluster** via **Kustomize** and **ArgoCD**.
-6. **06 — Continuous Monitoring:** Exposes a live **`/health/deep` canary prediction probe**, **Prometheus** metrics, and **Evidently** drift detection that automatically triggers retraining when feature drift exceeds threshold.
