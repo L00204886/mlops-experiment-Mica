@@ -21,19 +21,14 @@ import pandas as pd
 from evidently.metric_preset import DataDriftPreset
 from evidently.report import Report
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.domain import FEATURE_COLUMNS
+
 
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
 DEFAULT_CURRENT_PATH = Path("data/inference_logs.csv")
 DEFAULT_REPORT_PATH = Path("artifacts/drift_report.html")
-
-FEATURE_COLUMNS = [
-    "year_built",
-    "supplier_risk",
-    "distance_to_risk_zone_km",
-    "rainfall_index",
-    "distance_to_coast_km",
-    "crack_severity",
-]
 
 
 def generate_current_sample(
