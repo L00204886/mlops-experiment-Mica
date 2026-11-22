@@ -115,7 +115,7 @@ print_urls_and_credentials() {
 
 print_dockerhub_status() {
   print_header "[5/5] DOCKER HUB CONTAINER REGISTRY (https://hub.docker.com/r/${IMAGE_NAME}/tags)"
-  curl -fsS --max-time 5 "https://hub.docker.com/v2/repositories/${IMAGE_NAME}/tags?page_size=6" 2>/dev/null | python3 -c '
+  curl -fsSL --max-time 8 "https://hub.docker.com/v2/repositories/${IMAGE_NAME}/tags/?page_size=6" 2>/dev/null | python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
