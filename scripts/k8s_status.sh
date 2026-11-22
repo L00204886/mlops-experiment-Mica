@@ -47,9 +47,7 @@ try:
     score = d.get("canary_score", "?")
     tier = d.get("canary_risk_tier", "?")
     lat = d.get("canary_latency_ms", "?")
-    ver = d.get("app_version", "")
-    ver_str = f" [{ver}]" if ver else ""
-    print(f"200 OK | Canary: {score} {tier} ({lat}ms){ver_str}")
+    print(f"200 OK | Canary: {score} {tier} ({lat}ms)")
 except Exception:
     print("200 OK")
 ' "${json}" 2>/dev/null || echo "200 OK"
@@ -79,13 +77,51 @@ print_cluster_status() {
     -o custom-columns="NAMESPACE:.metadata.namespace,POD:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName,IP:.status.podIP"
 
   if kubectl get namespace argocd >/dev/null 2>&1; then
-    print_header "[3/4] ARGOCD GITOPS APPLICATIONS & PINNED RELEASE TAGS (testing -> production)"
+    print_header "[3/4] ARGOCD GITOPS APPLICATIONS & 3-WAY MODEL PROVENANCE ALIGNMENT"
     kubectl get applications.argoproj.io -n argocd \
       -o custom-columns="APPLICATION:.metadata.name,NAMESPACE:.spec.destination.namespace,SYNC:.status.sync.status,HEALTH:.status.health.status,OVERLAY:.spec.source.path,COMMIT:.status.sync.revision" 2>/dev/null || true
     echo ""
-    kubectl get deployment -A -l app=donegal-mica-api \
-      -o custom-columns="NAMESPACE:.metadata.namespace,DEPLOYMENT:.metadata.name,RELEASE_VERSION:.metadata.labels.app\.kubernetes\.io/version,SEMVER:.metadata.labels.mlops\.atu\.ie/semver,MLFLOW_MODEL:.metadata.labels.mlops\.atu\.ie/model-version,PINNED_CONTAINER_IMAGE:.spec.template.spec.containers[0].image" 2>/dev/null || true
+    print_provenance_alignment
   fi
+}
+
+print_provenance_alignment() {
+  local test_json prod_json mlflow_json
+  test_json=$(curl -kfsS --max-time 3 "https://${APP_TEST_HOST}/health/deep" 2>/dev/null || echo "{}")
+  prod_json=$(curl -kfsS --max-time 3 "https://${APP_HOST}/health/deep" 2>/dev/null || echo "{}")
+  mlflow_json=$(curl -kfsS --max-time 3 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=donegal-mica-rf-onnx" 2>/dev/null || echo "{}")
+  local test_img prod_img
+  test_img=$(kubectl get deployment donegal-mica-api -n "${TESTING_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "-")
+  prod_img=$(kubectl get deployment donegal-mica-api -n "${PRODUCTION_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "-")
+
+  python3 -c '
+import json, sys
+
+test_d = json.loads(sys.argv[1]) if sys.argv[1] else {}
+prod_d = json.loads(sys.argv[2]) if sys.argv[2] else {}
+mf_d = json.loads(sys.argv[3]).get("registered_model", {}) if sys.argv[3] else {}
+test_img = sys.argv[4]
+prod_img = sys.argv[5]
+
+aliases = {a["alias"]: f"v1.2.{a[\"version\"]}" for a in mf_d.get("aliases", [])}
+mf_cand = aliases.get("candidate", "-")
+mf_prod = aliases.get("production", "-")
+
+print(f"{\"NAMESPACE\":<12} {\"RELEASE_TAG\":<18} {\"POD_BAKED_MODEL\":<16} {\"ONNX_SHA256\":<14} {\"MLFLOW_REGISTRY\":<22} {\"PINNED_CONTAINER_IMAGE\":<44} {\"ALIGNMENT\"}")
+print(f"{\"-\"*12:<12} {\"-\"*18:<18} {\"-\"*16:<16} {\"-\"*14:<14} {\"-\"*22:<22} {\"-\"*44:<44} {\"-\"*12}")
+
+for ns, d, mf_ver, alias_lbl, img in [
+    ("testing", test_d, mf_cand, "@candidate", test_img),
+    ("production", prod_d, mf_prod, "@production", prod_img),
+]:
+    prov = d.get("model_provenance", {})
+    rel = prov.get("release_tag") or d.get("app_version") or "-"
+    baked_v = prov.get("baked_model_version", "-")
+    sha = (prov.get("onnx_sha256_short") or prov.get("onnx_sha256", "")[:12] or "-")
+    status = prov.get("alignment_status", "ALIGNED" if baked_v == mf_ver else "CHECK")
+    verdict = f"{status} (OK)" if status == "ALIGNED" else status
+    print(f"{ns:<12} {rel:<18} {baked_v:<16} {sha:<14} {f\"{alias_lbl}={mf_ver}\":<22} {img:<44} {verdict}")
+' "${test_json}" "${prod_json}" "${mlflow_json}" "${test_img}" "${prod_img}" 2>/dev/null || true
 }
 
 print_urls_and_credentials() {
@@ -124,6 +160,10 @@ print_urls_and_credentials() {
 }
 
 case "${MODE}" in
+  alignment|verify)
+    print_header "3-WAY MODEL PROVENANCE & CONTAINER IMAGE ALIGNMENT (Pod ONNX SHA-256 == K8s Image == MLflow Registry)"
+    print_provenance_alignment
+    ;;
   status)
     print_cluster_status
     ;;

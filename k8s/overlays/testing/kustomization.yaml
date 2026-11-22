@@ -8,9 +8,9 @@ labels:
     includeTemplates: true
     pairs:
       app.kubernetes.io/environment: testing
-      app.kubernetes.io/version: "v1.2.1-m5-ge08e9a2"
-      mlops.atu.ie/semver: "v1.2.1"
-      mlops.atu.ie/model-version: "v5"
+      app.kubernetes.io/version: "v1.2.3-ga7344f7"
+      mlops.atu.ie/semver: "v1.2.3"
+      mlops.atu.ie/model-version: "v1.2.3"
       mlops.atu.ie/mlflow-alias: "candidate"
 
 resources:
@@ -19,7 +19,7 @@ resources:
 images:
   - name: l00204886/donegal-mica-api
     newName: l00204886/donegal-mica-api
-    newTag: "v1.2.0-m3-ge08e9a2"
+    newTag: "v1.2.3-ga7344f7"
 
 patches:
   - target:

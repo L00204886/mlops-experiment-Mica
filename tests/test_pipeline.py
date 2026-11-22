@@ -359,7 +359,7 @@ def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     # 1. Monitor UI & Embedded Drift Report
     ui_res = client.get("/monitor")
     assert ui_res.status_code == 200
-    assert b"Donegal Mica MLOps" in ui_res.data
+    assert b"MLOps Observability, Drift &amp; Retraining Control Center" in ui_res.data
 
     rep_res = client.get("/monitor/drift-report")
     assert rep_res.status_code == 200

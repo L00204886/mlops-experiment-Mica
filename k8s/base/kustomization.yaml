@@ -16,4 +16,4 @@ resources:
 images:
   - name: l00204886/donegal-mica-api
     newName: l00204886/donegal-mica-api
-    newTag: "v1.2.0-m3-ge08e9a2"
+    newTag: "v1.2.3-ga7344f7"

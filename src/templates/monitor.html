@@ -16,9 +16,6 @@
           <h1 class="text-xl font-bold tracking-tight text-white">
             Donegal Mica MLOps Drift Simulator &amp; Closed-Loop Retraining Center
           </h1>
-          <span id="navReleaseTag" class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-indigo-950/90 text-indigo-300 border border-indigo-700/70">
-            v1.2.0-m3
-          </span>
         </div>
         <p class="text-xs text-slate-400 mt-0.5">
           Guided 3-Scenario Traffic Simulator &bull; Real-Time MLflow Registry (<code>@candidate</code> &rarr; <code>@production</code>) &bull; ArgoCD GitOps Sync
@@ -336,12 +333,10 @@
       const gitops = mf.gitops || {};
       const testCommit = gitops.testing_commit ? ` (${gitops.testing_commit})` : "";
       const prodCommit = gitops.production_commit ? ` (${gitops.production_commit})` : "";
-      const prodRel = gitops.production_version || mf.production_version || "v1.2.0-m3";
-      document.getElementById("navReleaseTag").textContent = prodRel;
       document.getElementById("gitopsTestingBadge").textContent =
-        `ArgoCD testing: ${gitops.testing_version || mf.candidate_version || "v1.2.0-m3"}${testCommit}`;
+        `ArgoCD testing: ${gitops.testing_version || mf.candidate_version || "v1"}${testCommit}`;
       document.getElementById("gitopsProdBadge").textContent =
-        `ArgoCD production: ${prodRel}${prodCommit}`;
+        `ArgoCD production: ${gitops.production_version || mf.production_version || "v1"}${prodCommit}`;
     }
 
     function setStepperVisual(activeStep, stateText, labelText) {

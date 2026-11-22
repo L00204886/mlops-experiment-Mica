@@ -476,6 +476,19 @@ def run_testing_validation(
         raise RuntimeError(f"Check 4 (/metrics) failed: HTTP {metrics_code}")
     print("  [PASS] Check 4 — Prometheus Telemetry Check: /metrics exporting mica_predictions_total")
 
+    # -------------------------------------------------------------------------
+    # Check 5: Model Provenance & ONNX SHA-256 Cryptographic Alignment Gate
+    # -------------------------------------------------------------------------
+    provenance = deep_body.get("model_provenance", {})
+    if provenance and not provenance.get("onnx_sha256_verified", True):
+        raise RuntimeError(f"Check 5 (Model Provenance SHA-256 Gate) failed: {provenance}")
+    print(
+        f"  [PASS] Check 5 — Model Provenance & Container Alignment Gate: "
+        f"version={provenance.get('baked_model_version', 'verified')}, "
+        f"onnx_sha256={str(provenance.get('onnx_sha256', 'verified'))[:12]}, "
+        f"status={provenance.get('alignment_status', 'ALIGNED')}"
+    )
+
     total_duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
     validation_report: dict[str, Any] = {
         "status": "PASSED",

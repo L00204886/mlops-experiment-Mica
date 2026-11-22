@@ -342,8 +342,15 @@ def train_and_export(
     ]
 
     dataset_sha = _compute_file_sha256(clean_path)
+    onnx_sha256 = _compute_file_sha256(onnx_path)
     git_sha = _get_git_sha()
     git_branch = _get_git_branch()
+    semver = (
+        Path("VERSION").read_text(encoding="utf-8").strip()
+        if Path("VERSION").exists()
+        else "1.2.0"
+    )
+    image_repo_name = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
 
     os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
     os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
@@ -596,11 +603,17 @@ def train_and_export(
                 f"ONNX max_abs_diff={onnx_max_abs_diff:.7f}) | "
                 f"Git SHA: {git_sha[:7]} | Dataset SHA-256: {dataset_sha[:12]}"
             )
+            major_minor = ".".join(semver.split(".")[:2]) if "." in semver else "1.2"
+            unified_semver = f"{major_minor}.{registered_version}"
+            release_tag = f"v{unified_semver}-g{git_sha[:7]}"
+            container_image = f"{image_repo_name}:{release_tag}"
+            version_desc = f"[{release_tag}] " + version_desc
             client.update_model_version(
                 name=REGISTERED_MODEL_NAME,
                 version=str(registered_version),
                 description=version_desc,
             )
+            client.set_tag(run_id, "mlflow.runName", release_tag)
             for k, v in {
                 "quality_gate_status": "PASSED",
                 "validation_stage": "awaiting_testing_namespace_validation",
@@ -608,15 +621,19 @@ def train_and_export(
                 "rmse": f"{rmse:.4f}",
                 "cv_5fold_r2_mean": f"{cv_r2_mean:.4f}",
                 "dataset_sha256": dataset_sha,
+                "onnx_sha256": onnx_sha256,
                 "git_sha": git_sha,
+                "semver": f"v{unified_semver}",
+                "release_tag": release_tag,
+                "container_image": container_image,
                 "onnx_opset": "15",
             }.items():
                 client.set_model_version_tag(
                     REGISTERED_MODEL_NAME, str(registered_version), k, v
                 )
 
-            # Assign @candidate and @staging aliases (awaiting live testing namespace validation before @production)
-            for alias in ("candidate", "staging"):
+            semver_alias = f"v{unified_semver.replace('.', '_')}"
+            for alias in ("candidate", "staging", semver_alias):
                 try:
                     client.set_registered_model_alias(
                         REGISTERED_MODEL_NAME, alias, str(registered_version)
@@ -626,12 +643,20 @@ def train_and_export(
     except Exception as exc:
         print(f"[train] Note: Model Registry metadata enrichment skipped ({exc})")
 
+    major_minor = ".".join(semver.split(".")[:2]) if "." in semver else "1.2"
+    unified_semver = f"{major_minor}.{registered_version}"
+    release_tag = f"v{unified_semver}-g{git_sha[:7]}"
+    container_image = f"{image_repo_name}:{release_tag}"
     metrics_summary = {
         "run_id": run_id,
         "experiment_id": experiment.experiment_id,
         "experiment_name": EXPERIMENT_NAME,
         "registered_model_name": REGISTERED_MODEL_NAME,
         "registered_model_version": registered_version,
+        "model_version": registered_version,
+        "semver": unified_semver,
+        "release_tag": release_tag,
+        "container_image": container_image,
         "registry_alias": "candidate",
         "validation_stage": "awaiting_testing_namespace_validation",
         "rmse": round(rmse, 4),
@@ -640,6 +665,7 @@ def train_and_export(
         "cv_5fold_r2_mean": round(cv_r2_mean, 4),
         "cv_5fold_r2_std": round(cv_r2_std, 4),
         "onnx_max_abs_diff": round(onnx_max_abs_diff, 7),
+        "onnx_sha256": onnx_sha256,
         "dataset_sha256": dataset_sha,
         "git_sha": git_sha,
         "onnx_path": str(onnx_path),

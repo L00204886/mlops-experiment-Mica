@@ -58,10 +58,11 @@ DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-l00204886}"
 IMAGE_REPO="${IMAGE_REPO:-donegal-mica-api}"
 DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')"
 IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
-SEMVER="${SEMVER:-$(if [[ -f VERSION ]]; then tr -d '[:space:]' < VERSION; else echo 1.2.0; fi)}"
-MODEL_VER="${MODEL_VER:-$(python3 -c 'import json; print(json.load(open("artifacts/model_metadata.json")).get("model_version","3"))' 2>/dev/null || echo 3)}"
+MAJOR_MINOR="${MAJOR_MINOR:-$(if [[ -f VERSION ]]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi)}"
+MODEL_VER="${MODEL_VER:-$(python3 -c 'import json; d=json.load(open("artifacts/model_metadata.json")); print(d.get("registered_model_version") or d.get("model_version") or "3")' 2>/dev/null || echo 3)}"
+SEMVER="${SEMVER:-${MAJOR_MINOR}.${MODEL_VER}}"
 SHORT_SHA="${SHORT_SHA:-$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}"
-IMAGE_TAG="${IMAGE_TAG:-v${SEMVER}-m${MODEL_VER}-g${SHORT_SHA}}"
+IMAGE_TAG="${IMAGE_TAG:-v${SEMVER}-g${SHORT_SHA}}"
 
 CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
 TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
@@ -190,25 +191,17 @@ run_deploy_testing() {
     sed -i.bak -E "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" k8s/overlays/testing/kustomization.yaml
     sed -i.bak -E "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${IMAGE_TAG}\"|g" k8s/overlays/testing/kustomization.yaml
     sed -i.bak -E "s|mlops\.atu\.ie/semver: .*|mlops.atu.ie/semver: \"v${SEMVER}\"|g" k8s/overlays/testing/kustomization.yaml
-    sed -i.bak -E "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${MODEL_VER}\"|g" k8s/overlays/testing/kustomization.yaml
+    sed -i.bak -E "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${SEMVER}\"|g" k8s/overlays/testing/kustomization.yaml
     rm -f k8s/overlays/testing/kustomization.yaml.bak
   fi
 
   if command -v kubectl >/dev/null 2>&1; then
     kubectl kustomize k8s/overlays/testing >/dev/null
-    echo "[pipeline:deploy-testing] Verified Kustomize overlay k8s/overlays/testing renders cleanly (pinned tag: ${IMAGE_TAG})."
+    echo "[pipeline:deploy-testing] Verified Kustomize overlay k8s/overlays/testing renders cleanly."
   fi
 
   if is_k8s_cluster_reachable; then
-    if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
-      if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1 && docker image inspect "${IMAGE_NAME}:latest" >/dev/null 2>&1; then
-        docker tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${IMAGE_TAG}"
-      fi
-      if docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
-        kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" --name "${CLUSTER_NAME}" >/dev/null 2>&1 || true
-      fi
-    fi
-    echo "[pipeline:deploy-testing] Kubernetes cluster detected! Deploying candidate build (${IMAGE_TAG}) to namespace '${TESTING_NAMESPACE}'..."
+    echo "[pipeline:deploy-testing] Kubernetes cluster detected! Deploying candidate build to namespace '${TESTING_NAMESPACE}'..."
     kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     kubectl apply -k k8s/overlays/testing
     kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
@@ -234,7 +227,7 @@ run_validate_testing() {
 
 run_promote_production() {
   local short_sha
-  short_sha="${SHORT_SHA:-$(git rev-parse --short=7 HEAD 2>/dev/null || echo "${IMAGE_TAG:0:7}")}"
+  short_sha="${SHORT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo "${IMAGE_TAG:0:7}")}"
   local commit_and_push="${COMMIT_AND_PUSH:-true}"
 
   echo "[pipeline:promote-production] Testing validation PASSED! Promoting ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlays..."
@@ -247,7 +240,7 @@ run_promote_production() {
       sed -i.bak -E "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" "${kfile}"
       sed -i.bak -E "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${IMAGE_TAG}\"|g" "${kfile}"
       sed -i.bak -E "s|mlops\.atu\.ie/semver: .*|mlops.atu.ie/semver: \"v${SEMVER}\"|g" "${kfile}"
-      sed -i.bak -E "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${MODEL_VER}\"|g" "${kfile}"
+      sed -i.bak -E "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${SEMVER}\"|g" "${kfile}"
       rm -f "${kfile}.bak"
       echo "  - Updated ${kfile} -> newName: ${IMAGE_NAME}, newTag: \"${IMAGE_TAG}\""
     fi
@@ -346,42 +339,7 @@ run_drift_retrain() {
   fi
 }
 
-run_bump_version() {
-  local part="${1:-patch}"
-  local current="1.2.0"
-  if [[ -f "VERSION" ]]; then
-    current=$(tr -d '[:space:]' < VERSION)
-  fi
-  local major minor patch
-  IFS='.' read -r major minor patch <<< "${current}"
-  major="${major:-1}"
-  minor="${minor:-2}"
-  patch="${patch:-0}"
-
-  case "${part}" in
-    major)
-      major=$((major + 1))
-      minor=0
-      patch=0
-      ;;
-    minor)
-      minor=$((minor + 1))
-      patch=0
-      ;;
-    patch|*)
-      patch=$((patch + 1))
-      ;;
-  esac
-
-  local next_ver="${major}.${minor}.${patch}"
-  echo "${next_ver}" > VERSION
-  echo "[pipeline:version] Bumped VERSION (${part}): ${current} -> ${next_ver} (Release tag: v${next_ver}-m${MODEL_VER}-g${SHORT_SHA})"
-}
-
 case "${ACTION}" in
-  bump-version)
-    run_bump_version "${2:-patch}"
-    ;;
   train)
     run_train
     ;;
