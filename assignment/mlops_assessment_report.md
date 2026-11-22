@@ -50,15 +50,30 @@ The repository enforces a lightweight, disciplined **GitHub Flow + GitOps Promot
 
 ## 4. Detailed Workflows for CI/CD and CT/CM
 
-The pipeline is decomposed into **four modular GitHub Actions workflows** in `.github/workflows/` (full visual execution-boundary diagrams are available in [`diagrams/end_to_end_mlops_architecture.md`](../diagrams/end_to_end_mlops_architecture.md) and [`diagrams/end_to_end_mlops_architecture.svg`](../diagrams/end_to_end_mlops_architecture.svg)):
+The pipeline is decomposed into **four modular GitHub Actions workflows** in `.github/workflows/` (full visual execution-boundary diagrams are available in [`diagrams/end_to_end_mlops_architecture.md`](../diagrams/end_to_end_mlops_architecture.md), [`diagrams/end_to_end_mlops_architecture.svg`](../diagrams/end_to_end_mlops_architecture.svg), and [`diagrams/cicd_gitops_flow.svg`](../diagrams/cicd_gitops_flow.svg)):
 
 ![End-to-End MLOps Architecture & Execution Boundaries](../diagrams/end_to_end_mlops_architecture.svg)
 
-```text
-[Push / PR] ──> (1-ingest-clean.yml) ──workflow_run──> (2-train-register.yml) ──workflow_run──> (3-build-deploy.yml)
-                                                                 ^                                       │
-[Cron / Dispatch] ──> (4-drift-retrain.yml) ──gh workflow run────┘ (If Evidently Drift > 30%)            v
-                                                                                           [Docker Hub + ArgoCD KinD Sync]
+![GitHub Actions CI/CD/CT & Branching Flow](../diagrams/cicd_gitops_flow.svg)
+
+```mermaid
+flowchart LR
+    classDef ci fill:#eff6ff,stroke:#1d4ed8,stroke-width:2px,color:#1e3a8a
+    classDef train fill:#eef2ff,stroke:#4338ca,stroke-width:2px,color:#312e81
+    classDef cd fill:#ecfdf5,stroke:#047857,stroke-width:2px,color:#064e3b
+    classDef ct fill:#fff1f2,stroke:#be123c,stroke-width:2px,color:#881337
+
+    WF1["1-ingest-clean.yml<br/>(Cloud CI: push / pull_request)<br/>make install & ingest-clean & test<br/>Pandera + Leakage Drop + Pytest"]:::ci
+    WF2["2-train-register.yml<br/>(In-Cluster KinD Runner / Fallback)<br/>make train (scripts/pipeline.sh train)<br/>R² >= 0.80 Gate + MLflow v2 + ONNX"]:::train
+    WF3["3-build-deploy.yml<br/>(Cloud CD: workflow_run on main)<br/>make docker-build-push & gitops-promote<br/>Kustomize newTag + [skip ci] Commit"]:::cd
+    ARGO["ArgoCD + 3-Node KinD Cluster<br/>k8s/overlays/kind (2 Anti-Affinity Pods)<br/>NGINX Ingress + GET /health/deep Canary"]:::cd
+    WF4["4-drift-retrain.yml<br/>(In-Cluster Runner: Cron / Dispatch)<br/>make drift-retrain (Evidently AI)<br/>drift_report.html"]:::ct
+
+    WF1 -->|"cleaned-mica-dataset<br/>(workflow_run)"| WF2
+    WF2 -->|"mica-onnx-model-artifacts<br/>(workflow_run)"| WF3
+    WF3 -->|"GitOps Sync"| ARGO
+    ARGO -.->|"Inference Logs vs<br/>reference_data.csv"| WF4
+    WF4 ==>|"If Drift >= 30%<br/>gh workflow run"| WF2
 ```
 
 1. **Stage 1 — CI Ingestion & Contract Validation (`1-ingest-clean.yml` → `make ingest-clean && make test` on `ubuntu-latest`):**

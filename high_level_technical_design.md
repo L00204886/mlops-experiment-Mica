@@ -1,31 +1,54 @@
 # High-Level Technical Design: Donegal Mica Risk MLOps Platform
 
 ## 1. Architectural Overview
-The platform implements a decoupled, reproducible MLOps pipeline for predicting Donegal housing mica remediation risk (`mica_risk_score`, scale `0` to `10`) using CSV-backed data stages, MLflow lineage tracking, a **model-baked ONNX Flask container**, GitHub Actions CI/CD and continuous retraining, and GitOps deployment via **ArgoCD** onto a local **KinD** cluster.
+The platform implements a decoupled, reproducible MLOps pipeline for predicting Donegal housing mica remediation risk (`mica_risk_score`, scale `0` to `10`) using CSV-backed data stages, MLflow lineage tracking, a **model-baked ONNX Flask container**, GitHub Actions CI/CD and continuous retraining (orchestrated via a unified `Makefile` and `scripts/pipeline.sh`), and declarative **Kustomize** GitOps deployment via **ArgoCD** onto a local **3-Node KinD** cluster.
 
-```text
-[Synthetic CSV Generator] -> (data/raw/mica_houses.csv)
-         |
-         v  Stage 1: Clean & Validate (Pandera + Leakage Removal)
-(data/processed/clean_mica.csv + Lineage SHA)
-         |
-         v  Stage 2: Train & Export (Model + MLflow + ONNX)
-(artifacts/model.onnx + reference_data.csv) -> [GitHub Actions CI]
-         |                                             |
-         |                                             v  Stage 3: Build & Push
-         |                                  [Docker Hub: l00204886/donegal-mica-api]
-         |                                             |
-         |                                             v  Update Manifest Tag
-         |                                  [Git Repo: k8s/base/deployment.yaml]
-         |                                             |
-         |                                             v  Automated Sync
-         |                                  [ArgoCD -> Local KinD Cluster]
-         |                                             |
-         v                                             v
-[Evidently Drift Check] <─── [Flask API (/predict, /health/deep, /metrics, UI)]
-         |                                             ^
-         └──── (If Drift > Threshold) ───> [Stage 4: Trigger Retraining Workflow]
+### 1.1 End-to-End System & 3-Node KinD Architecture Blueprint
+
+![End-to-End MLOps Architecture & Execution Boundaries](diagrams/end_to_end_mlops_architecture.svg)
+
+```mermaid
+flowchart LR
+    classDef stage1 fill:#eff6ff,stroke:#1d4ed8,stroke-width:2px,color:#1e3a8a
+    classDef stage2 fill:#eef2ff,stroke:#4338ca,stroke-width:2px,color:#312e81
+    classDef stage3 fill:#ecfdf5,stroke:#047857,stroke-width:2px,color:#064e3b
+    classDef stage4 fill:#fffbeb,stroke:#b45309,stroke-width:2px,color:#78350f
+    classDef artifact fill:#ffffff,stroke:#334155,stroke-width:2px,stroke-dasharray: 5 3,color:#0f172a
+    classDef gate fill:#fff1f2,stroke:#be123c,stroke-width:2px,color:#881337
+
+    subgraph S1["1. Data Engineering & Contracts (make ingest-clean)"]
+        GEN["src/generate_data.py<br/>500 Houses + Injected Defects"]:::stage1 --> RAW[("data/raw/mica_houses.csv<br/>505 Raw Rows")]:::artifact
+        RAW --> CLEAN["src/clean_preprocess.py<br/>Dedupe, Median Impute,<br/>DROP house_id & latent_exposure,<br/>Pandera Schema Check"]:::stage1
+        CLEAN --> PROC[("data/processed/clean_mica.csv<br/>500 Rows + SHA-256 Hash")]:::artifact
+    end
+
+    subgraph S2["2. Training, MLflow v2 & Model-Baked Image (make train / docker-build-push)"]
+        TRAIN["src/train.py (Hybrid In-Cluster Runner)<br/>RandomForestRegressor (80/20 + 5-Fold CV)"]:::stage2 --> GATE{"Quality Gate<br/>Holdout R² >= 0.80?<br/>(Actual: 0.9454)"}:::gate
+        GATE -->|"Pass"| MLFLOW[("Standalone MLflow v2 (PVC)<br/>mlflow.localtest.me:8080")]:::artifact
+        GATE -->|"Pass"| ONNX[("artifacts/model.onnx<br/>+ artifacts/reference_data.csv")]:::artifact
+        ONNX --> DOCKER["Multi-Stage Dockerfile<br/>Bakes model.onnx + reference_data.csv<br/>l00204886/donegal-mica-api:&lt;git-sha&gt;"]:::stage2
+    end
+
+    subgraph S3["3. Kustomize GitOps & 3-Node KinD Cluster (make gitops-promote / kind-bootstrap)"]
+        KUST["scripts/pipeline.sh gitops-promote<br/>Updates Kustomize newTag in<br/>k8s/overlays/kind/kustomization.yaml<br/>Commits [skip ci] to main"]:::stage3 --> ARGO["ArgoCD Controller<br/>argocd.localtest.me:8080<br/>Auto-Sync & Self-Heal"]:::stage3
+        ARGO --> KIND["3-Node KinD: donegal-mica-mlops<br/>NGINX Ingress + 2x Anti-Affinity Pods"]:::stage3
+    end
+
+    subgraph S4["4. Canary Probes, Telemetry & CT Loop (make drift-retrain)"]
+        API["Flask + ONNX Service (src/app.py)<br/>GET /, POST /predict, GET /health,<br/>GET /health/deep (Canary Probe)"]:::stage4 --> LOGS[("data/inference_logs.csv<br/>+ Prometheus GET /metrics")]:::artifact
+        LOGS --> DRIFT["src/drift_monitor.py (Evidently AI)<br/>DataDriftPreset (Threshold >= 30%)<br/>drift_report.html"]:::gate
+    end
+
+    PROC --> TRAIN
+    DOCKER --> KUST
+    KIND --> API
+    ONNX -.-> DRIFT
+    DRIFT ==>|"gh workflow run 2-train-register.yml"| TRAIN
 ```
+
+### 1.2 GitHub Actions CI/CD/CT Workflow Topology & Branching Flow
+
+![GitHub Actions CI/CD/CT & Branching Flow](diagrams/cicd_gitops_flow.svg)
 
 ---
 
