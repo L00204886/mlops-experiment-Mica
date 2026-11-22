@@ -41,6 +41,7 @@ MIN_R2 ?= 0.80
 DRIFT_THRESHOLD ?= 0.30
 
 .PHONY: help env-init env-check configure github-secrets \
+        version bump-minor bump-major verify-alignment \
         install generate-data clean-data ingest-clean test train ensure-artifacts \
         docker-build-push deploy-testing validate-testing promote-production gitops-promote \
         drift-check drift-retrain kustomize-build \

@@ -103,12 +103,18 @@ mf_d = json.loads(sys.argv[3]).get("registered_model", {}) if sys.argv[3] else {
 test_img = sys.argv[4]
 prod_img = sys.argv[5]
 
-aliases = {a["alias"]: f"v1.2.{a[\"version\"]}" for a in mf_d.get("aliases", [])}
+aliases = {a["alias"]: "v1.2." + str(a["version"]) for a in mf_d.get("aliases", [])}
 mf_cand = aliases.get("candidate", "-")
 mf_prod = aliases.get("production", "-")
 
-print(f"{\"NAMESPACE\":<12} {\"RELEASE_TAG\":<18} {\"POD_BAKED_MODEL\":<16} {\"ONNX_SHA256\":<14} {\"MLFLOW_REGISTRY\":<22} {\"PINNED_CONTAINER_IMAGE\":<44} {\"ALIGNMENT\"}")
-print(f"{\"-\"*12:<12} {\"-\"*18:<18} {\"-\"*16:<16} {\"-\"*14:<14} {\"-\"*22:<22} {\"-\"*44:<44} {\"-\"*12}")
+hdr = "{:<12} {:<18} {:<16} {:<14} {:<22} {:<44} {}".format(
+    "NAMESPACE", "RELEASE_TAG", "POD_BAKED_MODEL", "ONNX_SHA256", "MLFLOW_REGISTRY", "PINNED_CONTAINER_IMAGE", "ALIGNMENT"
+)
+sep = "{:<12} {:<18} {:<16} {:<14} {:<22} {:<44} {}".format(
+    "-"*12, "-"*18, "-"*16, "-"*14, "-"*22, "-"*44, "-"*12
+)
+print(hdr)
+print(sep)
 
 for ns, d, mf_ver, alias_lbl, img in [
     ("testing", test_d, mf_cand, "@candidate", test_img),
@@ -119,8 +125,9 @@ for ns, d, mf_ver, alias_lbl, img in [
     baked_v = prov.get("baked_model_version", "-")
     sha = (prov.get("onnx_sha256_short") or prov.get("onnx_sha256", "")[:12] or "-")
     status = prov.get("alignment_status", "ALIGNED" if baked_v == mf_ver else "CHECK")
-    verdict = f"{status} (OK)" if status == "ALIGNED" else status
-    print(f"{ns:<12} {rel:<18} {baked_v:<16} {sha:<14} {f\"{alias_lbl}={mf_ver}\":<22} {img:<44} {verdict}")
+    verdict = status + " (OK)" if status == "ALIGNED" else status
+    mf_col = alias_lbl + "=" + mf_ver
+    print("{:<12} {:<18} {:<16} {:<14} {:<22} {:<44} {}".format(ns, rel, baked_v, sha, mf_col, img, verdict))
 ' "${test_json}" "${prod_json}" "${mlflow_json}" "${test_img}" "${prod_img}" 2>/dev/null || true
 }
 
