@@ -120,16 +120,16 @@ import json, sys
 try:
     data = json.load(sys.stdin)
     results = data.get("results", [])
-    print(f"{\"TAG\":<44} {\"DIGEST (SHA-256)\":<24} {\"SIZE\":<12} {\"LAST PUSHED (UTC)\"}")
-    print(f"{\"-\"*44} {\"-\"*24} {\"-\"*12} {\"-\"*25}")
+    print("{:<30} {:<24} {:<12} {}".format("TAG", "DIGEST (SHA-256)", "SIZE", "LAST PUSHED (UTC)"))
+    print("{} {} {} {}".format("-" * 30, "-" * 24, "-" * 12, "-" * 25))
     for r in results:
         tag = r.get("name", "?")
         digest = (r.get("digest") or "")[:23]
-        size_mb = f"{round((r.get(\"full_size\") or 0) / (1024*1024), 1)} MB"
+        size_mb = "{} MB".format(round((r.get("full_size") or 0) / (1024 * 1024), 1))
         updated = (r.get("last_updated") or "")[:19].replace("T", " ") + " UTC"
-        print(f"{tag:<44} {digest:<24} {size_mb:<12} {updated}")
+        print("{:<30} {:<24} {:<12} {}".format(tag, digest, size_mb, updated))
 except Exception as e:
-    print(f"Unable to query Docker Hub tags: {e}")
+    print("Unable to query Docker Hub tags:", e)
 ' || echo "Unable to query Docker Hub Registry."
   echo "=============================================================================================================="
 }
