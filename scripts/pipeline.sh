@@ -123,11 +123,23 @@ update_kustomize_version_fields() {
 
 run_deploy_testing() {
   sync_mlflow_metadata
+  local commit_and_push="${COMMIT_AND_PUSH:-true}"
   echo "[pipeline:deploy-testing] Updating k8s/overlays/testing/kustomization.yaml -> ${IMAGE_NAME}:${IMAGE_TAG}..."
   update_kustomize_version_fields "k8s/overlays/testing/kustomization.yaml"
 
   if command -v kubectl >/dev/null 2>&1; then
     kubectl kustomize k8s/overlays/testing >/dev/null
+  fi
+
+  # Commit & push testing overlay first so ArgoCD selfHeal aligns with the candidate rollout
+  if [[ "${commit_and_push}" == "true" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git config user.name "${GIT_AUTHOR_NAME:-github-actions[bot]}"
+    git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
+    if ! git diff --quiet k8s/overlays/testing/kustomization.yaml 2>/dev/null; then
+      git add k8s/overlays/testing/kustomization.yaml
+      git commit -m "chore(gitops): deploy candidate ${IMAGE_NAME}:${IMAGE_TAG} to testing [skip ci]" || true
+      git push origin "HEAD:${GIT_BRANCH}" || true
+    fi
   fi
 
   if is_k8s_cluster_reachable; then
