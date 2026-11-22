@@ -89,7 +89,7 @@ print_provenance_alignment() {
   local test_json prod_json mlflow_json
   test_json=$(curl -kfsS --max-time 3 "https://${APP_TEST_HOST}/health/deep" 2>/dev/null || echo "{}")
   prod_json=$(curl -kfsS --max-time 3 "https://${APP_HOST}/health/deep" 2>/dev/null || echo "{}")
-  mlflow_json=$(curl -kfsS --max-time 3 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-api}" 2>/dev/null || echo "{}")
+  mlflow_json=$(curl -kfsS --max-time 3 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=donegal-mica-api" 2>/dev/null || echo "{}")
   local test_img prod_img
   test_img=$(kubectl get deployment donegal-mica-api -n "${TESTING_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "-")
   prod_img=$(kubectl get deployment donegal-mica-api -n "${PRODUCTION_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "-")

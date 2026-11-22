@@ -6,7 +6,7 @@ descriptions, dataset lineage (`mlflow.data`), model signature + input examples,
 feature importance + residual diagnostic plots, and Pandera contract metadata to
 MLflow, enforces the `R2 >= 0.80` quality gate, exports `artifacts/model.onnx` via
 `skl2onnx` (verifying numerical parity with `onnxruntime`), and updates the MLflow
-Model Registry (`donegal-mica-rf-onnx`) with descriptions, tags, and `@champion` /
+Model Registry (`donegal-mica-api`) with descriptions, tags, and `@champion` /
 `@production` aliases.
 """
 

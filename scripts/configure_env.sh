@@ -70,7 +70,7 @@ load_env_files() {
   MIN_R2="${MIN_R2:-0.80}"
   DRIFT_THRESHOLD="${DRIFT_THRESHOLD:-0.30}"
   MLFLOW_EXPERIMENT_NAME="${MLFLOW_EXPERIMENT_NAME:-donegal-mica-risk-prediction}"
-  MLFLOW_MODEL_NAME="${MLFLOW_MODEL_NAME:-donegal-mica-rf-onnx}"
+  MLFLOW_MODEL_NAME="${MLFLOW_MODEL_NAME:-donegal-mica-api}"
 }
 
 init_env() {

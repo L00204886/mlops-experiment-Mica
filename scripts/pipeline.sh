@@ -156,12 +156,12 @@ run_train() {
 sync_mlflow_metadata() {
   if curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/health" >/dev/null 2>&1; then
     local live_ver
-    live_ver=$(curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-rf-onnx}" 2>/dev/null | python3 -c '
+    live_ver=$(curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-api}" 2>/dev/null | python3 -c '
 import json, sys
 try:
     rm = json.load(sys.stdin).get("registered_model", {})
     aliases = {a["alias"]: a["version"] for a in rm.get("aliases", [])}
-    v = aliases.get("candidate") or aliases.get("production") or (rm.get("latest_versions") or [{}])[0].get("version")
+    v = aliases.get("testing") or aliases.get("candidate") or aliases.get("production") or (rm.get("latest_versions") or [{}])[0].get("version")
     if v:
         print(v)
 except Exception:
