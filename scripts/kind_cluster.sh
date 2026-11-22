@@ -65,6 +65,33 @@ get_cluster_nodes() {
   kind get nodes --name "${CLUSTER_NAME}" 2>/dev/null || true
 }
 
+configure_argocd_repo_secret() {
+  local gh_pat="${GITHUB_TOKEN:-}"
+  if [[ -z "${gh_pat}" ]] && command -v gh >/dev/null 2>&1; then
+    gh_pat=$(gh auth token 2>/dev/null || echo "")
+  fi
+
+  if [[ -n "${gh_pat}" ]]; then
+    echo "[kind_cluster:argocd] Configuring ArgoCD repository credentials secret for https://github.com/${GITHUB_REPO}.git..."
+    cat <<EOF | kubectl apply -f - >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: github-repo-creds
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+stringData:
+  type: git
+  url: https://github.com/${GITHUB_REPO}.git
+  username: ${GITHUB_USER}
+  password: ${gh_pat}
+EOF
+  else
+    echo "[kind_cluster:argocd] Note: No GITHUB_TOKEN or gh auth token found; ArgoCD will use anonymous Git access."
+  fi
+}
+
 register_in_cluster_runner() {
   echo "[kind_cluster:runner] Configuring in-cluster GitHub Actions self-hosted runner pod for ${GITHUB_REPO}..."
   kubectl create namespace mlops-infra --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -172,6 +199,7 @@ deploy_cluster() {
     kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null
     kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
     kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
+    configure_argocd_repo_secret
     kubectl apply -f k8s/infra/argocd-ingress.yaml
     kubectl apply -f k8s/argocd-app.yaml
   fi
