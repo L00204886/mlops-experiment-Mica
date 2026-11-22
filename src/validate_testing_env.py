@@ -325,8 +325,21 @@ def promote_model_in_mlflow(
             model_version = str(max(int(v.version) for v in versions))
 
         if model_version:
-            semver_alias = f"v1_2_{model_version}"
-            for alias in ("testing", "production", semver_alias):
+            raw_semver = (
+                Path("VERSION").read_text(encoding="utf-8").strip()
+                if Path("VERSION").exists()
+                else "1.2.0"
+            )
+            major_minor = ".".join(raw_semver.split(".")[:2]) if "." in raw_semver else "1.2"
+            unified_semver = f"{major_minor}.{model_version}"
+            legacy_underscore_alias = f"v{unified_semver.replace('.', '_')}"
+            try:
+                client.delete_registered_model_alias(model_name, legacy_underscore_alias)
+            except Exception:
+                pass
+
+            semver_alias = f"v{unified_semver.replace('.', '-')}"
+            for alias in (semver_alias, "testing", "production"):
                 client.set_registered_model_alias(model_name, alias, str(model_version))
     except Exception as exc:
         print(f"[validate_testing_env] Note: MLflow Registry alias promotion skipped ({exc})")
@@ -336,7 +349,7 @@ def promote_model_in_mlflow(
         "run_id": run_id,
         "registered_model_name": model_name,
         "promoted_model_version": model_version,
-        "promoted_aliases": ["testing", "production"],
+        "promoted_aliases": ["testing", "production", f"v1-2-{model_version or 1}"],
     }
 
 

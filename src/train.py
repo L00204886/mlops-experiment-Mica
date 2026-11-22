@@ -344,7 +344,6 @@ def train_and_export(
     ]
 
     dataset_sha = _compute_file_sha256(clean_path)
-    onnx_sha256 = _compute_file_sha256(onnx_path)
     git_sha = _get_git_sha()
     git_branch = _get_git_branch()
     semver = (
@@ -452,6 +451,7 @@ def train_and_export(
         onnx_bytes = onnx_model.SerializeToString()
         with onnx_path.open("wb") as f:
             f.write(onnx_bytes)
+        onnx_sha256 = _compute_file_sha256(onnx_path)
 
         ort_session = ort.InferenceSession(
             onnx_bytes,
@@ -573,22 +573,13 @@ def train_and_export(
         mlflow.log_artifact(str(onnx_path), artifact_path="onnx")
         mlflow.log_artifact(str(reference_path), artifact_path="drift_baseline")
 
-    # 10. Enrich MLflow Model Registry (Description, Version Notes, Tags & @champion/@production Aliases)
+    # 10. Enrich MLflow Model Registry (Description, Version Notes, 3 Clean SemVer Tags & Aliases)
     registered_version = getattr(model_info, "registered_model_version", None)
     try:
         client = MlflowClient(tracking_uri=tracking_uri)
         client.update_registered_model(
             name=REGISTERED_MODEL_NAME,
             description=REGISTERED_MODEL_DESCRIPTION_MD,
-        )
-        client.set_registered_model_tag(
-            REGISTERED_MODEL_NAME, "serving_pattern", "model-baked-onnx"
-        )
-        client.set_registered_model_tag(
-            REGISTERED_MODEL_NAME, "domain", "donegal-mica-is465"
-        )
-        client.set_registered_model_tag(
-            REGISTERED_MODEL_NAME, "target", TARGET_COLUMN
         )
 
         if not registered_version:
@@ -601,10 +592,11 @@ def train_and_export(
         if registered_version:
             major_minor = ".".join(semver.split(".")[:2]) if "." in semver else "1.2"
             unified_semver = f"{major_minor}.{registered_version}"
+            semver_display = f"v{unified_semver}"
             release_tag = f"v{unified_semver}-g{git_sha[:7]}"
             container_image = f"{image_repo_name}:{release_tag}"
             version_desc = (
-                f"{release_tag} | Image: {container_image} | "
+                f"SemVer: {semver_display} ({release_tag}) | Image: {container_image} | "
                 f"Holdout R²={r2:.4f} (5-Fold CV R²={cv_r2_mean:.4f}±{cv_r2_std:.4f}, RMSE={rmse:.4f}) | "
                 f"ONNX SHA-256: {onnx_sha256[:12]}"
             )
@@ -614,24 +606,53 @@ def train_and_export(
                 description=version_desc,
             )
             client.set_tag(run_id, "mlflow.runName", release_tag)
+            client.set_tag(run_id, "semver", semver_display)
             client.set_tag(run_id, "release_tag", release_tag)
             client.set_tag(run_id, "container_image", container_image)
             client.set_tag(run_id, "onnx_sha256", onnx_sha256)
 
-            client.set_registered_model_tag(REGISTERED_MODEL_NAME, "release_version", release_tag)
-            client.set_registered_model_tag(REGISTERED_MODEL_NAME, "container_image", container_image)
+            # Prune legacy filler tags so ONLY the 3 SemVer/Release/Image tags appear (0 hidden tags)
+            for legacy_tag in (
+                "serving_pattern",
+                "domain",
+                "target",
+                "release_version",
+                "container_image",
+                "version",
+            ):
+                try:
+                    client.delete_registered_model_tag(REGISTERED_MODEL_NAME, legacy_tag)
+                except Exception:
+                    pass
+                try:
+                    client.delete_model_version_tag(
+                        REGISTERED_MODEL_NAME, str(registered_version), legacy_tag
+                    )
+                except Exception:
+                    pass
 
-            # Set ONLY 2 tags on the Model Version row so both always display in the MLflow Versions table
-            for k, v in {
-                "version": release_tag,
+            clean_tags = {
+                "semver": semver_display,
+                "release": release_tag,
                 "image": container_image,
-            }.items():
+            }
+            for k, v in clean_tags.items():
+                client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
                 client.set_model_version_tag(
                     REGISTERED_MODEL_NAME, str(registered_version), k, v
                 )
 
-            semver_alias = f"v{unified_semver.replace('.', '_')}"
-            for alias in ("testing", semver_alias):
+            # Remove legacy underscore alias (e.g. @v1_2_1) and set hyphenated SemVer alias (@v1-2-1)
+            legacy_underscore_alias = f"v{unified_semver.replace('.', '_')}"
+            try:
+                client.delete_registered_model_alias(
+                    REGISTERED_MODEL_NAME, legacy_underscore_alias
+                )
+            except Exception:
+                pass
+
+            semver_alias = f"v{unified_semver.replace('.', '-')}"
+            for alias in (semver_alias, "testing"):
                 try:
                     client.set_registered_model_alias(
                         REGISTERED_MODEL_NAME, alias, str(registered_version)

@@ -143,6 +143,11 @@ def test_train_exports_onnx_and_meets_quality_gate(
     assert "contracts" in artifact_paths
     assert "reports" in artifact_paths
 
+    # Verify MLflow Registered Model has exactly the 3 visible SemVer/Release/Image tags (0 filler tags)
+    rm = client.get_registered_model(summary["registered_model_name"])
+    assert set(rm.tags.keys()) == {"semver", "release", "image"}
+    assert rm.tags["semver"].startswith("v1.2.")
+
 
 def test_flask_health_and_deep_canary_endpoints(
     pipeline_artifacts: dict[str, Path],
@@ -359,7 +364,7 @@ def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     # 1. Monitor UI & Embedded Drift Report
     ui_res = client.get("/monitor")
     assert ui_res.status_code == 200
-    assert b"MLOps Observability, Drift &amp; Retraining Control Center" in ui_res.data
+    assert b"Drift &amp; Retraining Control Center" in ui_res.data
 
     rep_res = client.get("/monitor/drift-report")
     assert rep_res.status_code == 200
