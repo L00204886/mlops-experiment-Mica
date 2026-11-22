@@ -12,8 +12,3 @@ resources:
   - deployment.yaml
   - service.yaml
   - ingress.yaml
-
-images:
-  - name: l00204886/donegal-mica-api
-    newName: l00204886/donegal-mica-api
-    newTag: "v1.2.1-g18b05fa"

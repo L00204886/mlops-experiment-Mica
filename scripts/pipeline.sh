@@ -143,6 +143,8 @@ run_deploy_testing() {
   fi
 
   if is_k8s_cluster_reachable; then
+    kubectl annotate application "${ARGOCD_TEST_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
+    sleep 2
     kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     kubectl apply -k k8s/overlays/testing
     kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
@@ -169,19 +171,11 @@ run_promote_production() {
   sync_mlflow_metadata
   local commit_and_push="${COMMIT_AND_PUSH:-true}"
 
-  echo "[pipeline:promote-production] Promoting ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlays..."
-  update_kustomize_version_fields "k8s/base/kustomization.yaml"
+  echo "[pipeline:promote-production] Promoting ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlay..."
   update_kustomize_version_fields "k8s/overlays/production/kustomization.yaml"
 
   if command -v kubectl >/dev/null 2>&1; then
     kubectl kustomize k8s/overlays/production >/dev/null
-  fi
-
-  if is_k8s_cluster_reachable; then
-    kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-    kubectl apply -k k8s/overlays/production
-    kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s
-    echo "[pipeline:promote-production] Production rollout complete in namespace '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})."
   fi
 
   if [[ "${commit_and_push}" == "true" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -197,6 +191,15 @@ run_promote_production() {
       git commit -m "chore(gitops): promote validated ${IMAGE_NAME}:${IMAGE_TAG} from testing to production [skip ci]" || true
       git push origin "HEAD:${GIT_BRANCH}" || true
     fi
+  fi
+
+  if is_k8s_cluster_reachable; then
+    kubectl annotate application "${ARGOCD_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
+    sleep 2
+    kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl apply -k k8s/overlays/production
+    kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s
+    echo "[pipeline:promote-production] Production rollout complete in namespace '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})."
   fi
 }
 
