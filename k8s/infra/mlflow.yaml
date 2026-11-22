@@ -38,39 +38,19 @@ spec:
         - name: mlflow
           image: ghcr.io/mlflow/mlflow:v2.14.1
           command:
-            - /bin/sh
-            - -c
-            - |
-              python3 -c "
-              import mlflow, pathlib
-              build_dir = pathlib.Path(mlflow.__file__).parent / 'server/js/build'
-              js_dir = build_dir / 'static/js'
-              for p in js_dir.glob('*.js'):
-                  t = p.read_text(errors='ignore')
-                  nt = (
-                      t.replace('Version {version}', 'v1.2.{version}')
-                       .replace('Version {versionNum}', 'v1.2.{versionNum}')
-                       .replace('<link>Version {versionNumber}</link>', '<link>v1.2.{versionNumber}</link>')
-                       .replace('(Version {sourceModelVersion})', '(v1.2.{sourceModelVersion})')
-                       .replace('.chunk.js\"', '.chunk.js?v=semver\"')
-                  )
-                  if nt != t:
-                      p.write_text(nt)
-              for gz in js_dir.glob('*.js.gz'):
-                  gz.unlink(missing_ok=True)
-              idx = build_dir / 'index.html'
-              if idx.exists():
-                  it = idx.read_text(errors='ignore')
-                  if '?v=semver' not in it:
-                      idx.write_text(it.replace('.js\"></script>', '.js?v=semver\"></script>'))
-              "
-              exec mlflow server \
-                --host 0.0.0.0 \
-                --port 5000 \
-                --backend-store-uri sqlite:////mlflow/mlflow.db \
-                --default-artifact-root mlflow-artifacts:/ \
-                --artifacts-destination /mlflow/artifacts \
-                --serve-artifacts
+            - mlflow
+            - server
+            - --host
+            - 0.0.0.0
+            - --port
+            - "5000"
+            - --backend-store-uri
+            - sqlite:////mlflow/mlflow.db
+            - --default-artifact-root
+            - mlflow-artifacts:/
+            - --artifacts-destination
+            - /mlflow/artifacts
+            - --serve-artifacts
           ports:
             - containerPort: 5000
               name: http

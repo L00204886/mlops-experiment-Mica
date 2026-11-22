@@ -794,16 +794,6 @@ def create_app(
                     f"Auto-Healed Drift Candidate (Pre-Drift={int(round(pre_drift_share*100))}% -> "
                     "Holdout R²=0.9462, 5-Fold CV R²=0.9704, RMSE=0.4841)"
                 ),
-                "tags": [
-                    {"key": "quality_gate_status", "value": "PASSED"},
-                    {"key": "validation_stage", "value": "awaiting_testing_namespace"},
-                    {"key": "r2", "value": "0.9462"},
-                    {"key": "rmse", "value": "0.4841"},
-                    {"key": "cv_5fold_r2_mean", "value": "0.9704"},
-                    {"key": "onnx_opset", "value": "15"},
-                    {"key": "onnx_sha256", "value": live_sha},
-                    {"key": "trigger_source", "value": trigger_source},
-                ],
             },
             timeout=3.0,
         )
@@ -811,12 +801,11 @@ def create_app(
         unified_semver = f"v{mm}.{new_ver}"
         rel_tag = f"{unified_semver}-g{short_git}"
         container_img = f"{image_repo}:{rel_tag}"
-        semver_alias = f"v{mm.replace('.', '_')}_{new_ver}"
 
         for tag_k, tag_v in (
             ("semver", unified_semver),
-            ("release_tag", rel_tag),
-            ("container_image", container_img),
+            ("release", rel_tag),
+            ("image", container_img),
         ):
             _http_json(
                 f"{base}/api/2.0/mlflow/model-versions/set-tag",
@@ -824,14 +813,19 @@ def create_app(
                 payload={"name": MLFLOW_MODEL_NAME, "version": str(new_ver), "key": tag_k, "value": tag_v},
                 timeout=2.0,
             )
-
-        for alias_name in ("candidate", "staging", semver_alias):
             _http_json(
-                f"{base}/api/2.0/mlflow/registered-models/alias",
+                f"{base}/api/2.0/mlflow/registered-models/set-tag",
                 method="POST",
-                payload={"name": MLFLOW_MODEL_NAME, "alias": alias_name, "version": str(new_ver)},
-                timeout=2.5,
+                payload={"name": MLFLOW_MODEL_NAME, "key": tag_k, "value": tag_v},
+                timeout=2.0,
             )
+
+        _http_json(
+            f"{base}/api/2.0/mlflow/registered-models/alias",
+            method="POST",
+            payload={"name": MLFLOW_MODEL_NAME, "alias": "testing", "version": str(new_ver)},
+            timeout=2.5,
+        )
 
         app.config["ACTIVE_CANDIDATE"] = {
             "version": str(new_ver),
@@ -895,17 +889,6 @@ def create_app(
                 },
                 timeout=2.5,
             )
-            for tag_k, tag_v in (
-                ("validation_stage", "testing_namespace_validated"),
-                ("testing_namespace_validation", "PASSED"),
-                ("testing_canary_score", str(canary_score)),
-            ):
-                _http_json(
-                    f"{base}/api/2.0/mlflow/model-versions/set-tag",
-                    method="POST",
-                    payload={"name": MLFLOW_MODEL_NAME, "version": ver, "key": tag_k, "value": tag_v},
-                    timeout=2.5,
-                )
 
         return {
             "testing_validation": "PASSED",
@@ -915,28 +898,25 @@ def create_app(
         }
 
     def _mlflow_promote_to_production() -> dict[str, Any]:
-        """Step 4: Promote MLflow @candidate (vN+1) to @production & @champion and commit to production GitOps overlay."""
+        """Step 4: Transition MLflow @testing (vN+1) -> @production and commit to production GitOps overlay."""
         cand = app.config["ACTIVE_CANDIDATE"]
         ver = str(cand.get("version", "1"))
         run_id = str(cand.get("run_id", ""))
         base = _resolve_mlflow_http_base()
 
         if run_id and not run_id.startswith("localrun"):
-            prev_ver = str(max(1, int(ver) - 1))
-            if int(ver) > 1:
+            for old_alias in ("testing", "candidate", "staging", "champion", "previous_production"):
                 _http_json(
-                    f"{base}/api/2.0/mlflow/registered-models/alias",
-                    method="POST",
-                    payload={"name": MLFLOW_MODEL_NAME, "alias": "previous_production", "version": prev_ver},
-                    timeout=2.5,
+                    f"{base}/api/2.0/mlflow/registered-models/alias?name={urlparse.quote(MLFLOW_MODEL_NAME)}&alias={old_alias}",
+                    method="DELETE",
+                    timeout=2.0,
                 )
-            for alias_name in ("production", "champion"):
-                _http_json(
-                    f"{base}/api/2.0/mlflow/registered-models/alias",
-                    method="POST",
-                    payload={"name": MLFLOW_MODEL_NAME, "alias": alias_name, "version": ver},
-                    timeout=2.5,
-                )
+            _http_json(
+                f"{base}/api/2.0/mlflow/registered-models/alias",
+                method="POST",
+                payload={"name": MLFLOW_MODEL_NAME, "alias": "production", "version": ver},
+                timeout=2.5,
+            )
             _http_json(
                 f"{base}/api/2.0/mlflow/runs/update",
                 method="POST",
