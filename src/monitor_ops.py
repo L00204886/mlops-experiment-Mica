@@ -44,7 +44,9 @@ DEFAULT_TESTING_SERVICE_URL = os.environ.get(
     "http://donegal-mica-api.testing.svc.cluster.local:5000",
 )
 
-# Prometheus Metrics
+# ==============================================================================
+# 1. Prometheus Telemetry Counters, Histograms & Drift Gauges
+# ==============================================================================
 PREDICTIONS_TOTAL = Counter(
     "mica_predictions_total",
     "Total number of Donegal Mica risk predictions served",
@@ -103,8 +105,15 @@ FEATURE_DRIFT_GAUGE = Gauge(
 )
 
 
+# ==============================================================================
+# 2. Pure-NumPy Kolmogorov-Smirnov Drift Math, CSV Reader & Cryptographic Hashing
+# ==============================================================================
 def two_sample_ks_statistic(ref_vals: np.ndarray, cur_vals: np.ndarray) -> tuple[float, float]:
-    """Compute exact two-sample Kolmogorov-Smirnov statistic D and asymptotic p-value using NumPy."""
+    """Compute exact two-sample Kolmogorov-Smirnov statistic D and asymptotic p-value.
+
+    Implemented directly in NumPy so the runtime serving container stays lightweight
+    without requiring `scipy`, `pandas`, or `evidently` installed inside Gunicorn.
+    """
     r = np.sort(np.asarray(ref_vals, dtype=np.float64))
     c = np.sort(np.asarray(cur_vals, dtype=np.float64))
     n1, n2 = len(r), len(c)
@@ -180,6 +189,9 @@ def http_json(
         return 0, {"error": str(exc)}
 
 
+# ==============================================================================
+# 3. GitHub REST API Clients (Kustomize GitOps Commits & Docker Hub CI Dispatch)
+# ==============================================================================
 def _github_token_and_headers() -> tuple[str, str, str, dict[str, str]]:
     repo = os.environ.get("GITHUB_REPO", "L00204886/mlops-experiment-Mica")
     branch = os.environ.get("GIT_BRANCH", "main")
@@ -293,6 +305,9 @@ def dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict
     }
 
 
+# ==============================================================================
+# 4. Self-Contained HTML Drift Report Renderer (`GET /monitor/drift-report`)
+# ==============================================================================
 def render_live_drift_html(summary: dict[str, Any]) -> str:
     """Render self-contained HTML drift report showing per-feature KS statistics & mean shifts."""
     if summary["drift_detected"]:
@@ -367,6 +382,9 @@ def _resolve_mlflow_http_base() -> str:
     return ""
 
 
+# ==============================================================================
+# 5. `/monitor` Routes, 3-Way Provenance Verification & Closed-Loop Auto-Healing
+# ==============================================================================
 def register_monitor_routes(
     app: Flask,
     run_onnx_inference_fn: Callable[[dict[str, float]], float],

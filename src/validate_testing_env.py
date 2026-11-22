@@ -1,20 +1,21 @@
-"""Stage 3B: Testing Namespace Validation & MLflow Production Promotion Gate.
+"""Stage 3C: Pre-Production `testing` Namespace Gate & MLflow Promotion (`src/validate_testing_env.py`).
 
-Validates the candidate Donegal Mica ONNX service deployed in the Kubernetes
-`testing` namespace (or via direct HTTP / Flask test-client fallback in cloud CI)
-before allowing promotion to the `production` namespace.
+Pipeline Role:
+- Validates the candidate Model-Baked ONNX container deployed in the Kubernetes
+  `testing` namespace (`https://mica-test.localtest.me`) before allowing ArgoCD
+  promotion to `production` (`https://mica-prod.localtest.me`).
+- Automatically falls back to an in-process Flask test client when executed on a
+  cloud GitHub Actions runner where no local KinD cluster is attached.
 
-Executes 4 mandatory validation checks:
-1. Rollout & Deep Canary Readiness Probe (`GET /health` & `GET /health/deep`)
-2. Domain Golden-Scenario Contract Suite (4 historical Donegal property profiles:
-   2004 Buncrana High-Risk -> HIGH, 2012 Letterkenny -> MODERATE,
-   1978 Baseline -> LOW, 2023 New Build -> LOW, plus strict risk-score ordering)
-3. Negative Input Contract Rejection (`POST /predict` with invalid bounds -> 400)
-4. Prometheus Telemetry Exporter Verification (`GET /metrics` -> `mica_predictions_total`)
+Validation Gates Enforced:
+1. Liveness & Canary Readiness (`GET /health` & `GET /health/deep` finite score in [0, 10])
+2. Golden Property Scenario Suite (4 Donegal archetypes + strict `High > Moderate > Low` ordering)
+3. Negative Input Contract Gate (`POST /predict` out-of-bounds payload rejected with HTTP `400`)
+4. Prometheus Telemetry Gate (`GET /metrics` exporting `mica_predictions_total`)
+5. Cryptographic Provenance Gate (ONNX SHA-256 alignment check)
 
-Upon passing all 4 checks, logs the validation metrics and JSON report into the
-MLflow Run and promotes the registered model version in MLflow from `@candidate` /
-`@staging` to `@production` and `@champion`.
+Upon passing all checks, logs validation telemetry into MLflow and transitions the
+registered model alias from `@testing` -> `@production`.
 """
 
 from __future__ import annotations
@@ -51,6 +52,9 @@ DEFAULT_REPORT_PATH = Path("artifacts/testing_validation_report.json")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
 
 
+# ==============================================================================
+# 1. HTTP & In-Process Flask Requester Adapters
+# ==============================================================================
 def _make_http_requester(
     base_url: str,
     host_header: str | None = None,
@@ -183,6 +187,9 @@ def resolve_testing_requester(
     return _make_flask_client_requester(model_path=model_path), "in-process-flask-testing-gate"
 
 
+# ==============================================================================
+# 2. MLflow Registry Validation Telemetry & `@testing` -> `@production` Promotion
+# ==============================================================================
 def promote_model_in_mlflow(
     validation_report: dict[str, Any],
     metadata_path: Path = DEFAULT_METADATA_PATH,
@@ -299,6 +306,9 @@ def promote_model_in_mlflow(
     }
 
 
+# ==============================================================================
+# 3. Pre-Production Validation Gate Suite (`testing` Namespace)
+# ==============================================================================
 def run_testing_validation(
     target_url: str | None = None,
     host_header: str | None = None,
@@ -477,6 +487,9 @@ def run_testing_validation(
     return validation_report
 
 
+# ==============================================================================
+# 4. CLI Entrypoint
+# ==============================================================================
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Validate Donegal Mica API in testing namespace and promote model in MLflow."

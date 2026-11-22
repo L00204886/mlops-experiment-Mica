@@ -1,10 +1,12 @@
-"""Core MLOps Pipeline Test Suite (tests/test_pipeline.py).
+"""Core MLOps Pipeline Test Suite (`tests/test_pipeline.py`).
 
-Verifies the 4 bare-essential MLOps stages using configuration from `.env` / environment:
-1. Data Generation & Cleaning (`DATA_ROWS`, leakage removal, Pandera contract)
-2. Model Training & ONNX Export (`r2 >= MIN_R2`, `model.onnx` & `reference_data.csv`)
-3. Flask ONNX Inference API (`/health/deep`, `/predict` valid & invalid, `/metrics`)
-4. Continuous Drift Detection (`DRIFT_THRESHOLD` triggered on shifted distribution)
+Design Principles:
+- Zero hardcoded row counts or quality thresholds: reads `DATA_ROWS`, `RANDOM_SEED`,
+  `MIN_R2`, and `DRIFT_THRESHOLD` dynamically from `.env` / environment variables.
+- Isolated execution: runs `generate -> clean -> train` once per test session inside
+  `tmp_path_factory`, pointing `MLFLOW_TRACKING_URI` to a temporary directory so running
+  `make test` never pollutes `./mlruns` or the live Kubernetes MLflow Registry.
+- Covers the 4 bare-essential MLOps stages without brittle HTML string checks.
 """
 
 from __future__ import annotations
@@ -32,8 +34,11 @@ from src.generate_data import generate_mica_dataset
 from src.train import train_and_export
 
 
+# ==============================================================================
+# 1. Dynamic Environment Configuration Loader (`.env.example` -> `.env` -> `os.environ`)
+# ==============================================================================
 def _load_env_config() -> dict[str, Any]:
-    """Load test parameters from environment, falling back to .env and .env.example."""
+    """Resolve pipeline test parameters from environment variables or `.env` files."""
     values: dict[str, str] = {}
     for filename in (".env.example", ".env"):
         env_path = REPO_ROOT / filename
@@ -45,6 +50,8 @@ def _load_env_config() -> dict[str, Any]:
                 key, val = line.split("=", 1)
                 if val.strip():
                     values[key.strip()] = val.strip()
+
+    # Caller environment variables (e.g., CI overrides) take highest precedence
     values.update({k: v for k, v in os.environ.items() if v})
     return {
         "data_rows": int(values["DATA_ROWS"]),
@@ -57,15 +64,19 @@ def _load_env_config() -> dict[str, Any]:
 ENV_CFG = _load_env_config()
 
 
+# ==============================================================================
+# 2. Session-Scoped Pipeline Fixture (Isolated in Temporary Directory)
+# ==============================================================================
 @pytest.fixture(scope="session")
 def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """Run generate -> clean -> train once in an isolated temporary directory."""
+    """Execute Stage 1 (Generate + Clean) and Stage 2 (Train + ONNX Export) once."""
     base_dir = tmp_path_factory.mktemp("mica_pipeline")
     raw_csv = base_dir / "mica_houses.csv"
     clean_csv = base_dir / "clean_mica.csv"
     onnx_model = base_dir / "model.onnx"
     reference_csv = base_dir / "reference_data.csv"
 
+    # Isolate MLflow file store inside tmp_path so tests have zero side effects
     prev_uri = os.environ.get("MLFLOW_TRACKING_URI")
     os.environ["MLFLOW_TRACKING_URI"] = str(base_dir / "mlruns")
     try:
@@ -99,8 +110,11 @@ def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, An
     }
 
 
+# ==============================================================================
+# 3. Four Core MLOps Stage Tests
+# ==============================================================================
 def test_data_generation_and_cleaning(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 1: Raw CSV is generated and cleaned to DATA_ROWS leakage-free, Pandera-valid rows."""
+    """Stage 1: Verify cleaned CSV has `DATA_ROWS` rows, no leakage columns, and passes Pandera."""
     assert pipeline_artifacts["raw_csv"].exists()
     assert pipeline_artifacts["clean_csv"].exists()
 
@@ -112,7 +126,7 @@ def test_data_generation_and_cleaning(pipeline_artifacts: dict[str, Any]) -> Non
 
 
 def test_model_training_and_onnx_export(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 2: Model meets MIN_R2 quality gate and exports valid ONNX & reference baseline."""
+    """Stage 2: Verify model passes `MIN_R2` gate and exports numerically identical ONNX binary."""
     summary = pipeline_artifacts["train_summary"]
     assert pipeline_artifacts["onnx_model"].exists()
     assert pipeline_artifacts["reference_csv"].exists()
@@ -124,7 +138,7 @@ def test_model_training_and_onnx_export(pipeline_artifacts: dict[str, Any]) -> N
 
 
 def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 3: Flask ONNX service serves /health/deep, /predict (valid & 400 invalid), and /metrics."""
+    """Stage 3: Verify `/health/deep` canary probe, `/predict` (200 & 400), and `/metrics`."""
     app = create_app(
         model_path=pipeline_artifacts["onnx_model"],
         inference_log_path=pipeline_artifacts["base_dir"] / "inference_logs.csv",
@@ -132,10 +146,12 @@ def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> N
     )
     client = app.test_client()
 
+    # Readiness canary check
     deep_res = client.get("/health/deep")
     assert deep_res.status_code == 200
     assert deep_res.get_json()["status"] == "healthy"
 
+    # Valid inference request vs. out-of-bounds contract rejection
     pred_res = client.post("/predict", json=CANARY_PAYLOAD)
     assert pred_res.status_code == 200
     assert 0.0 <= pred_res.get_json()["mica_risk_score"] <= 10.0
@@ -143,13 +159,14 @@ def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> N
     bad_res = client.post("/predict", json={"year_built": 1800})
     assert bad_res.status_code == 400
 
+    # Prometheus scrape endpoint
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
     assert b"mica_predictions_total" in metrics_res.data
 
 
 def test_drift_detection(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 4: Evidently drift monitor detects shifted distribution above DRIFT_THRESHOLD."""
+    """Stage 4: Verify Evidently flags distribution shift above `DRIFT_THRESHOLD`."""
     report_html = pipeline_artifacts["base_dir"] / "drift_report.html"
     drift_summary = run_drift_check(
         reference_path=pipeline_artifacts["reference_csv"],

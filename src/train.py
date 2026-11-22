@@ -1,13 +1,16 @@
-"""Stage 2 Model Training, Enriched MLflow Lineage & Registry Metadata, Quality Gate, and ONNX Export.
+"""Stage 2: Model Training, MLflow Registry Lineage, Quality Gate & ONNX Export (`src/train.py`).
 
-Loads `data/processed/clean_mica.csv`, splits 80/20 (`random_state=42`), trains a
-`RandomForestRegressor`, performs 5-fold cross-validation, logs rich experiment/run
-descriptions, dataset lineage (`mlflow.data`), model signature + input examples,
-feature importance + residual diagnostic plots, and Pandera contract metadata to
-MLflow, enforces the `R2 >= 0.80` quality gate, exports `artifacts/model.onnx` via
-`skl2onnx` (verifying numerical parity with `onnxruntime`), and updates the MLflow
-Model Registry (`donegal-mica-api`) with descriptions, tags, and `@champion` /
-`@production` aliases.
+Pipeline Role:
+- Loads Pandera-validated `data/processed/clean_mica.csv` from Stage 1B and asserts
+  that leakage/identifier columns (`house_id`, `latent_exposure`) are absent.
+- Splits data 80/20 (`random_state=42`), trains a `RandomForestRegressor`, and runs
+  5-fold shuffled cross-validation to verify out-of-sample generalization.
+- Enforces the mandatory `R2 >= MIN_R2` (`0.80`) quality gate BEFORE compiling the
+  model to ONNX (`opset=15`, `artifacts/model.onnx`) and asserting numerical parity
+  between `scikit-learn` and `onnxruntime` (`CPUExecutionProvider`).
+- Logs rich lineage (parameters, holdout + CV metrics, dataset SHA-256, `mlflow.data`,
+  diagnostic plots, and `ModelSignature`) to MLflow and registers the candidate model
+  version under `donegal-mica-api` with `@testing` alias and visible SemVer tags.
 """
 
 from __future__ import annotations
@@ -106,6 +109,9 @@ Production `RandomForestRegressor` compiled to **ONNX (`opset=15`)** and baked i
 """
 
 
+# ==============================================================================
+# 1. Git Lineage, SHA-256 Hashing & Diagnostic Figure Builders
+# ==============================================================================
 def _get_git_sha() -> str:
     """Resolve current Git commit SHA from environment or git CLI."""
     env_sha = os.environ.get("GITHUB_SHA") or os.environ.get("GIT_COMMIT_SHA")
@@ -246,6 +252,9 @@ def _build_run_markdown_card(
 """
 
 
+# ==============================================================================
+# 2. Core Training, Quality Gate, ONNX Export & MLflow Registry Pipeline
+# ==============================================================================
 def train_and_export(
     clean_path: Path = DEFAULT_CLEAN_PATH,
     onnx_path: Path = DEFAULT_ONNX_PATH,
@@ -705,6 +714,9 @@ def train_and_export(
     return metrics_summary
 
 
+# ==============================================================================
+# 3. CLI Entrypoint
+# ==============================================================================
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Train Donegal Mica RandomForestRegressor, log enriched metadata to MLflow, and export ONNX."

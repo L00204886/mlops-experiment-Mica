@@ -1,10 +1,13 @@
-"""Stage 1 Data Cleaning, Leakage Removal, and Pandera Contract Validation.
+"""Stage 1B: Data Cleaning, Target-Leakage Removal & Pandera Validation (`src/clean_preprocess.py`).
 
-Reads `data/raw/mica_houses.csv`, deduplicates by `house_id`, repairs invalid
-`crack_severity` records, imputes missing numeric values with column medians,
-removes `house_id` and `latent_exposure` to prevent target leakage, validates
-the cleaned DataFrame with Pandera, and writes `data/processed/clean_mica.csv`
-along with a deterministic SHA-256 dataset lineage hash.
+Pipeline Role:
+- Consumes dirty raw survey records (`data/raw/mica_houses.csv`) from Stage 1A.
+- Deduplicates repeat `house_id` submissions, masks out-of-bounds sensor errors (`-1.0`),
+  and imputes missing numeric values using robust column medians.
+- Strips `house_id` (non-predictive identifier) and `latent_exposure` (unobservable
+  laboratory core-sample mica content) to prevent target leakage during Stage 2 training.
+- Enforces a strict `pandera` schema contract (`CLEAN_MICA_SCHEMA`) and emits a
+  deterministic SHA-256 dataset hash logged into MLflow for full data lineage.
 """
 
 from __future__ import annotations
@@ -12,121 +15,89 @@ from __future__ import annotations
 import argparse
 import hashlib
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 import pandas as pd
-import pandera.pandas as pa
 from pandera.pandas import Check, Column, DataFrameSchema
+
+from src.domain import FEATURE_COLUMNS, TARGET_COLUMN
 
 
 DEFAULT_RAW_PATH = Path("data/raw/mica_houses.csv")
 DEFAULT_CLEAN_PATH = Path("data/processed/clean_mica.csv")
 
+# Columns that MUST never reach model training:
+# - `house_id`:        Row identifier with no physical causal relationship
+# - `latent_exposure`: Unobservable lab mica mineralogy (would leak ground-truth risk)
 LEAKAGE_AND_ID_COLUMNS = ["house_id", "latent_exposure"]
 
-FEATURE_COLUMNS = [
-    "year_built",
-    "supplier_risk",
-    "distance_to_risk_zone_km",
-    "rainfall_index",
-    "distance_to_coast_km",
-    "crack_severity",
-]
-TARGET_COLUMN = "mica_risk_score"
 
+# ==============================================================================
+# 1. Pandera Data Contract (`strict=True` rejects any unexpected/uncleaned columns)
+# ==============================================================================
 CLEAN_MICA_SCHEMA = DataFrameSchema(
     columns={
-        "year_built": Column(
-            int,
-            checks=[Check.in_range(1970, 2024)],
-            nullable=False,
-            coerce=True,
-        ),
-        "supplier_risk": Column(
-            float,
-            checks=[Check.in_range(0.0, 1.0)],
-            nullable=False,
-            coerce=True,
-        ),
-        "distance_to_risk_zone_km": Column(
-            float,
-            checks=[Check.in_range(0.0, 80.0)],
-            nullable=False,
-            coerce=True,
-        ),
-        "rainfall_index": Column(
-            float,
-            checks=[Check.in_range(0.0, 1.0)],
-            nullable=False,
-            coerce=True,
-        ),
-        "distance_to_coast_km": Column(
-            float,
-            checks=[Check.in_range(0.0, 50.0)],
-            nullable=False,
-            coerce=True,
-        ),
-        "crack_severity": Column(
-            float,
-            checks=[Check.in_range(0.0, 10.0)],
-            nullable=False,
-            coerce=True,
-        ),
-        "mica_risk_score": Column(
-            float,
-            checks=[Check.in_range(0.0, 10.0)],
-            nullable=False,
-            coerce=True,
-        ),
+        "year_built": Column(int, checks=[Check.in_range(1970, 2024)], nullable=False, coerce=True),
+        "supplier_risk": Column(float, checks=[Check.in_range(0.0, 1.0)], nullable=False, coerce=True),
+        "distance_to_risk_zone_km": Column(float, checks=[Check.in_range(0.0, 80.0)], nullable=False, coerce=True),
+        "rainfall_index": Column(float, checks=[Check.in_range(0.0, 1.0)], nullable=False, coerce=True),
+        "distance_to_coast_km": Column(float, checks=[Check.in_range(0.0, 50.0)], nullable=False, coerce=True),
+        "crack_severity": Column(float, checks=[Check.in_range(0.0, 10.0)], nullable=False, coerce=True),
+        "mica_risk_score": Column(float, checks=[Check.in_range(0.0, 10.0)], nullable=False, coerce=True),
     },
     strict=True,
     coerce=True,
 )
 
 
+# ==============================================================================
+# 2. Cleaning, Imputation & Lineage Hashing
+# ==============================================================================
 def compute_dataset_sha256(df: pd.DataFrame) -> str:
-    """Compute a deterministic SHA-256 lineage hash over the cleaned CSV content."""
+    """Compute a deterministic SHA-256 fingerprint over the normalized CSV bytes."""
     csv_bytes = df.to_csv(index=False, float_format="%.4f").encode("utf-8")
     return hashlib.sha256(csv_bytes).hexdigest()
 
 
 def clean_and_validate(raw_df: pd.DataFrame) -> pd.DataFrame:
-    """Clean raw Donegal Mica housing data, remove leakage columns, and validate schema."""
+    """Deduplicate, repair invalid readings, impute medians, drop leakage, and validate."""
     df = raw_df.copy()
 
-    # 1. Deduplicate by house_id keeping first occurrence
+    # Step 1: Deduplicate repeat property submissions by keeping the first `house_id`
     if "house_id" in df.columns:
         df = df.drop_duplicates(subset=["house_id"], keep="first").reset_index(drop=True)
 
-    # 2. Mask out-of-range crack_severity (< 0 or > 10) to NaN
+    # Step 2: Convert out-of-range `crack_severity` placeholders (e.g., -1.0) to NaN
+    # so they are handled uniformly by median imputation in Step 3
     invalid_crack_mask = (df["crack_severity"] < 0.0) | (df["crack_severity"] > 10.0)
     df.loc[invalid_crack_mask, "crack_severity"] = np.nan
 
-    # 3. Impute missing crack_severity and rainfall_index using column medians
-    for col in ["crack_severity", "rainfall_index"]:
+    # Step 3: Impute missing values with column medians (robust to skewed coastal outliers)
+    for col in ("crack_severity", "rainfall_index"):
         median_val = float(df[col].median(skipna=True))
         df[col] = df[col].fillna(round(median_val, 4))
 
-    # 4. Drop identifier and unobservable leakage column
+    # Step 4: Drop identifier and target-leakage columns prior to schema validation
     cols_to_drop = [col for col in LEAKAGE_AND_ID_COLUMNS if col in df.columns]
     df = df.drop(columns=cols_to_drop)
 
-    # Ensure deterministic column order
+    # Step 5: Enforce canonical column order (`6 features + target`) and Pandera contract
     ordered_cols = FEATURE_COLUMNS + [TARGET_COLUMN]
-    df = df[ordered_cols]
-
-    # 5. Enforce Pandera DataFrame contract
-    validated_df = CLEAN_MICA_SCHEMA.validate(df, lazy=True)
-    return validated_df
+    return CLEAN_MICA_SCHEMA.validate(df[ordered_cols], lazy=True)
 
 
 def run_cleaning_pipeline(
     raw_path: Path = DEFAULT_RAW_PATH,
     clean_path: Path = DEFAULT_CLEAN_PATH,
 ) -> tuple[pd.DataFrame, str]:
-    """Read raw CSV, run cleaning + validation, save processed CSV, and return (df, sha256)."""
+    """Execute Stage 1B end-to-end: read raw CSV -> clean & validate -> write processed CSV."""
     if not raw_path.exists():
-        raise FileNotFoundError(f"Raw dataset not found at {raw_path}. Run src/generate_data.py first.")
+        raise FileNotFoundError(
+            f"Raw dataset not found at {raw_path}. Run src/generate_data.py first."
+        )
 
     raw_df = pd.read_csv(raw_path)
     cleaned_df = clean_and_validate(raw_df)
@@ -135,30 +106,21 @@ def run_cleaning_pipeline(
     cleaned_df.to_csv(clean_path, index=False)
 
     dataset_sha = compute_dataset_sha256(cleaned_df)
-    print(
-        f"[clean_preprocess] Cleaned {len(raw_df)} raw rows -> {len(cleaned_df)} validated rows."
-    )
+    print(f"[clean_preprocess] Cleaned {len(raw_df)} raw rows -> {len(cleaned_df)} validated rows.")
     print(f"[clean_preprocess] Saved processed dataset to {clean_path}")
     print(f"[clean_preprocess] Dataset SHA-256 lineage hash: {dataset_sha}")
     return cleaned_df, dataset_sha
 
 
+# ==============================================================================
+# 3. CLI Entrypoint
+# ==============================================================================
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Clean and validate Donegal Mica housing dataset with Pandera."
     )
-    parser.add_argument(
-        "--input",
-        type=Path,
-        default=DEFAULT_RAW_PATH,
-        help="Input raw CSV path (default: data/raw/mica_houses.csv)",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=DEFAULT_CLEAN_PATH,
-        help="Output cleaned CSV path (default: data/processed/clean_mica.csv)",
-    )
+    parser.add_argument("--input", type=Path, default=DEFAULT_RAW_PATH)
+    parser.add_argument("--output", type=Path, default=DEFAULT_CLEAN_PATH)
     args = parser.parse_args()
     run_cleaning_pipeline(raw_path=args.input, clean_path=args.output)
 
