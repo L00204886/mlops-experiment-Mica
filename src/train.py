@@ -642,17 +642,19 @@ def train_and_export(
                     REGISTERED_MODEL_NAME, str(registered_version), k, v
                 )
 
-            # Remove legacy underscore alias (e.g. @v1_2_1) and set hyphenated SemVer alias (@v1-2-1)
-            legacy_underscore_alias = f"v{unified_semver.replace('.', '_')}"
-            try:
-                client.delete_registered_model_alias(
-                    REGISTERED_MODEL_NAME, legacy_underscore_alias
-                )
-            except Exception:
-                pass
+            # Remove legacy SemVer aliases (@v1_2_1 / @v1-2-1) so Aliased versions displays @testing & @production cleanly
+            for legacy_alias in (
+                f"v{unified_semver.replace('.', '_')}",
+                f"v{unified_semver.replace('.', '-')}",
+            ):
+                try:
+                    client.delete_registered_model_alias(
+                        REGISTERED_MODEL_NAME, legacy_alias
+                    )
+                except Exception:
+                    pass
 
-            semver_alias = f"v{unified_semver.replace('.', '-')}"
-            for alias in (semver_alias, "testing"):
+            for alias in ("testing",):
                 try:
                     client.set_registered_model_alias(
                         REGISTERED_MODEL_NAME, alias, str(registered_version)
