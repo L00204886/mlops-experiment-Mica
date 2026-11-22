@@ -213,6 +213,11 @@ run_docker_build_push() {
     -t "${IMAGE_NAME}:latest" \
     .
 
+  if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+    echo "[pipeline:docker] Loading ${IMAGE_NAME}:${IMAGE_TAG} into KinD cluster '${CLUSTER_NAME}'..."
+    kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
+  fi
+
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
     local user_lower
     user_lower=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
