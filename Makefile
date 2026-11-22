@@ -1,7 +1,8 @@
 # ==============================================================================
 # Donegal Mica Structural Risk MLOps Platform - Unified Makefile
 # ==============================================================================
-# Used identically for local development and all 4 GitHub Actions CI/CD/CT workflows.
+# Used identically for local development, KinD cluster lifecycle control,
+# and all 4 GitHub Actions CI/CD/CT workflows.
 
 SHELL := /bin/bash
 PYTHON ?= $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi)
@@ -9,17 +10,23 @@ PIP ?= $(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; 
 PYTEST ?= $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
 GUNICORN ?= $(shell if [ -x .venv/bin/gunicorn ]; then echo .venv/bin/gunicorn; else echo gunicorn; fi)
 
+CLUSTER_NAME ?= donegal-mica-mlops
 IMAGE_NAME ?= l00204886/donegal-mica-api
 IMAGE_TAG ?= $(shell git rev-parse HEAD 2>/dev/null || echo latest)
 PORT ?= 5050
 
 .PHONY: help install generate-data clean-data ingest-clean test train ensure-artifacts \
         drift-check drift-retrain docker-build-push gitops-promote kustomize-build \
-        kind-deploy k8s-status k8s-info argocd-info serve all
+        kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate kind-deploy \
+        k8s-status k8s-info argocd-info serve all
 
-help: ## Show available MLOps pipeline targets
-	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+##@ 1. Help & End-to-End Workflows
+help: ## Show available MLOps pipeline and KinD cluster lifecycle targets
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
+all: ingest-clean train test drift-check ## Run complete local MLOps pipeline + pytest suite + Evidently drift check
+
+##@ 2. MLOps Pipeline Stages (Used by Local Dev & GitHub Actions CI/CD/CT)
 install: ## Install Python dependencies from requirements.txt
 	$(PYTHON) -m pip install --upgrade pip
 	$(PIP) install -r requirements.txt
@@ -32,20 +39,14 @@ clean-data: ## Stage 1B: Deduplicate, impute medians, drop leakage columns & val
 
 ingest-clean: generate-data clean-data ## Stage 1: Execute full data ingestion, cleaning & Pandera validation
 
-test: ## Run end-to-end pytest verification suite
-	$(PYTEST) -v
-
 train: ## Stage 2: Train RandomForestRegressor, log to MLflow, enforce R2 >= 0.80 gate & export ONNX
 	PYTHON_BIN="$(PYTHON)" bash scripts/train_pipeline.sh
 
 ensure-artifacts: ## Ensure model.onnx and reference_data.csv exist before container build or drift monitoring
 	PYTHON_BIN="$(PYTHON)" bash scripts/ensure_artifacts.sh
 
-drift-check: ## Stage 4A: Run Evidently drift monitor locally (with simulated distribution shift)
-	PYTHON_BIN="$(PYTHON)" SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/drift_check_retrain.sh
-
-drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 retraining if drift detected
-	PYTHON_BIN="$(PYTHON)" bash scripts/drift_check_retrain.sh
+test: ## Run end-to-end pytest verification suite
+	$(PYTEST) -v
 
 docker-build-push: ## Stage 3A: Build Model-Baked ONNX Docker image and push to Docker Hub (when secrets set)
 	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/docker_build_push.sh
@@ -53,22 +54,46 @@ docker-build-push: ## Stage 3A: Build Model-Baked ONNX Docker image and push to 
 gitops-promote: ## Stage 3B: Update image tag in Kustomize manifests and commit [skip ci] to main
 	IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/gitops_promote.sh
 
+drift-check: ## Stage 4A: Run Evidently drift monitor locally (with simulated distribution shift)
+	PYTHON_BIN="$(PYTHON)" SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/drift_check_retrain.sh
+
+drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 retraining if drift detected
+	PYTHON_BIN="$(PYTHON)" bash scripts/drift_check_retrain.sh
+
+##@ 3. KinD Multi-Node Cluster Lifecycle (Bootstrap, Start, Stop, Delete)
+kind-bootstrap: ## Bootstrap everything from scratch to a working state (Artifacts -> Image -> 3-Node KinD -> Ingress -> ArgoCD -> App)
+	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh bootstrap
+
+kind-start: ## Start a stopped 3-node KinD cluster and wait until NGINX Ingress & pods are healthy
+	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh start
+
+kind-stop: ## Gracefully stop the 3-node KinD cluster containers without losing state
+	CLUSTER_NAME="$(CLUSTER_NAME)" bash scripts/kind_cluster.sh stop
+
+kind-restart: ## Restart the 3-node KinD cluster containers and verify readiness
+	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh restart
+
+kind-delete: ## Delete and tear down the 3-node KinD cluster completely
+	CLUSTER_NAME="$(CLUSTER_NAME)" bash scripts/kind_cluster.sh delete
+
+kind-recreate: ## Delete existing KinD cluster and bootstrap a fresh 3-node cluster from scratch
+	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh recreate
+
+kind-deploy: ## Deploy/update Model-Baked container, NGINX Ingress, ArgoCD & Kustomize manifests on KinD
+	CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_deploy.sh
+
+##@ 4. Kubernetes Observability, URLs, Credentials & Local Serving
 kustomize-build: ## Render and validate Kubernetes manifests via Kustomize overlay (k8s/overlays/kind)
 	kubectl kustomize k8s/overlays/kind
-
-kind-deploy: ## Deploy Model-Baked container & Kustomize manifests to local KinD Kubernetes cluster
-	IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_deploy.sh
 
 k8s-status: ## Check live Kubernetes node, deployment, pod, ingress, and canary health status + URLs/credentials
 	bash scripts/k8s_status.sh all
 
-k8s-info: ## Show URLs and credentials for Flask App (NGINX Ingress), ArgoCD, MLflow, and MinIO
+k8s-info: ## Show URLs and credentials for Flask App, ArgoCD, MLflow, and MinIO (all via NGINX Ingress)
 	bash scripts/k8s_status.sh info
 
-argocd-info: ## Ensure ArgoCD is running, forward https://localhost:8444, and print admin credentials
+argocd-info: ## Alias for k8s-info: print ArgoCD Ingress URL and initial admin password
 	bash scripts/k8s_status.sh info
 
-serve: ## Run the Flask + ONNX Runtime API & UI locally via Gunicorn
+serve: ## Run the Flask + ONNX Runtime API & UI standalone via Gunicorn (outside Kubernetes)
 	$(GUNICORN) --bind 0.0.0.0:$(PORT) --workers 2 src.app:app
-
-all: ingest-clean train test drift-check ## Run complete local MLOps pipeline + test suite + drift check

@@ -241,6 +241,8 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
         "scripts/gitops_promote.sh",
         "scripts/drift_check_retrain.sh",
         "scripts/kind_deploy.sh",
+        "scripts/kind_cluster.sh",
+        "scripts/k8s_status.sh",
     ]
     for rel_script in expected_scripts:
         assert (repo_root / rel_script).exists(), f"Missing script {rel_script}"
