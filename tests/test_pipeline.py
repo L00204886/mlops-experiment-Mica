@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,7 +36,7 @@ from src.train import train_and_export
 
 
 @pytest.fixture(scope="session")
-def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """Execute full data -> clean -> train pipeline once for the test session."""
     base_dir = tmp_path_factory.mktemp("mica_pipeline")
     raw_csv = base_dir / "mica_houses.csv"
@@ -47,7 +48,7 @@ def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Pa
     raw_df.to_csv(raw_csv, index=False)
 
     run_cleaning_pipeline(raw_path=raw_csv, clean_path=clean_csv)
-    train_and_export(
+    train_summary = train_and_export(
         clean_path=clean_csv,
         onnx_path=onnx_model,
         reference_path=reference_csv,
@@ -60,6 +61,7 @@ def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Pa
         "clean_csv": clean_csv,
         "onnx_model": onnx_model,
         "reference_csv": reference_csv,
+        "train_summary": train_summary,
     }
 
 
@@ -95,11 +97,15 @@ def test_clean_preprocess_removes_leakage_and_passes_pandera(
 
 
 def test_train_exports_onnx_and_meets_quality_gate(
-    pipeline_artifacts: dict[str, Path],
+    pipeline_artifacts: dict[str, Any],
 ) -> None:
-    """Verify ONNX model and reference_data.csv are exported and non-empty."""
+    """Verify ONNX model, reference_data.csv, and enriched MLflow run/registry metadata."""
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
     onnx_path = pipeline_artifacts["onnx_model"]
     ref_path = pipeline_artifacts["reference_csv"]
+    summary = pipeline_artifacts["train_summary"]
 
     assert onnx_path.exists() and onnx_path.stat().st_size > 1024
     assert ref_path.exists()
@@ -107,6 +113,34 @@ def test_train_exports_onnx_and_meets_quality_gate(
     ref_df = pd.read_csv(ref_path)
     assert len(ref_df) == 400  # 80% of 500 rows
     assert list(ref_df.columns) == FEATURE_COLUMNS
+
+    # Verify enriched metrics, CV, and ONNX parity
+    assert summary["r2"] >= 0.80
+    assert summary["cv_5fold_r2_mean"] >= 0.80
+    assert summary["onnx_max_abs_diff"] < 1e-4
+
+    # Verify MLflow Run tags, Markdown card, signature, and diagnostic artifacts
+    import os
+    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
+    client = MlflowClient(tracking_uri=tracking_uri)
+    run = client.get_run(summary["run_id"])
+    assert "mlflow.note.content" in run.data.tags
+    assert "Donegal Mica Structural Risk Run Summary" in run.data.tags["mlflow.note.content"]
+    assert run.data.tags.get("quality_gate_status") == "PASSED"
+    assert run.data.tags.get("leakage_prevention") == "dropped:house_id,latent_exposure"
+    assert "cv_5fold_r2_mean" in run.data.metrics
+    assert "onnx_max_abs_diff" in run.data.metrics
+
+    # Verify logged model signature (6 inputs -> 1 output)
+    logged_model = mlflow.models.get_model_info(f"runs:/{summary['run_id']}/sklearn_model")
+    assert logged_model.signature is not None
+    assert len(logged_model.signature.inputs.inputs) == 6
+
+    # Verify diagnostic plots and contract JSON exist in run artifacts
+    artifact_paths = [a.path for a in client.list_artifacts(summary["run_id"])]
+    assert "plots" in artifact_paths
+    assert "contracts" in artifact_paths
+    assert "reports" in artifact_paths
 
 
 def test_flask_health_and_deep_canary_endpoints(
