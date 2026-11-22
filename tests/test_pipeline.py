@@ -22,16 +22,16 @@ sys.path.insert(0, str(REPO_ROOT))
 import pandas as pd
 import pytest
 
-from src.app import create_app
-from src.clean_preprocess import (
+from src.common.domain import CANARY_PAYLOAD, FEATURE_COLUMNS
+from src.data.clean import (
     CLEAN_MICA_SCHEMA,
     LEAKAGE_AND_ID_COLUMNS,
     run_cleaning_pipeline,
 )
-from src.domain import CANARY_PAYLOAD, FEATURE_COLUMNS
-from src.drift_monitor import run_drift_check
-from src.generate_data import generate_mica_dataset
-from src.train import train_and_export
+from src.data.generate import generate_mica_dataset
+from src.inference.app import create_app
+from src.monitoring.drift_cli import run_drift_check
+from src.training.train import train_and_export
 
 
 # ==============================================================================

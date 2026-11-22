@@ -17,13 +17,13 @@ import hashlib
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
 import pandas as pd
 from pandera.pandas import Check, Column, DataFrameSchema
 
-from src.domain import FEATURE_COLUMNS, TARGET_COLUMN
+from src.common.domain import FEATURE_COLUMNS, TARGET_COLUMN
 
 
 DEFAULT_RAW_PATH = Path("data/raw/mica_houses.csv")

@@ -39,21 +39,33 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   │   ├── testing/             # `testing` namespace (1 replica, `https://mica-test.localtest.me`)
 │   │   └── production/          # `production` namespace (2 replicas, `https://mica-prod.localtest.me`)
 │   └── infra/                   # MLflow (`--serve-artifacts`), ArgoCD Ingress, Prometheus, Grafana & Runner
+├── docker/
+│   └── Dockerfile               # Slim `python:3.11-slim` ONNX serving container (`requirements/serving.txt`)
+├── requirements/
+│   ├── serving.txt              # 5 lightweight runtime packages (`numpy`, `onnxruntime`, `flask`, `gunicorn`, `prometheus-client`)
+│   └── pipeline.txt             # `-r serving.txt` + training, Pandera, MLflow, Evidently & pytest packages
 ├── src/
-│   ├── domain.py                # Shared Donegal Mica feature bounds, golden scenarios & risk tiers
-│   ├── generate_data.py         # Synthetic Donegal Mica dataset generator with defect injection
-│   ├── clean_preprocess.py      # Deduplication, median imputation, leakage drop (`latent_exposure`), Pandera
-│   ├── train.py                 # 80/20 split, RandomForest, 5-fold CV, MLflow `@testing`, ONNX export
-│   ├── validate_testing_env.py  # 4-Gate Testing namespace validator & MLflow `@production` promoter
-│   ├── drift_monitor.py         # Evidently DataDriftPreset report generator & automated retrain trigger
-│   ├── app.py                   # Core Flask + ONNX Runtime inference API (`/`, `/predict`, `/health/deep`)
-│   ├── monitor_ops.py           # `/monitor` drift simulator, MLflow REST client & GitOps control plane
-│   └── templates/               # Tailwind UI templates (`index.html` & `monitor.html`)
+│   ├── common/
+│   │   └── domain.py            # Shared Donegal Mica feature bounds, golden scenarios & risk tiers
+│   ├── data/
+│   │   ├── generate.py          # Stage 1A: Synthetic Donegal Mica dataset generator with defect injection
+│   │   └── clean.py             # Stage 1B: Deduplication, median imputation, leakage drop & Pandera validation
+│   ├── training/
+│   │   ├── train.py             # Stage 2: 80/20 split, RandomForest, 5-fold CV, MLflow `@testing`, ONNX export
+│   │   └── validate_gate.py     # Stage 3C: Pre-production `testing` namespace gate & MLflow `@production` promoter
+│   ├── inference/
+│   │   ├── app.py               # WSGI Application Factory (`src.inference.app:app`)
+│   │   ├── api.py               # Pure JSON REST Inference & Health API (`/predict`, `/health`, `/health/deep`)
+│   │   ├── ui.py                # Predictor Web UI Blueprint (`GET /`)
+│   │   └── templates/index.html # Predictor Web UI template
+│   └── monitoring/
+│       ├── metrics.py           # Prometheus telemetry counters/gauges, NumPy KS drift math & `GET /metrics`
+│       ├── simulator.py         # Drift Simulator & Closed-Loop Retraining Blueprint (`/monitor`, `/api/monitor/*`)
+│       ├── drift_cli.py         # Stage 4 CLI: Evidently `DataDriftPreset` batch drift monitor
+│       └── templates/monitor.html # Drift & Retrain Simulator UI template
 ├── tests/
-│   └── test_pipeline.py         # End-to-end pytest suite covering all pipeline stages, K8s & `/monitor`
-├── Dockerfile                   # Multi-stage `python:3.11-slim` Model-Baked ONNX container
-├── kind-config.yaml             # 3-Node KinD cluster config mapping ports 80 & 443 on control-plane
-└── requirements.txt             # Pinned Python dependencies
+│   └── test_pipeline.py         # 4 env-driven MLOps stage tests isolated in `tmp_path`
+└── kind-config.yaml             # 3-Node KinD cluster config mapping ports 80 & 443 on control-plane
 ```
 
 ---

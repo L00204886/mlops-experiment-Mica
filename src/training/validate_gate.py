@@ -29,7 +29,7 @@ import ssl
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from typing import Any, Callable
 import urllib.error
 import urllib.request
@@ -40,7 +40,7 @@ os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 import mlflow
 from mlflow.tracking import MlflowClient
 
-from src.domain import (
+from src.common.domain import (
     EXPERIMENT_NAME,
     REGISTERED_MODEL_NAME,
     VALIDATION_SCENARIOS as GOLDEN_SCENARIOS,
@@ -108,7 +108,7 @@ def _make_flask_client_requester(
     model_path: Path = DEFAULT_ONNX_PATH,
 ) -> Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]]:
     """Build an in-process Flask test client requester when no Kubernetes cluster is reachable."""
-    from src.app import create_app
+    from src.inference.app import create_app
 
     app = create_app(
         model_path=model_path,

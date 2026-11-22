@@ -54,6 +54,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: "requirements/*.txt"
 
       - name: Download Cleaned Dataset from Stage 1
         if: ${{ github.event_name == 'workflow_run' }}

@@ -57,15 +57,15 @@ run_train() {
 
   if [[ ! -f "${CLEAN_CSV}" ]]; then
     echo "[pipeline:train] Cleaned dataset missing at ${CLEAN_CSV}. Running ingestion & cleaning..."
-    "${py}" src/generate_data.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}"
-    "${py}" src/clean_preprocess.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
+    "${py}" src/data/generate.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}"
+    "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
   fi
 
   tracking_uri=$(resolve_mlflow_uri)
   local ca_env=""
   [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
   echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2})..."
-  REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/train.py \
+  REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
     --input "${CLEAN_CSV}" \
     --onnx-out "${ONNX_OUT}" \
     --reference-out "${REFERENCE_OUT}" \
@@ -88,6 +88,7 @@ run_docker_build_push() {
 
   echo "[pipeline:docker] Building ${IMAGE_NAME}:${IMAGE_TAG}, ${IMAGE_NAME}:${semver_tag}, and ${IMAGE_NAME}:latest..."
   docker build \
+    -f docker/Dockerfile \
     -t "${IMAGE_NAME}:${IMAGE_TAG}" \
     -t "${IMAGE_NAME}:${semver_tag}" \
     -t "${IMAGE_NAME}:latest" \
@@ -161,7 +162,7 @@ run_validate_testing() {
   tracking_uri=$(resolve_mlflow_uri)
   [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
   echo "[pipeline:validate-testing] Running 4-Gate Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
-  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/validate_testing_env.py \
+  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
     --model-path "${ONNX_OUT}" \
     --metadata-path "${METADATA_OUT}" \
     --report-out "${VALIDATION_REPORT_OUT}"
@@ -216,7 +217,7 @@ run_drift_retrain() {
 
   echo "[pipeline:drift] Running Evidently drift detection (SIMULATE_DRIFT=${simulate_drift}, threshold=${DRIFT_THRESHOLD})..."
   summary_json=$(
-    "${py}" src/drift_monitor.py \
+    "${py}" src/monitoring/drift_cli.py \
       --reference-csv "${REFERENCE_OUT}" \
       --report-html "${REPORT_HTML}" \
       --threshold "${DRIFT_THRESHOLD}" \

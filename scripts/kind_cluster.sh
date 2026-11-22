@@ -159,7 +159,7 @@ up_cluster() {
   bash scripts/pipeline.sh ensure-artifacts
 
   if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
-    docker build -t "${IMAGE_NAME}:${IMAGE_TAG}" -t "${IMAGE_NAME}:latest" .
+    docker build -f docker/Dockerfile -t "${IMAGE_NAME}:${IMAGE_TAG}" -t "${IMAGE_NAME}:latest" .
   fi
 
   if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then

@@ -67,14 +67,14 @@ version: ## Print current unified Semantic Version (MAJOR.MINOR.MLFLOW_VER) + Gi
 	@echo "SEMVER=v$(SEMVER) (MLflow Model v$(MODEL_VER)) | SHORT_SHA=g$(SHORT_SHA) | IMAGE_TAG=$(IMAGE_TAG)"
 
 ##@ 2. MLOps Pipeline Stages & Gated Promotion
-install: ## Install Python dependencies from requirements.txt
-	$(PYTHON) -m pip install --upgrade pip && $(PIP) install -r requirements.txt
+install: ## Install Python dependencies from requirements/pipeline.txt
+	$(PYTHON) -m pip install --upgrade pip && $(PIP) install -r requirements/pipeline.txt
 
 generate-data: ## Stage 1A: Generate synthetic Donegal Mica raw dataset with quality defects
-	$(PYTHON) src/generate_data.py --output data/raw/mica_houses.csv --rows $(DATA_ROWS) --seed $(RANDOM_SEED)
+	$(PYTHON) src/data/generate.py --output data/raw/mica_houses.csv --rows $(DATA_ROWS) --seed $(RANDOM_SEED)
 
 clean-data: ## Stage 1B: Deduplicate, impute medians, drop leakage columns & validate Pandera schema
-	$(PYTHON) src/clean_preprocess.py --input data/raw/mica_houses.csv --output data/processed/clean_mica.csv
+	$(PYTHON) src/data/clean.py --input data/raw/mica_houses.csv --output data/processed/clean_mica.csv
 
 ingest-clean: generate-data clean-data ## Stage 1: Execute full data ingestion, cleaning & Pandera validation
 
@@ -144,4 +144,4 @@ dockerhub-status: ## Query live Docker Hub OCI Registry tags & SHA-256 digests f
 	bash scripts/k8s_status.sh dockerhub
 
 serve: ## Run the Flask + ONNX Runtime API & UI standalone via Gunicorn (outside Kubernetes)
-	$(GUNICORN) --bind 0.0.0.0:$(PORT) --workers 2 src.app:app
+	$(GUNICORN) --bind 0.0.0.0:$(PORT) --workers 2 src.inference.app:app

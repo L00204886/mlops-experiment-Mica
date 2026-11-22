@@ -19,14 +19,14 @@ from pathlib import Path
 import sys
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
 import pandas as pd
 from evidently.metric_preset import DataDriftPreset
 from evidently.report import Report
 
-from src.domain import FEATURE_COLUMNS
+from src.common.domain import FEATURE_COLUMNS
 
 
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")

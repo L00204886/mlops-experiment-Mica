@@ -25,9 +25,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.domain import (
+from src.common.domain import (
     EXPERIMENT_NAME,
     FEATURE_COLUMNS,
     REGISTERED_MODEL_NAME,

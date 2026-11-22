@@ -1,0 +1,17 @@
+# ==============================================================================
+# Full MLOps Pipeline, Training, Validation & Test Dependencies
+# (`requirements/pipeline.txt`)
+# ==============================================================================
+# Includes serving dependencies plus data contracts, training, ONNX export,
+# MLflow tracking/registry, Evidently drift detection, and pytest.
+
+-r serving.txt
+pandas>=2.1.0,<2.3.0
+pandera>=0.20.0
+scikit-learn>=1.4.0,<1.6.0
+mlflow>=2.12.0,<3.0.0
+matplotlib>=3.8.0
+skl2onnx>=1.16.0
+onnx>=1.16.0
+evidently>=0.4.25,<0.5.0
+pytest>=8.0.0

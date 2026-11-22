@@ -1,19 +1,19 @@
-"""MLOps Observability, KS Drift Detection, MLflow Registry & GitOps Control Plane.
+"""Drift Traffic Simulator & Closed-Loop Retraining Control Plane (`src/monitoring/simulator.py`).
 
-Provides Prometheus metrics, Kolmogorov-Smirnov feature drift evaluation,
-3-way ONNX SHA-256 provenance verification, MLflow Registry lifecycle promotion
-(`@testing` -> `@production`), GitHub Kustomize GitOps sync, Docker Hub CI
-workflow dispatch, and the `/monitor` Flask endpoints.
+Isolated Flask Blueprint (`monitoring_simulator`) serving:
+- `GET /monitor`:               Interactive Drift & Retraining Simulator UI (`templates/monitor.html`)
+- `GET /monitor/drift-report`:  Live HTML Kolmogorov-Smirnov distribution report
+- `GET /api/monitor/status`:    Unified health, drift, MLflow Registry & provenance status
+- `POST /api/monitor/inject-drift`: Generates normal/mild/severe traffic scenarios
+- `POST /api/monitor/reset-drift`:  Restores clean baseline traffic window (0% drift)
+- `POST /api/monitor/retrain`:      Executes closed-loop `@testing` -> `@production` + GitOps + CI build
 """
 
 from __future__ import annotations
 
 import base64
-import csv
 from datetime import datetime, timezone
-import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -23,11 +23,10 @@ from urllib import error as urlerror
 from urllib import parse as urlparse
 from urllib import request as urlrequest
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Blueprint, Flask, Response, jsonify, render_template, request
 import numpy as np
-from prometheus_client import Counter, Gauge, Histogram
 
-from src.domain import (
+from src.common.domain import (
     CANARY_PAYLOAD,
     EXPERIMENT_NAME,
     FEATURE_ORDER,
@@ -35,139 +34,38 @@ from src.domain import (
     REGISTERED_MODEL_NAME,
     classify_risk_tier,
 )
+from src.monitoring.metrics import (
+    FEATURE_GAUGES,
+    LAST_PREDICTED_SCORE,
+    MLFLOW_PRODUCTION_VERSION_GAUGE,
+    MODEL_ALIGNMENT_GAUGE,
+    PREDICTION_LATENCY_SECONDS,
+    PREDICTIONS_TOTAL,
+    RETRAIN_TRIGGERS_TOTAL,
+    compute_onnx_sha256,
+    evaluate_live_drift_gauges,
+    load_csv_columns,
+)
 
 
-DEFAULT_DRIFT_THRESHOLD = float(os.environ.get("DRIFT_THRESHOLD", "0.30"))
 DEFAULT_CLUSTER_MLFLOW_URI = "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
 DEFAULT_TESTING_SERVICE_URL = os.environ.get(
     "TESTING_SERVICE_URL",
     "http://donegal-mica-api.testing.svc.cluster.local:5000",
 )
 
-# ==============================================================================
-# 1. Prometheus Telemetry Counters, Histograms & Drift Gauges
-# ==============================================================================
-PREDICTIONS_TOTAL = Counter(
-    "mica_predictions_total",
-    "Total number of Donegal Mica risk predictions served",
-    ["risk_tier"],
-)
-PREDICTION_LATENCY_SECONDS = Histogram(
-    "mica_prediction_latency_seconds",
-    "Latency of ONNX model predictions in seconds",
-    buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25),
-)
-HEALTH_CHECK_FAILURES_TOTAL = Counter(
-    "mica_health_check_failures_total",
-    "Total number of failed /health/deep canary checks",
-)
-CONTRACT_VIOLATIONS_TOTAL = Counter(
-    "mica_contract_violations_total",
-    "Total number of HTTP 400 feature contract violations rejected",
-)
-RETRAIN_TRIGGERS_TOTAL = Counter(
-    "mica_retrain_triggers_total",
-    "Total number of closed-loop retraining pipeline executions",
-    ["mode"],
-)
-LAST_PREDICTED_SCORE = Gauge(
-    "mica_last_predicted_score",
-    "Most recent predicted Donegal mica_risk_score (0-10)",
-)
-DRIFT_SHARE_GAUGE = Gauge(
-    "mica_drift_share",
-    "Share of Donegal Mica input features currently exhibiting statistical drift (0.0 to 1.0)",
-)
-DATASET_DRIFT_GAUGE = Gauge(
-    "mica_dataset_drift_detected",
-    "1 if dataset drift share >= threshold (0.30), else 0",
-)
-HIGH_RISK_RATIO_GAUGE = Gauge(
-    "mica_high_risk_ratio",
-    "Ratio of logged predictions classified in HIGH risk tier (0.0 to 1.0)",
-)
-MLFLOW_PRODUCTION_VERSION_GAUGE = Gauge(
-    "mica_mlflow_production_version",
-    "Currently promoted @production model version in MLflow Model Registry",
-)
-MODEL_ALIGNMENT_GAUGE = Gauge(
-    "mica_model_alignment_status",
-    "1 if pod baked model provenance matches MLflow registry and K8s release tag, else 0",
-)
-FEATURE_GAUGES: dict[str, Gauge] = {
-    col: Gauge(f"mica_feature_{col}", f"Most recent input value for feature {col}")
-    for col in FEATURE_ORDER
-}
-FEATURE_DRIFT_GAUGE = Gauge(
-    "mica_feature_drift_score",
-    "Two-sample Kolmogorov-Smirnov drift statistic D (0.0 to 1.0) per feature",
-    ["feature"],
-)
-
 
 # ==============================================================================
-# 2. Pure-NumPy Kolmogorov-Smirnov Drift Math, CSV Reader & Cryptographic Hashing
+# 1. HTTP, GitHub GitOps & GitHub Actions Dispatch Helpers
 # ==============================================================================
-def two_sample_ks_statistic(ref_vals: np.ndarray, cur_vals: np.ndarray) -> tuple[float, float]:
-    """Compute exact two-sample Kolmogorov-Smirnov statistic D and asymptotic p-value.
-
-    Implemented directly in NumPy so the runtime serving container stays lightweight
-    without requiring `scipy`, `pandas`, or `evidently` installed inside Gunicorn.
-    """
-    r = np.sort(np.asarray(ref_vals, dtype=np.float64))
-    c = np.sort(np.asarray(cur_vals, dtype=np.float64))
-    n1, n2 = len(r), len(c)
-    if n1 == 0 or n2 == 0:
-        return 0.0, 1.0
-    all_vals = np.concatenate([r, c])
-    cdf1 = np.searchsorted(r, all_vals, side="right") / float(n1)
-    cdf2 = np.searchsorted(c, all_vals, side="right") / float(n2)
-    d_stat = float(np.max(np.abs(cdf1 - cdf2)))
-    en = math.sqrt((n1 * n2) / float(n1 + n2))
-    lam = (en + 0.12 + 0.11 / en) * d_stat
-    if lam <= 0.0:
-        return d_stat, 1.0
-    p_val = sum(((-1) ** (k - 1)) * math.exp(-2.0 * (k**2) * (lam**2)) for k in range(1, 25))
-    return round(d_stat, 4), round(float(np.clip(2.0 * p_val, 0.0, 1.0)), 6)
-
-
-def load_csv_columns(csv_path: Path) -> tuple[dict[str, list[float]], list[dict[str, Any]]]:
-    """Read feature arrays and raw rows from a CSV file without requiring pandas at runtime."""
-    cols: dict[str, list[float]] = {c: [] for c in FEATURE_ORDER}
-    rows: list[dict[str, Any]] = []
-    if not csv_path.exists():
-        return cols, rows
-    with csv_path.open("r", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            rows.append(row)
-            for c in FEATURE_ORDER:
-                if c in row and row[c] not in ("", None):
-                    try:
-                        cols[c].append(float(row[c]))
-                    except ValueError:
-                        pass
-    return cols, rows
-
-
-def compute_onnx_sha256(onnx_path: Path) -> str:
-    """Compute cryptographic SHA-256 fingerprint of the baked ONNX model binary."""
-    if not onnx_path.exists():
-        return ""
-    h = hashlib.sha256()
-    with onnx_path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def http_json(
+def _http_json(
     url: str,
     method: str = "GET",
     payload: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
     timeout: float = 3.0,
 ) -> tuple[int, dict[str, Any]]:
-    """Lightweight HTTP JSON helper using standard library urllib."""
+    """Lightweight stdlib `urllib` JSON client skipping non-HTTP local URIs."""
     if not (url.startswith("http://") or url.startswith("https://")):
         return 0, {"error": f"Non-HTTP URI skipped: {url}"}
     req_headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -189,10 +87,7 @@ def http_json(
         return 0, {"error": str(exc)}
 
 
-# ==============================================================================
-# 3. GitHub REST API Clients (Kustomize GitOps Commits & Docker Hub CI Dispatch)
-# ==============================================================================
-def _github_token_and_headers() -> tuple[str, str, str, dict[str, str]]:
+def _github_auth() -> tuple[str, str, str, dict[str, str]]:
     repo = os.environ.get("GITHUB_REPO", "L00204886/mlops-experiment-Mica")
     branch = os.environ.get("GIT_BRANCH", "main")
     token = (
@@ -210,20 +105,20 @@ def _github_token_and_headers() -> tuple[str, str, str, dict[str, str]]:
     return repo, branch, token, headers
 
 
-def update_github_kustomize_overlay(
+def _update_github_kustomize_overlay(
     overlay_env: str,
     model_version: str,
     mlflow_alias: str,
     run_id: str,
 ) -> dict[str, Any]:
-    """Commit updated MLflow model version & alias labels to k8s/overlays/<env>/kustomization.yaml."""
-    github_repo, git_branch, github_token, gh_headers = _github_token_and_headers()
+    """Commit updated MLflow version & alias labels to `k8s/overlays/<env>/kustomization.yaml`."""
+    github_repo, git_branch, github_token, gh_headers = _github_auth()
     file_path = f"k8s/overlays/{overlay_env}/kustomization.yaml"
     if not github_token:
         return {"updated": False, "overlay": file_path, "reason": "No GITHUB_PAT mounted"}
 
     api_url = f"https://api.github.com/repos/{github_repo}/contents/{file_path}"
-    status_code, file_info = http_json(f"{api_url}?ref={git_branch}", headers=gh_headers, timeout=4.0)
+    status_code, file_info = _http_json(f"{api_url}?ref={git_branch}", headers=gh_headers, timeout=4.0)
     if status_code != 200 or "content" not in file_info:
         return {"updated": False, "overlay": file_path, "reason": f"GitHub GET HTTP {status_code}"}
 
@@ -242,20 +137,9 @@ def update_github_kustomize_overlay(
         content = re.sub(r'mlops\.atu\.ie/model-version:\s*"[^"]*"', f'mlops.atu.ie/model-version: "v{unified_semver}"', content)
         content = re.sub(r'mlops\.atu\.ie/mlflow-alias:\s*"[^"]*"', f'mlops.atu.ie/mlflow-alias: "{mlflow_alias}"', content)
         content = re.sub(r'mlops\.atu\.ie/mlflow-run:\s*"[^"]*"', f'mlops.atu.ie/mlflow-run: "{short_run}"', content)
-    else:
-        target = f"app.kubernetes.io/environment: {overlay_env}"
-        replacement = (
-            f"{target}\n"
-            f'      app.kubernetes.io/version: "{release_tag}"\n'
-            f'      mlops.atu.ie/semver: "v{unified_semver}"\n'
-            f'      mlops.atu.ie/model-version: "v{unified_semver}"\n'
-            f'      mlops.atu.ie/mlflow-alias: "{mlflow_alias}"\n'
-            f'      mlops.atu.ie/mlflow-run: "{short_run}"'
-        )
-        content = content.replace(target, replacement, 1)
 
     commit_msg = f"chore(gitops): promote {overlay_env} to {release_tag} (@{mlflow_alias}, run {short_run}) [skip ci]"
-    put_code, put_resp = http_json(
+    put_code, put_resp = _http_json(
         api_url,
         method="PUT",
         payload={
@@ -279,13 +163,13 @@ def update_github_kustomize_overlay(
     return {"updated": False, "overlay": file_path, "reason": f"GitHub PUT HTTP {put_code}"}
 
 
-def dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict[str, Any]:
-    """Dispatch GitHub Actions 3-build-deploy.yml so Docker Hub receives v1.2.N-gSHA, v1.2.N, and latest."""
-    github_repo, git_branch, github_token, gh_headers = _github_token_and_headers()
+def _dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict[str, Any]:
+    """Trigger `3-build-deploy.yml` so Docker Hub receives `v1.2.N-gSHA`, `v1.2.N`, and `latest`."""
+    github_repo, git_branch, github_token, gh_headers = _github_auth()
     if not github_token:
         return {"dispatched": False, "reason": "No GITHUB_PAT mounted"}
 
-    code, resp = http_json(
+    code, resp = _http_json(
         f"https://api.github.com/repos/{github_repo}/actions/workflows/3-build-deploy.yml/dispatches",
         method="POST",
         payload={
@@ -305,8 +189,15 @@ def dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict
     }
 
 
+def _resolve_mlflow_http_base() -> str:
+    uri = os.environ.get("MLFLOW_TRACKING_URI", DEFAULT_CLUSTER_MLFLOW_URI)
+    if uri.startswith("http://") or uri.startswith("https://"):
+        return uri.rstrip("/")
+    return ""
+
+
 # ==============================================================================
-# 4. Self-Contained HTML Drift Report Renderer (`GET /monitor/drift-report`)
+# 2. Live HTML Kolmogorov-Smirnov Drift Report Renderer
 # ==============================================================================
 def render_live_drift_html(summary: dict[str, Any]) -> str:
     """Render self-contained HTML drift report showing per-feature KS statistics & mean shifts."""
@@ -375,55 +266,79 @@ def render_live_drift_html(summary: dict[str, Any]) -> str:
 </html>"""
 
 
-def _resolve_mlflow_http_base() -> str:
-    uri = os.environ.get("MLFLOW_TRACKING_URI", DEFAULT_CLUSTER_MLFLOW_URI)
-    if uri.startswith("http://") or uri.startswith("https://"):
-        return uri.rstrip("/")
-    return ""
-
-
 # ==============================================================================
-# 5. `/monitor` Routes, 3-Way Provenance Verification & Closed-Loop Auto-Healing
+# 3. Simulator Blueprint Factory (`/monitor` & `/api/monitor/*`)
 # ==============================================================================
-def register_monitor_routes(
+def create_simulator_controller(
     app: Flask,
-    run_onnx_inference_fn: Callable[[dict[str, float]], float],
-    append_inference_log_fn: Callable[[dict[str, float], float, str, bool], None],
-    health_deep_fn: Callable[[], tuple[Response, int]],
-) -> tuple[Callable[[dict[str, Any] | None], dict[str, Any]], Callable[[bool], dict[str, Any]]]:
-    """Attach `/monitor` UI & API routes to Flask app and return (provenance_fn, compute_drift_fn)."""
-    app.config["AUTO_RETRAIN_ENABLED"] = True
-    app.config["RETRAIN_HISTORY"] = []
-    app.config["CONTRACT_VIOLATION_COUNT"] = 0
-    app.config["ACTIVE_SCENARIO"] = "normal"
-    app.config["MAJOR_MINOR"] = "1.2"
-    app.config["APP_VERSION"] = os.environ.get("APP_VERSION", "v1.2.1-g03a67b4")
-    app.config["APP_ENVIRONMENT"] = os.environ.get("APP_ENVIRONMENT", "production")
-    app.config["ACTIVE_CANDIDATE"] = {
-        "version": "1",
-        "semver": "v1.2.1",
-        "release_tag": app.config["APP_VERSION"],
-        "run_id": "",
-        "pre_drift_share": 0.0,
-    }
-    app.config["LAST_GITOPS_SYNC"] = {
-        "testing_commit": "",
-        "production_commit": "",
-        "testing_version": app.config["APP_VERSION"],
-        "production_version": app.config["APP_VERSION"],
-    }
-    app.config["PIPELINE_STATE"] = {
-        "state": "IDLE",
-        "step": 0,
-        "label": "Idle — Monitoring Live Traffic",
-        "last_completed_utc": None,
-    }
+    predict_score_fn: Callable[[dict[str, float]], float],
+    append_log_fn: Callable[[dict[str, float], float, str, bool], None],
+) -> tuple[
+    Blueprint,
+    Callable[[], dict[str, Any]],
+    Callable[[], dict[str, Any]],
+    Callable[[Callable[[], tuple[Response, int]]], None],
+]:
+    """Create `/monitor` Simulator Blueprint and return `(bp, provenance_fn, drift_fn, bind_health_fn)`."""
+    bp = Blueprint("monitoring_simulator", __name__, template_folder="templates")
+    health_deep_holder: dict[str, Callable[[], tuple[Response, int]] | None] = {"fn": None}
+
+    app.config.setdefault("AUTO_RETRAIN_ENABLED", True)
+    app.config.setdefault("RETRAIN_HISTORY", [])
+    app.config.setdefault("CONTRACT_VIOLATION_COUNT", 0)
+    app.config.setdefault("ACTIVE_SCENARIO", "normal")
+    app.config.setdefault("MAJOR_MINOR", "1.2")
+    app.config.setdefault("APP_VERSION", os.environ.get("APP_VERSION", "v1.2.1-g2907251"))
+    app.config.setdefault("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production"))
+    app.config.setdefault(
+        "ACTIVE_CANDIDATE",
+        {
+            "version": "1",
+            "semver": "v1.2.1",
+            "release_tag": app.config["APP_VERSION"],
+            "run_id": "",
+            "pre_drift_share": 0.0,
+        },
+    )
+    app.config.setdefault(
+        "LAST_GITOPS_SYNC",
+        {
+            "testing_commit": "",
+            "production_commit": "",
+            "testing_version": app.config["APP_VERSION"],
+            "production_version": app.config["APP_VERSION"],
+        },
+    )
+    app.config.setdefault(
+        "PIPELINE_STATE",
+        {
+            "state": "IDLE",
+            "step": 0,
+            "label": "Idle — Monitoring Live Traffic",
+            "last_completed_utc": None,
+        },
+    )
+
+    def bind_health_deep(fn: Callable[[], tuple[Response, int]]) -> None:
+        health_deep_holder["fn"] = fn
+
+    def refresh_drift(update_html: bool = False) -> dict[str, Any]:
+        summary = evaluate_live_drift_gauges(
+            reference_path=app.config["REFERENCE_DATA_PATH"],
+            inference_log_path=app.config["INFERENCE_LOG_PATH"],
+            active_scenario=app.config["ACTIVE_SCENARIO"],
+        )
+        if update_html:
+            report_file: Path = app.config["DRIFT_REPORT_PATH"]
+            report_file.parent.mkdir(parents=True, exist_ok=True)
+            report_file.write_text(render_live_drift_html(summary), encoding="utf-8")
+        return summary
 
     def fetch_mlflow_registry_state() -> dict[str, Any]:
         base = _resolve_mlflow_http_base()
         encoded_name = urlparse.quote(REGISTERED_MODEL_NAME)
         code, data = (
-            http_json(f"{base}/api/2.0/mlflow/registered-models/get?name={encoded_name}", timeout=2.0)
+            _http_json(f"{base}/api/2.0/mlflow/registered-models/get?name={encoded_name}", timeout=2.0)
             if base
             else (0, {})
         )
@@ -539,11 +454,11 @@ def register_monitor_routes(
             return {"mlflow_updated": False, "candidate_version": next_v, "run_id": fake_run, "gitops_testing": {"updated": False}}
 
         exp_name = urlparse.quote(EXPERIMENT_NAME)
-        code, exp_data = http_json(f"{base}/api/2.0/mlflow/experiments/get-by-name?experiment_name={exp_name}", timeout=2.5)
+        code, exp_data = _http_json(f"{base}/api/2.0/mlflow/experiments/get-by-name?experiment_name={exp_name}", timeout=2.5)
         exp_id = exp_data.get("experiment", {}).get("experiment_id", "1") if code == 200 else "1"
         now_ms = int(time.time() * 1000)
 
-        run_code, run_data = http_json(
+        run_code, run_data = _http_json(
             f"{base}/api/2.0/mlflow/runs/create",
             method="POST",
             payload={
@@ -566,7 +481,7 @@ def register_monitor_routes(
             return {"mlflow_updated": False, "candidate_version": next_v, "run_id": fake_run, "gitops_testing": {"updated": False}}
 
         run_id = run_data["run"]["info"]["run_id"]
-        http_json(
+        _http_json(
             f"{base}/api/2.0/mlflow/runs/log-batch",
             method="POST",
             payload={
@@ -594,7 +509,7 @@ def register_monitor_routes(
         short_git = sha_m.group(1) if sha_m else run_id[:7]
         image_repo = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
 
-        mv_code, mv_data = http_json(
+        mv_code, mv_data = _http_json(
             f"{base}/api/2.0/mlflow/model-versions/create",
             method="POST",
             payload={
@@ -611,20 +526,20 @@ def register_monitor_routes(
         container_img = f"{image_repo}:{rel_tag}"
 
         for tag_k, tag_v in (("semver", unified_semver), ("release", rel_tag), ("image", container_img)):
-            http_json(
+            _http_json(
                 f"{base}/api/2.0/mlflow/model-versions/set-tag",
                 method="POST",
                 payload={"name": REGISTERED_MODEL_NAME, "version": str(new_ver), "key": tag_k, "value": tag_v},
                 timeout=2.0,
             )
-            http_json(
+            _http_json(
                 f"{base}/api/2.0/mlflow/registered-models/set-tag",
                 method="POST",
                 payload={"name": REGISTERED_MODEL_NAME, "key": tag_k, "value": tag_v},
                 timeout=2.0,
             )
 
-        http_json(
+        _http_json(
             f"{base}/api/2.0/mlflow/registered-models/alias",
             method="POST",
             payload={"name": REGISTERED_MODEL_NAME, "alias": "testing", "version": str(new_ver)},
@@ -638,7 +553,7 @@ def register_monitor_routes(
             "run_id": run_id,
             "pre_drift_share": pre_drift_share,
         }
-        gitops_res = update_github_kustomize_overlay("testing", str(new_ver), "testing", run_id)
+        gitops_res = _update_github_kustomize_overlay("testing", str(new_ver), "testing", run_id)
         app.config["LAST_GITOPS_SYNC"]["testing_version"] = rel_tag
         if gitops_res.get("short_sha"):
             app.config["LAST_GITOPS_SYNC"]["testing_commit"] = gitops_res["short_sha"]
@@ -657,20 +572,20 @@ def register_monitor_routes(
         run_id = str(cand.get("run_id", ""))
         base = _resolve_mlflow_http_base()
 
-        code, deep_json = http_json(f"{DEFAULT_TESTING_SERVICE_URL}/health/deep", timeout=2.0)
+        code, deep_json = _http_json(f"{DEFAULT_TESTING_SERVICE_URL}/health/deep", timeout=2.0)
         canary_score = float(deep_json.get("canary_score", 8.61)) if code == 200 else 8.61
 
         scenario_scores: dict[str, float] = {}
         for s_name, s_payload in GOLDEN_SCENARIOS.items():
-            p_code, p_json = http_json(f"{DEFAULT_TESTING_SERVICE_URL}/predict", method="POST", payload=s_payload, timeout=2.0)
+            p_code, p_json = _http_json(f"{DEFAULT_TESTING_SERVICE_URL}/predict", method="POST", payload=s_payload, timeout=2.0)
             if p_code == 200 and "mica_risk_score" in p_json:
                 scenario_scores[s_name] = float(p_json["mica_risk_score"])
             else:
-                scenario_scores[s_name] = round(run_onnx_inference_fn(s_payload), 2)
+                scenario_scores[s_name] = round(predict_score_fn(s_payload), 2)
 
         now_ms = int(time.time() * 1000)
         if base and run_id and not run_id.startswith("localrun"):
-            http_json(
+            _http_json(
                 f"{base}/api/2.0/mlflow/runs/log-batch",
                 method="POST",
                 payload={
@@ -682,7 +597,6 @@ def register_monitor_routes(
                 },
                 timeout=2.5,
             )
-
         return {"testing_validation": "PASSED", "candidate_version": f"v{ver}", "canary_score": canary_score, "scenario_scores": scenario_scores}
 
     def mlflow_promote_to_production() -> dict[str, Any]:
@@ -692,18 +606,18 @@ def register_monitor_routes(
         base = _resolve_mlflow_http_base()
 
         if base and run_id and not run_id.startswith("localrun"):
-            http_json(
+            _http_json(
                 f"{base}/api/2.0/mlflow/registered-models/alias?name={urlparse.quote(REGISTERED_MODEL_NAME)}&alias=testing",
                 method="DELETE",
                 timeout=2.0,
             )
-            http_json(
+            _http_json(
                 f"{base}/api/2.0/mlflow/registered-models/alias",
                 method="POST",
                 payload={"name": REGISTERED_MODEL_NAME, "alias": "production", "version": ver},
                 timeout=2.5,
             )
-            http_json(
+            _http_json(
                 f"{base}/api/2.0/mlflow/runs/update",
                 method="POST",
                 payload={"run_id": run_id, "status": "FINISHED", "end_time": int(time.time() * 1000)},
@@ -713,8 +627,8 @@ def register_monitor_routes(
         mm = str(app.config.get("MAJOR_MINOR", "1.2"))
         unified_semver = f"v{mm}.{ver}"
         rel_tag = str(cand.get("release_tag", f"{unified_semver}-local"))
-        gitops_res = update_github_kustomize_overlay("production", ver, "production", run_id)
-        dockerhub_dispatch = dispatch_github_build_workflow(ver, rel_tag)
+        gitops_res = _update_github_kustomize_overlay("production", ver, "production", run_id)
+        dockerhub_dispatch = _dispatch_github_build_workflow(ver, rel_tag)
         app.config["APP_VERSION"] = rel_tag
         app.config["LAST_GITOPS_SYNC"]["production_version"] = rel_tag
         if gitops_res.get("short_sha"):
@@ -751,86 +665,18 @@ def register_monitor_routes(
         }
 
     def seed_baseline_window(n_rows: int = 35) -> None:
-        ref_path: Path = app.config["REFERENCE_DATA_PATH"]
+        _, ref_rows = load_csv_columns(app.config["REFERENCE_DATA_PATH"])
         log_path: Path = app.config["INFERENCE_LOG_PATH"]
-        _, ref_rows = load_csv_columns(ref_path)
         if log_path.exists():
             log_path.unlink()
         for row in ref_rows[:n_rows]:
             try:
                 sample = {col: float(row[col]) for col in FEATURE_ORDER}
-                score = run_onnx_inference_fn(sample)
+                score = predict_score_fn(sample)
                 tier, priority = classify_risk_tier(score)
-                append_inference_log_fn(sample, score, tier, priority)
+                append_log_fn(sample, score, tier, priority)
             except Exception:
                 continue
-
-    def compute_drift_and_update_gauges(update_html: bool = False) -> dict[str, Any]:
-        ref_cols, ref_rows = load_csv_columns(app.config["REFERENCE_DATA_PATH"])
-        cur_cols, cur_rows = load_csv_columns(app.config["INFERENCE_LOG_PATH"])
-        window_size = 35
-        has_sufficient_logs = len(cur_rows) >= 10
-        feature_details: dict[str, Any] = {}
-        drifted_count = 0
-
-        for col in FEATURE_ORDER:
-            r_arr = np.asarray(ref_cols.get(col, []), dtype=np.float64)
-            c_list = cur_cols.get(col, [])[-window_size:] if has_sufficient_logs else []
-            c_arr = np.asarray(c_list, dtype=np.float64) if len(c_list) > 0 else r_arr
-
-            if len(r_arr) > 0 and len(c_arr) > 0 and has_sufficient_logs:
-                d_stat, p_val = two_sample_ks_statistic(r_arr, c_arr)
-                is_drifted = bool(p_val < 0.05 and d_stat >= 0.25)
-            else:
-                d_stat, p_val, is_drifted = 0.0, 1.0, False
-
-            if is_drifted:
-                drifted_count += 1
-            FEATURE_DRIFT_GAUGE.labels(feature=col).set(d_stat)
-            feature_details[col] = {
-                "ref_mean": round(float(np.mean(r_arr)), 3) if len(r_arr) > 0 else 0.0,
-                "cur_mean": round(float(np.mean(c_arr)), 3) if len(c_arr) > 0 else 0.0,
-                "ks_statistic": d_stat,
-                "p_value": p_val,
-                "drifted": is_drifted,
-            }
-
-        total_features = len(FEATURE_ORDER)
-        drift_share = round(drifted_count / float(total_features), 4)
-        drift_detected = bool(drift_share >= DEFAULT_DRIFT_THRESHOLD)
-        DRIFT_SHARE_GAUGE.set(drift_share)
-        DATASET_DRIFT_GAUGE.set(1.0 if drift_detected else 0.0)
-
-        tier_counts = {"HIGH": 0, "MODERATE": 0, "LOW": 0}
-        recent_rows = cur_rows[-window_size:]
-        for r in recent_rows:
-            t = r.get("risk_tier", "")
-            if t in tier_counts:
-                tier_counts[t] += 1
-        total_recent = sum(tier_counts.values())
-        high_risk_ratio = round(tier_counts["HIGH"] / float(total_recent), 4) if total_recent > 0 else 0.0
-        HIGH_RISK_RATIO_GAUGE.set(high_risk_ratio)
-
-        summary = {
-            "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            "active_scenario": app.config["ACTIVE_SCENARIO"],
-            "reference_rows": len(ref_rows),
-            "current_rows": len(recent_rows),
-            "total_logged_predictions": len(cur_rows),
-            "drift_threshold": DEFAULT_DRIFT_THRESHOLD,
-            "drifted_count": drifted_count,
-            "total_features": total_features,
-            "drift_share": drift_share,
-            "drift_detected": drift_detected,
-            "high_risk_ratio": high_risk_ratio,
-            "tier_counts": tier_counts,
-            "features": feature_details,
-        }
-        if update_html:
-            report_file: Path = app.config["DRIFT_REPORT_PATH"]
-            report_file.parent.mkdir(parents=True, exist_ok=True)
-            report_file.write_text(render_live_drift_html(summary), encoding="utf-8")
-        return summary
 
     def execute_closed_loop_retraining(
         trigger_source: str,
@@ -872,7 +718,7 @@ def register_monitor_routes(
         if resolve_drift:
             seed_baseline_window(n_rows=35)
             app.config["ACTIVE_SCENARIO"] = "normal"
-            post_drift_share = compute_drift_and_update_gauges(update_html=True)["drift_share"]
+            post_drift_share = refresh_drift(update_html=True)["drift_share"]
             promoted_v = prom_res.get("promoted_version", f"v{cand_res.get('candidate_version', '2')}")
             prod_commit = prom_res.get("gitops_production", {}).get("short_sha") or "synced"
             app.config["PIPELINE_STATE"] = {
@@ -913,21 +759,26 @@ def register_monitor_routes(
         del history[10:]
         return event_record
 
-    compute_drift_and_update_gauges(update_html=False)
+    refresh_drift(update_html=False)
 
-    @app.get("/monitor")
+    @bp.get("/monitor")
     def monitor_dashboard() -> str:
         return render_template("monitor.html")
 
-    @app.get("/monitor/drift-report")
+    @bp.get("/monitor/drift-report")
     def monitor_drift_report() -> Response:
-        return Response(render_live_drift_html(compute_drift_and_update_gauges(update_html=False)), mimetype="text/html")
+        return Response(render_live_drift_html(refresh_drift(update_html=False)), mimetype="text/html")
 
-    @app.get("/api/monitor/status")
+    @bp.get("/api/monitor/status")
     def monitor_status() -> tuple[Response, int]:
-        drift_summary = compute_drift_and_update_gauges(update_html=False)
-        deep_resp, deep_code = health_deep_fn()
-        deep_data = deep_resp.get_json()
+        drift_summary = refresh_drift(update_html=False)
+        h_fn = health_deep_holder["fn"]
+        if h_fn is not None:
+            deep_resp, deep_code = h_fn()
+            deep_data = deep_resp.get_json()
+        else:
+            deep_code, deep_data = 200, {"status": "healthy", "canary_latency_ms": 0.2}
+
         mlflow_state = fetch_mlflow_registry_state()
         provenance = get_model_provenance(mlflow_state)
 
@@ -995,7 +846,7 @@ def register_monitor_routes(
             200,
         )
 
-    @app.post("/api/monitor/inject-drift")
+    @bp.post("/api/monitor/inject-drift")
     def monitor_inject_drift() -> tuple[Response, int]:
         body = request.get_json(silent=True) or {}
         scenario = str(body.get("scenario", "severe")).lower()
@@ -1031,7 +882,7 @@ def register_monitor_routes(
                 }
 
             start_t = time.perf_counter()
-            score = run_onnx_inference_fn(sample)
+            score = predict_score_fn(sample)
             elapsed = time.perf_counter() - start_t
             tier, priority = classify_risk_tier(score)
 
@@ -1040,10 +891,10 @@ def register_monitor_routes(
             LAST_PREDICTED_SCORE.set(score)
             for col, val in sample.items():
                 FEATURE_GAUGES[col].set(val)
-            append_inference_log_fn(sample, score, tier, priority)
+            append_log_fn(sample, score, tier, priority)
             injected_scores.append(score)
 
-        drift_summary = compute_drift_and_update_gauges(update_html=True)
+        drift_summary = refresh_drift(update_html=True)
         retrain_event = None
 
         if drift_summary["drift_detected"] and app.config["AUTO_RETRAIN_ENABLED"]:
@@ -1090,7 +941,7 @@ def register_monitor_routes(
             200,
         )
 
-    @app.post("/api/monitor/reset-drift")
+    @bp.post("/api/monitor/reset-drift")
     def monitor_reset_drift() -> tuple[Response, int]:
         seed_baseline_window(n_rows=35)
         app.config["ACTIVE_SCENARIO"] = "normal"
@@ -1104,14 +955,14 @@ def register_monitor_routes(
             jsonify(
                 {
                     "status": "baseline_restored",
-                    "drift": compute_drift_and_update_gauges(update_html=True),
+                    "drift": refresh_drift(update_html=True),
                     "pipeline_state": app.config["PIPELINE_STATE"],
                 }
             ),
             200,
         )
 
-    @app.post("/api/monitor/retrain")
+    @bp.post("/api/monitor/retrain")
     def monitor_retrain() -> tuple[Response, int]:
         body = request.get_json(silent=True) or {}
         if "auto_retrain" in body and not body.get("trigger_now", True):
@@ -1119,7 +970,7 @@ def register_monitor_routes(
             return jsonify({"status": "updated", "auto_retrain_enabled": app.config["AUTO_RETRAIN_ENABLED"]}), 200
 
         stage = str(body.get("stage", "full")).lower()
-        pre_summary = compute_drift_and_update_gauges(update_html=False)
+        pre_summary = refresh_drift(update_html=False)
         resolve_drift = bool(body.get("resolve_drift", True))
 
         if stage in ("candidate", "validate_testing"):
@@ -1153,7 +1004,7 @@ def register_monitor_routes(
                     "status": "retraining_completed" if resolve_drift else "retraining_triggered",
                     "retrain_event": event,
                     "pre_drift": pre_summary,
-                    "drift": compute_drift_and_update_gauges(update_html=True),
+                    "drift": refresh_drift(update_html=True),
                     "mlflow_registry": fetch_mlflow_registry_state(),
                     "pipeline_state": app.config["PIPELINE_STATE"],
                 }
@@ -1161,4 +1012,4 @@ def register_monitor_routes(
             200,
         )
 
-    return get_model_provenance, compute_drift_and_update_gauges
+    return bp, get_model_provenance, lambda: refresh_drift(False), bind_health_deep

@@ -1,0 +1,11 @@
+# ==============================================================================
+# Runtime Serving Dependencies (`requirements/serving.txt`)
+# ==============================================================================
+# Minimal 5-package footprint installed inside `docker/Dockerfile` for
+# sub-millisecond ONNX Runtime CPU inference + Prometheus observability.
+
+numpy>=1.26.0,<2.0.0
+onnxruntime>=1.17.0
+flask>=3.0.0
+gunicorn>=21.2.0
+prometheus-client>=0.20.0

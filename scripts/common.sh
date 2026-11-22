@@ -106,14 +106,14 @@ ensure_venv_if_needed() {
     if command -v python3.11 >/dev/null 2>&1; then
       python3.11 -m venv .venv
       .venv/bin/pip install --upgrade pip -q
-      .venv/bin/pip install -r requirements.txt -q
+      .venv/bin/pip install -r requirements/pipeline.txt -q
     else
       export PATH="${HOME}/.local/bin:${PATH}"
       if ! command -v uv >/dev/null 2>&1; then
         curl -LsSf https://astral.sh/uv/install.sh | sh
       fi
       uv venv --python 3.11 .venv
-      uv pip install -r requirements.txt --python .venv/bin/python
+      uv pip install -r requirements/pipeline.txt --python .venv/bin/python
     fi
   fi
 }
