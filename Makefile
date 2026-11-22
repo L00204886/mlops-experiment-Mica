@@ -7,7 +7,6 @@
 
 SHELL := /bin/bash
 
--include .env.example
 -include .env
 export
 

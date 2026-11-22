@@ -238,12 +238,14 @@ def _http_json(
     timeout: float = 3.0,
 ) -> tuple[int, dict[str, Any]]:
     """Lightweight HTTP JSON helper using standard library urllib."""
+    if not (url.startswith("http://") or url.startswith("https://")):
+        return 0, {"error": f"Non-HTTP URI skipped: {url}"}
     req_headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if headers:
         req_headers.update(headers)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urlrequest.Request(url, data=data, method=method, headers=req_headers)
     try:
+        req = urlrequest.Request(url, data=data, method=method, headers=req_headers)
         with urlrequest.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw else {})
