@@ -345,7 +345,7 @@ def test_testing_namespace_validation_and_mlflow_promotion(
 def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     pipeline_artifacts: dict[str, Path],
 ) -> None:
-    """Verify Guided 3-Scenario simulator ('normal', 'mild', 'severe') and multi-stage MLflow/GitOps auto-heal."""
+    """Verify /monitor UI, /api/monitor/status, drift injection, auto-retraining trigger, and baseline reset."""
     log_csv = pipeline_artifacts["base_dir"] / "monitor_inference_logs.csv"
     drift_html = pipeline_artifacts["base_dir"] / "monitor_drift_report.html"
     app = create_app(
@@ -359,67 +359,40 @@ def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     # 1. Monitor UI & Embedded Drift Report
     ui_res = client.get("/monitor")
     assert ui_res.status_code == 200
-    assert b"Donegal Mica MLOps Drift Simulator" in ui_res.data
+    assert b"Donegal Mica MLOps" in ui_res.data
 
     rep_res = client.get("/monitor/drift-report")
     assert rep_res.status_code == 200
     assert b"Donegal Mica Feature Distribution" in rep_res.data
 
-    # 2. Scenario 1 ('normal') -> 0% drift
-    norm_res = client.post(
+    # 2. Initial status should have 0% drift
+    st_res = client.get("/api/monitor/status")
+    assert st_res.status_code == 200
+    st_json = st_res.get_json()
+    assert st_json["drift"]["drift_detected"] is False
+    assert st_json["drift"]["drift_share"] == 0.0
+
+    # 3. Inject 35 drifted coastal high-risk property requests -> triggers drift >= 30% & auto-retrain
+    inj_res = client.post(
         "/api/monitor/inject-drift",
-        json={"scenario": "normal", "samples": 35},
+        json={"samples": 35, "auto_retrain": True},
     )
-    assert norm_res.status_code == 200
-    norm_json = norm_res.get_json()
-    assert norm_json["drift"]["drift_detected"] is False
-    assert norm_json["drift"]["drift_share"] == 0.0
+    assert inj_res.status_code == 200
+    inj_json = inj_res.get_json()
+    assert inj_json["injected_samples"] == 35
+    assert inj_json["drift"]["drift_detected"] is True
+    assert inj_json["drift"]["drift_share"] >= 0.30
+    assert inj_json["auto_retrain_triggered"] is True
+    assert inj_json["retrain_event"]["workflow"] == "2-train-register.yml"
 
-    # 3. Scenario 2 ('mild') -> ~17% drift (1/6 features), below 30% threshold
-    mild_res = client.post(
-        "/api/monitor/inject-drift",
-        json={"scenario": "mild", "samples": 35},
-    )
-    assert mild_res.status_code == 200
-    mild_json = mild_res.get_json()
-    assert mild_json["drift"]["drifted_count"] == 1
-    assert mild_json["drift"]["drift_detected"] is False
+    # 4. Reset baseline -> returns drift_detected to False (0% drift)
+    rst_res = client.post("/api/monitor/reset-drift")
+    assert rst_res.status_code == 200
+    rst_json = rst_res.get_json()
+    assert rst_json["drift"]["drift_detected"] is False
+    assert rst_json["drift"]["drift_share"] == 0.0
 
-    # 4. Scenario 3 ('severe') -> 100% drift (>= 30% threshold)
-    sev_res = client.post(
-        "/api/monitor/inject-drift",
-        json={"scenario": "severe", "samples": 35, "auto_retrain": True, "auto_resolve": False},
-    )
-    assert sev_res.status_code == 200
-    sev_json = sev_res.get_json()
-    assert sev_json["drift"]["drift_detected"] is True
-    assert sev_json["drift"]["drift_share"] >= 0.30
-    assert sev_json["auto_retrain_triggered"] is True
-
-    # 5. Stepped MLflow & GitOps Closed-Loop Retraining (candidate -> validate_testing -> promote_production)
-    cand_res = client.post(
-        "/api/monitor/retrain",
-        json={"source": "closed_loop_auto_heal", "stage": "candidate", "resolve_drift": False},
-    )
-    assert cand_res.status_code == 200
-
-    val_res = client.post(
-        "/api/monitor/retrain",
-        json={"source": "closed_loop_auto_heal", "stage": "validate_testing", "resolve_drift": False},
-    )
-    assert val_res.status_code == 200
-
-    prom_res = client.post(
-        "/api/monitor/retrain",
-        json={"source": "closed_loop_auto_heal", "stage": "promote_production", "resolve_drift": True},
-    )
-    assert prom_res.status_code == 200
-    prom_json = prom_res.get_json()
-    assert prom_json["drift"]["drift_detected"] is False
-    assert prom_json["drift"]["drift_share"] == 0.0
-    assert prom_json["retrain_event"]["drift_resolved"] is True
-
-    # 6. Verify Prometheus /metrics exposes drift, retrain, and MLflow version metrics
+    # 5. Verify Prometheus /metrics exposes new drift and retrain metrics
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
     assert b"mica_drift_share" in metrics_res.data

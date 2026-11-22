@@ -47,7 +47,9 @@ try:
     score = d.get("canary_score", "?")
     tier = d.get("canary_risk_tier", "?")
     lat = d.get("canary_latency_ms", "?")
-    print(f"200 OK | Canary: {score} {tier} ({lat}ms)")
+    ver = d.get("app_version", "")
+    ver_str = f" [{ver}]" if ver else ""
+    print(f"200 OK | Canary: {score} {tier} ({lat}ms){ver_str}")
 except Exception:
     print("200 OK")
 ' "${json}" 2>/dev/null || echo "200 OK"
@@ -77,9 +79,12 @@ print_cluster_status() {
     -o custom-columns="NAMESPACE:.metadata.namespace,POD:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName,IP:.status.podIP"
 
   if kubectl get namespace argocd >/dev/null 2>&1; then
-    print_header "[3/4] ARGOCD GITOPS APPLICATIONS (namespace: argocd)"
+    print_header "[3/4] ARGOCD GITOPS APPLICATIONS & PINNED RELEASE TAGS (testing -> production)"
     kubectl get applications.argoproj.io -n argocd \
       -o custom-columns="APPLICATION:.metadata.name,NAMESPACE:.spec.destination.namespace,SYNC:.status.sync.status,HEALTH:.status.health.status,OVERLAY:.spec.source.path,COMMIT:.status.sync.revision" 2>/dev/null || true
+    echo ""
+    kubectl get deployment -A -l app=donegal-mica-api \
+      -o custom-columns="NAMESPACE:.metadata.namespace,DEPLOYMENT:.metadata.name,RELEASE_VERSION:.metadata.labels.app\.kubernetes\.io/version,SEMVER:.metadata.labels.mlops\.atu\.ie/semver,MLFLOW_MODEL:.metadata.labels.mlops\.atu\.ie/model-version,PINNED_CONTAINER_IMAGE:.spec.template.spec.containers[0].image" 2>/dev/null || true
   fi
 }
 

@@ -246,8 +246,9 @@ def _update_github_kustomize_overlay(
     model_version: str,
     mlflow_alias: str,
     run_id: str,
+    semver: str = "1.2.0",
 ) -> dict[str, Any]:
-    """Commit updated MLflow model version & alias labels to k8s/overlays/<env>/kustomization.yaml on GitHub main."""
+    """Commit updated SemVer+MLflow+SHA release labels to k8s/overlays/<env>/kustomization.yaml on GitHub main."""
     github_repo = os.environ.get("GITHUB_REPO", "L00204886/mlops-experiment-Mica")
     git_branch = os.environ.get("GIT_BRANCH", "main")
     github_token = (
@@ -289,6 +290,23 @@ def _update_github_kustomize_overlay(
     file_sha = file_info["sha"]
     content = base64.b64decode(file_info["content"]).decode("utf-8")
     short_run = run_id[:8] if run_id else "local"
+    # Extract current g<sha> suffix from existing version or use short_run
+    sha_match = re.search(r"-g([0-9a-f]{7,12})", content)
+    git_short = sha_match.group(1) if sha_match else short_run[:7]
+    release_tag = f"v{semver}-m{model_version}-g{git_short}"
+
+    if "app.kubernetes.io/version:" in content:
+        content = re.sub(
+            r'app\.kubernetes\.io/version:\s*"[^"]*"',
+            f'app.kubernetes.io/version: "{release_tag}"',
+            content,
+        )
+    if "mlops.atu.ie/semver:" in content:
+        content = re.sub(
+            r'mlops\.atu\.ie/semver:\s*"[^"]*"',
+            f'mlops.atu.ie/semver: "v{semver}"',
+            content,
+        )
 
     if "mlops.atu.ie/model-version:" in content:
         content = re.sub(
@@ -310,6 +328,8 @@ def _update_github_kustomize_overlay(
         target = f"app.kubernetes.io/environment: {overlay_env}"
         replacement = (
             f"{target}\n"
+            f'      app.kubernetes.io/version: "{release_tag}"\n'
+            f'      mlops.atu.ie/semver: "v{semver}"\n'
             f'      mlops.atu.ie/model-version: "v{model_version}"\n'
             f'      mlops.atu.ie/mlflow-alias: "{mlflow_alias}"\n'
             f'      mlops.atu.ie/mlflow-run: "{short_run}"'
@@ -317,8 +337,8 @@ def _update_github_kustomize_overlay(
         content = content.replace(target, replacement, 1)
 
     commit_msg = (
-        f"chore(gitops): sync {overlay_env} overlay to MLflow model v{model_version} "
-        f"(@{mlflow_alias}, run {short_run}) [skip ci]"
+        f"chore(gitops): promote {overlay_env} to {release_tag} "
+        f"(MLflow v{model_version} @{mlflow_alias}, run {short_run}) [skip ci]"
     )
     put_payload = {
         "message": commit_msg,
@@ -451,16 +471,21 @@ def create_app(
     app.config["LAST_AUTO_RETRAIN_TS"] = 0.0
     app.config["CONTRACT_VIOLATION_COUNT"] = 0
     app.config["ACTIVE_SCENARIO"] = "normal"
+    app.config["SEMVER"] = "1.2.0"
+    app.config["APP_VERSION"] = os.environ.get("APP_VERSION", "v1.2.0-m3-ge08e9a2")
+    app.config["APP_ENVIRONMENT"] = os.environ.get("APP_ENVIRONMENT", "production")
     app.config["ACTIVE_CANDIDATE"] = {
-        "version": "1",
+        "version": "3",
         "run_id": "",
         "pre_drift_share": 0.0,
+        "semver": "1.2.0",
+        "release_tag": os.environ.get("APP_VERSION", "v1.2.0-m3-ge08e9a2"),
     }
     app.config["LAST_GITOPS_SYNC"] = {
         "testing_commit": "",
         "production_commit": "",
-        "testing_version": "v1",
-        "production_version": "v1",
+        "testing_version": os.environ.get("APP_VERSION", "v1.2.0-m3-ge08e9a2"),
+        "production_version": os.environ.get("APP_VERSION", "v1.2.0-m3-ge08e9a2"),
     }
     app.config["PIPELINE_STATE"] = {
         "state": "IDLE",
@@ -629,15 +654,22 @@ def create_app(
         if run_code != 200 or "run" not in run_data:
             next_v = str(int(app.config["ACTIVE_CANDIDATE"]["version"]) + 1)
             fake_run = f"localrun{int(time.time())}"
+            parts = str(app.config["SEMVER"]).split(".")
+            next_semver = f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}" if len(parts) == 3 else "1.2.1"
+            app.config["SEMVER"] = next_semver
+            rel_tag = f"v{next_semver}-m{next_v}-g{fake_run[:7]}"
             app.config["ACTIVE_CANDIDATE"] = {
                 "version": next_v,
                 "run_id": fake_run,
                 "pre_drift_share": pre_drift_share,
+                "semver": next_semver,
+                "release_tag": rel_tag,
             }
-            app.config["LAST_GITOPS_SYNC"]["testing_version"] = f"v{next_v}"
+            app.config["LAST_GITOPS_SYNC"]["testing_version"] = rel_tag
             return {
                 "mlflow_updated": False,
                 "candidate_version": next_v,
+                "release_tag": rel_tag,
                 "run_id": fake_run,
                 "gitops_testing": {"updated": False},
             }
@@ -699,24 +731,36 @@ def create_app(
                 timeout=2.5,
             )
 
+        parts = str(app.config["SEMVER"]).split(".")
+        next_semver = f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}" if len(parts) == 3 else "1.2.1"
+        app.config["SEMVER"] = next_semver
+        cur_ver_str = str(app.config.get("APP_VERSION", "v1.2.0-m3-ge08e9a2"))
+        sha_m = re.search(r"-g([0-9a-f]{7,12})", cur_ver_str)
+        short_git = sha_m.group(1) if sha_m else run_id[:7]
+        rel_tag = f"v{next_semver}-m{new_ver}-g{short_git}"
+
         app.config["ACTIVE_CANDIDATE"] = {
             "version": str(new_ver),
             "run_id": run_id,
             "pre_drift_share": pre_drift_share,
+            "semver": next_semver,
+            "release_tag": rel_tag,
         }
         gitops_res = _update_github_kustomize_overlay(
             overlay_env="testing",
             model_version=str(new_ver),
             mlflow_alias="candidate",
             run_id=run_id,
+            semver=next_semver,
         )
-        app.config["LAST_GITOPS_SYNC"]["testing_version"] = f"v{new_ver}"
+        app.config["LAST_GITOPS_SYNC"]["testing_version"] = rel_tag
         if gitops_res.get("short_sha"):
             app.config["LAST_GITOPS_SYNC"]["testing_commit"] = gitops_res["short_sha"]
 
         return {
             "mlflow_updated": True,
             "candidate_version": str(new_ver),
+            "release_tag": rel_tag,
             "run_id": run_id,
             "gitops_testing": gitops_res,
         }
@@ -807,18 +851,23 @@ def create_app(
                 timeout=2.5,
             )
 
+        cand_semver = str(cand.get("semver", app.config.get("SEMVER", "1.2.1")))
+        rel_tag = str(cand.get("release_tag", f"v{cand_semver}-m{ver}-ge08e9a2"))
         gitops_res = _update_github_kustomize_overlay(
             overlay_env="production",
             model_version=ver,
             mlflow_alias="production",
             run_id=run_id,
+            semver=cand_semver,
         )
-        app.config["LAST_GITOPS_SYNC"]["production_version"] = f"v{ver}"
+        app.config["APP_VERSION"] = rel_tag
+        app.config["LAST_GITOPS_SYNC"]["production_version"] = rel_tag
         if gitops_res.get("short_sha"):
             app.config["LAST_GITOPS_SYNC"]["production_commit"] = gitops_res["short_sha"]
 
         return {
             "promoted_version": f"v{ver}",
+            "release_tag": rel_tag,
             "run_id": run_id,
             "gitops_production": gitops_res,
         }
@@ -1324,6 +1373,8 @@ def create_app(
                 jsonify(
                     {
                         "status": "healthy",
+                        "app_version": app.config.get("APP_VERSION", "v1.2.0-m3-ge08e9a2"),
+                        "environment": app.config.get("APP_ENVIRONMENT", "production"),
                         "model_path": str(onnx_file),
                         "session_initialized": True,
                         "canary_input": CANARY_PAYLOAD,

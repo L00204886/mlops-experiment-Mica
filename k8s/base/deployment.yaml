@@ -55,6 +55,14 @@ spec:
               value: "/app/artifacts/model.onnx"
             - name: INFERENCE_LOG_PATH
               value: "/app/data/inference_logs.csv"
+            - name: APP_VERSION
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/version']
+            - name: APP_ENVIRONMENT
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/environment']
             - name: MLFLOW_TRACKING_URI
               value: "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
             - name: TESTING_SERVICE_URL

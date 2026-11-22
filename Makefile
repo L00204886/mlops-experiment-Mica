@@ -24,7 +24,10 @@ GIT_BRANCH ?= main
 DOCKERHUB_USERNAME ?= l00204886
 IMAGE_REPO ?= donegal-mica-api
 IMAGE_NAME ?= $(shell echo "$(DOCKERHUB_USERNAME)" | tr '[:upper:]' '[:lower:]')/$(IMAGE_REPO)
-IMAGE_TAG ?= $(shell git rev-parse HEAD 2>/dev/null || echo latest)
+SEMVER ?= $(shell if [ -f VERSION ]; then tr -d '[:space:]' < VERSION; else echo 1.2.0; fi)
+MODEL_VER ?= $(shell python3 -c 'import json; print(json.load(open("artifacts/model_metadata.json")).get("model_version","3"))' 2>/dev/null || echo 3)
+SHORT_SHA ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo local)
+IMAGE_TAG ?= v$(SEMVER)-m$(MODEL_VER)-g$(SHORT_SHA)
 
 CLUSTER_NAME ?= donegal-mica-mlops
 TESTING_NAMESPACE ?= testing
@@ -37,6 +40,7 @@ MIN_R2 ?= 0.80
 DRIFT_THRESHOLD ?= 0.30
 
 .PHONY: help env-init env-check configure github-secrets \
+        version bump-patch bump-minor bump-major \
         install generate-data clean-data ingest-clean test train ensure-artifacts \
         docker-build-push deploy-testing validate-testing promote-production gitops-promote \
         drift-check drift-retrain kustomize-build \
@@ -58,6 +62,18 @@ configure: ## Sync .env settings into all K8s/Kustomize (testing & production)/K
 
 github-secrets: ## Push .env secrets & variables to GitHub Actions via gh CLI
 	bash scripts/configure_env.sh github-secrets
+
+version: ## Print current Semantic Version + MLflow Model Version + Git SHA release tag
+	@echo "SEMVER=$(SEMVER) | MODEL_VER=m$(MODEL_VER) | SHORT_SHA=g$(SHORT_SHA) | IMAGE_TAG=$(IMAGE_TAG)"
+
+bump-patch: ## Bump Semantic Version PATCH (e.g. 1.2.0 -> 1.2.1) in VERSION file
+	bash scripts/pipeline.sh bump-version patch
+
+bump-minor: ## Bump Semantic Version MINOR (e.g. 1.2.x -> 1.3.0) in VERSION file
+	bash scripts/pipeline.sh bump-version minor
+
+bump-major: ## Bump Semantic Version MAJOR (e.g. 1.x.x -> 2.0.0) in VERSION file
+	bash scripts/pipeline.sh bump-version major
 
 all: ingest-clean train test validate-testing drift-check ## Run complete local MLOps pipeline + pytest + testing validation + drift check
 
