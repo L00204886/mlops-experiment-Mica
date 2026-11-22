@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: donegal-mica-risk-platform
+  name: donegal-mica-testing
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -10,10 +10,33 @@ spec:
   source:
     repoURL: https://github.com/L00204886/mlops-experiment-Mica.git
     targetRevision: main
-    path: k8s/overlays/kind
+    path: k8s/overlays/testing
   destination:
     server: https://kubernetes.default.svc
-    namespace: default
+    namespace: testing
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: donegal-mica-production
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/L00204886/mlops-experiment-Mica.git
+    targetRevision: main
+    path: k8s/overlays/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: production
   syncPolicy:
     automated:
       prune: true

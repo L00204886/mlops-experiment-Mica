@@ -15,7 +15,10 @@ env/
 mlruns/
 mlartifacts/
 data/inference_logs.csv
+data/testing_validation_logs.csv
 artifacts/drift_report.html
+artifacts/model_metadata.json
+artifacts/testing_validation_report.json
 
 # OS / Editor
 .DS_Store

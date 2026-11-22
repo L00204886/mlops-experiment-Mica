@@ -57,15 +57,19 @@ flowchart LR
 │   ├── raw/mica_houses.csv      # 505 raw records (500 unique + injected NaNs, -1.0s, 5 duplicates)
 │   └── processed/clean_mica.csv # 500 cleaned, imputed, leakage-free, Pandera-validated rows
 ├── k8s/
-│   ├── argocd-app.yaml          # ArgoCD Application manifest watching `k8s/overlays/kind` on main
+│   ├── argocd-app.yaml          # Dual ArgoCD Applications (`testing` & `production` namespaces)
 │   ├── base/
 │   │   ├── kustomization.yaml   # Base Kustomize configuration (Deployment, ClusterIP Service, Ingress)
 │   │   ├── deployment.yaml      # Multi-node Deployment (2 replicas pinned to worker nodes + anti-affinity)
 │   │   ├── service.yaml         # Internal ClusterIP Service (port 5000)
 │   │   └── ingress.yaml         # NGINX Ingress routing `/` on localhost:8080 & mica.localtest.me:8080
 │   ├── overlays/
+│   │   ├── testing/
+│   │   │   └── kustomization.yaml # Testing namespace overlay (1 replica, `mica-test.localtest.me:8080`)
+│   │   ├── production/
+│   │   │   └── kustomization.yaml # Production namespace overlay (2 replicas, `mica.localtest.me:8080`)
 │   │   └── kind/
-│   │       └── kustomization.yaml # KinD cluster Kustomize overlay reconciled by ArgoCD
+│   │       └── kustomization.yaml # Alias overlay pointing to production
 │   └── infra/
 │       ├── kustomization.yaml   # Infrastructure Kustomize manifest
 │       ├── mlflow.yaml          # Standalone MLflow v2 server (`--serve-artifacts` + SQLite + PVC + Ingress)
@@ -74,7 +78,8 @@ flowchart LR
 ├── src/
 │   ├── generate_data.py         # Synthetic Donegal Mica dataset generator with defect injection
 │   ├── clean_preprocess.py      # Deduplication, median imputation, leakage drop, Pandera & SHA-256
-│   ├── train.py                 # 80/20 train/test, RandomForest, MLflow, R2 gate, skl2onnx export
+│   ├── train.py                 # 80/20 train/test, RandomForest, MLflow (@candidate), R2 gate, ONNX export
+│   ├── validate_testing_env.py  # 4-Gate Testing namespace validator & MLflow @production promoter
 │   ├── drift_monitor.py         # Evidently DataDriftPreset report generator & drift trigger
 │   ├── app.py                   # Flask + ONNX Runtime API + Prometheus metrics exporter
 │   └── templates/index.html     # Responsive Tailwind UI with 4 Donegal presets & canary health tester

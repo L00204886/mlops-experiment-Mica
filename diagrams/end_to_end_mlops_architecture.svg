@@ -215,10 +215,10 @@
 
     <!-- Staging & Production Status Dots Bar -->
     <rect x="16" y="128" width="218" height="36" rx="8" fill="#334155" fill-opacity="0.7"/>
-    <circle cx="46" cy="146" r="7" fill="#f59e0b"/>
-    <text x="62" y="150" fill="#cbd5e1" font-size="11.5" font-weight="600">Candidate</text>
-    <circle cx="142" cy="146" r="7" fill="#10b981"/>
-    <text x="158" y="150" fill="#cbd5e1" font-size="11.5" font-weight="600">@champion</text>
+    <circle cx="42" cy="146" r="7" fill="#f59e0b"/>
+    <text x="56" y="150" fill="#cbd5e1" font-size="11" font-weight="700">@candidate</text>
+    <circle cx="140" cy="146" r="7" fill="#10b981"/>
+    <text x="154" y="150" fill="#cbd5e1" font-size="11" font-weight="700">@production</text>
 
     <!-- Bottom Artifact Pill -->
     <rect x="16" y="174" width="218" height="26" rx="6" fill="#334155"/>
@@ -237,9 +237,9 @@
     <text x="105" y="3" text-anchor="middle" fill="#ffedd5" font-size="9.5" font-weight="800">KIND: argocd NAMESPACE</text>
     <text x="105" y="36" text-anchor="middle" fill="#ffffff" font-size="17" font-weight="800">ArgoCD GitOps</text>
     <text x="105" y="55" text-anchor="middle" fill="#ffedd5" font-size="11.5" font-weight="600">argocd.localtest.me:8080</text>
-    <rect x="16" y="68" width="178" height="62" rx="8" fill="#ffffff" fill-opacity="0.18"/>
-    <text x="105" y="88" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">Watches k8s/overlays/kind</text>
-    <text x="105" y="105" text-anchor="middle" fill="#ffedd5" font-size="10.5" font-weight="600">Pulls Baked Image &amp; Syncs</text>
+    <rect x="14" y="68" width="182" height="62" rx="8" fill="#ffffff" fill-opacity="0.18"/>
+    <text x="105" y="88" text-anchor="middle" fill="#ffffff" font-size="10.8" font-weight="700">1. overlays/testing (Gate)</text>
+    <text x="105" y="105" text-anchor="middle" fill="#ffedd5" font-size="10.8" font-weight="700">2. overlays/production</text>
     <text x="105" y="121" text-anchor="middle" fill="#fde047" font-size="10" font-weight="700">Auto-Sync • Self-Heal</text>
   </g>
 
@@ -257,11 +257,11 @@
     <text x="109" y="68" text-anchor="middle" fill="#cbd5e1" font-size="10.2" font-family="ui-monospace, monospace">mica.localtest.me:8080</text>
   </g>
 
-  <!-- 9. Flask + ONNX API (Red Card - FastAPI Equivalent on 2 KinD Workers) -->
+  <!-- 9. Flask + ONNX API (Red Card - Testing Gate -> Production Namespaces) -->
   <g transform="translate(954, 566)">
     <rect x="0" y="0" width="218" height="102" rx="16" fill="url(#red-grad)" filter="url(#card-shadow)"/>
-    <text x="109" y="25" text-anchor="middle" fill="#ffffff" font-size="16.5" font-weight="800">Flask + ONNX API</text>
-    <text x="109" y="42" text-anchor="middle" fill="#fee2e2" font-size="11" font-weight="700">2 Pods on KinD Worker Nodes 1 &amp; 2</text>
+    <text x="109" y="24" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Flask + ONNX API</text>
+    <text x="109" y="41" text-anchor="middle" fill="#fee2e2" font-size="10.5" font-weight="700">testing NS (Gate) → production NS (2 Pods)</text>
     <rect x="14" y="50" width="190" height="42" rx="8" fill="#ffffff" fill-opacity="0.18"/>
     <text x="109" y="67" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">POST /predict • GET /metrics</text>
     <text x="109" y="83" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">GET /health/deep (Canary)</text>
@@ -348,13 +348,13 @@
   </g>
   <line x1="710" y1="757" x2="732" y2="757" stroke="#0284c7" stroke-width="2.2"/>
 
-  <!-- Step 4: WF3 Build & GitOps Promote -->
+  <!-- Step 4: WF3 Build, Validate in Testing & Promote Production -->
   <g transform="translate(732, 725)">
     <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#cyan-grad)" filter="url(#card-shadow)"/>
-    <rect x="38" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
-    <text x="88" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.8" font-weight="800">CLOUD RUNNER</text>
+    <rect x="28" y="-9" width="120" height="17" rx="8" fill="#1e3a8a"/>
+    <text x="88" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.5" font-weight="800">TESTING → PROD GATE</text>
     <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">3-Build-Deploy</text>
-    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.5" font-weight="600">Bake Image &amp; Kustomize</text>
+    <text x="88" y="47" text-anchor="middle" fill="#cffafe" font-size="10.2" font-weight="600">Test NS Gate → MLflow Prod</text>
   </g>
   <line x1="908" y1="757" x2="930" y2="757" stroke="#0284c7" stroke-width="2.2"/>
 

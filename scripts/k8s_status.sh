@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Kubernetes Multi-Node Status, Ingress Route & Credentials Inspector
+# Kubernetes Multi-Node Status, Testing/Production Namespaces & Credentials Inspector
 # (scripts/k8s_status.sh)
 # ==============================================================================
 
 set -euo pipefail
 
-# Load defaults from .env.example and local overrides from .env
 if [[ -f ".env.example" ]]; then
   set -a
   # shellcheck disable=SC1091
@@ -24,8 +23,11 @@ MODE="${1:-all}"
 GITHUB_USER="${GITHUB_USER:-L00204886}"
 REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
 GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
+TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
+PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
 INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
 INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-8443}"
+APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
 APP_HOST="${APP_HOST:-mica.localtest.me}"
 MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
 ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
@@ -42,8 +44,11 @@ print_cluster_status() {
   print_header "1. MULTI-NODE KIND CLUSTER NODES (1 Control-Plane + 2 Serving Workers)"
   kubectl get nodes -o wide -L mlops.atu.ie/role,ingress-ready
 
-  print_header "2. DONEGAL MICA SERVING DEPLOYMENT, POD PLACEMENT & INGRESS (namespace: default)"
-  kubectl get deployments,pods,svc,ingress -n default -o wide
+  print_header "2A. TESTING NAMESPACE DEPLOYMENT & PODS (namespace: ${TESTING_NAMESPACE} — Candidate Validation Gate)"
+  kubectl get deployments,pods,svc,ingress -n "${TESTING_NAMESPACE}" -o wide || true
+
+  print_header "2B. PRODUCTION NAMESPACE DEPLOYMENT & POD PLACEMENT (namespace: ${PRODUCTION_NAMESPACE} — 2 Anti-Affinity Replicas)"
+  kubectl get deployments,pods,svc,ingress -n "${PRODUCTION_NAMESPACE}" -o wide || true
 
   print_header "3. NGINX INGRESS CONTROLLER & ALL INGRESS ROUTES ACROSS NAMESPACES"
   kubectl get pods,svc -n ingress-nginx -o wide
@@ -54,17 +59,25 @@ print_cluster_status() {
   kubectl get deployments,pods,svc,pvc,ingress -n mlops-infra -o wide || true
 
   if kubectl get namespace argocd >/dev/null 2>&1; then
-    print_header "5. ARGOCD GITOPS CONTROL PLANE, INGRESS & APPLICATION SYNC (namespace: argocd)"
+    print_header "5. ARGOCD GITOPS CONTROL PLANE, INGRESS & DUAL APPLICATIONS (testing & production)"
     kubectl get pods,svc,ingress -n argocd
     echo ""
     kubectl get applications.argoproj.io -n argocd -o wide 2>/dev/null || true
   fi
 
-  print_header "6. LIVE CANARY HEALTH PROBE VIA NGINX INGRESS (GET /health/deep)"
-  if HEALTH_JSON=$(curl -fsS "http://localhost:${INGRESS_HTTP_PORT}/health/deep" 2>/dev/null); then
-    echo "${HEALTH_JSON}"
+  print_header "6. LIVE CANARY HEALTH PROBES VIA NGINX INGRESS (TESTING vs PRODUCTION)"
+  echo "[Testing Namespace Canary Probe: http://${APP_TEST_HOST}:${INGRESS_HTTP_PORT}/health/deep]"
+  if TEST_HEALTH_JSON=$(curl -fsS -H "Host: ${APP_TEST_HOST}" "http://localhost:${INGRESS_HTTP_PORT}/health/deep" 2>/dev/null); then
+    echo "${TEST_HEALTH_JSON}"
   else
-    echo "WARNING: http://localhost:${INGRESS_HTTP_PORT}/health/deep did not respond."
+    echo "WARNING: Testing namespace /health/deep did not respond."
+  fi
+  echo ""
+  echo "[Production Namespace Canary Probe: http://${APP_HOST}:${INGRESS_HTTP_PORT}/health/deep]"
+  if PROD_HEALTH_JSON=$(curl -fsS -H "Host: ${APP_HOST}" "http://localhost:${INGRESS_HTTP_PORT}/health/deep" 2>/dev/null); then
+    echo "${PROD_HEALTH_JSON}"
+  else
+    echo "WARNING: Production namespace /health/deep did not respond."
   fi
 }
 
@@ -80,34 +93,40 @@ print_urls_and_credentials() {
 
   print_header "SERVICE URLS & CREDENTIALS SUMMARY (ALL EXPOSED VIA NGINX INGRESS)"
   cat <<EOF
-  [1] Donegal Mica Structural Risk Flask App & UI (via NGINX Ingress)
-      - Dashboard UI (Localhost):    http://localhost:${INGRESS_HTTP_PORT}
-      - Dashboard UI (Ingress Host): http://${APP_HOST}:${INGRESS_HTTP_PORT}
+  [1A] Donegal Mica TESTING Namespace (Candidate Pre-Production Validation Gate)
+      - Kubernetes Namespace:        ${TESTING_NAMESPACE} (1 Replica)
+      - Kustomize Overlay:           k8s/overlays/testing
+      - Testing UI & API (Ingress):  http://${APP_TEST_HOST}:${INGRESS_HTTP_PORT}
+      - Deep Canary Health Probe:    http://${APP_TEST_HOST}:${INGRESS_HTTP_PORT}/health/deep
+      - MLflow Registry Stage:       Validates @candidate -> promotes to @production & @champion
+
+  [1B] Donegal Mica PRODUCTION Namespace (Gated Live Production Serving)
+      - Kubernetes Namespace:        ${PRODUCTION_NAMESPACE} (2 Anti-Affinity Replicas on worker & worker2)
+      - Kustomize Overlay:           k8s/overlays/production
+      - Production UI (Localhost):   http://localhost:${INGRESS_HTTP_PORT}
+      - Production UI (Ingress):     http://${APP_HOST}:${INGRESS_HTTP_PORT}
       - Prediction Endpoint (POST):  http://${APP_HOST}:${INGRESS_HTTP_PORT}/predict
-      - Basic Liveness Probe:        http://${APP_HOST}:${INGRESS_HTTP_PORT}/health
       - Deep Canary Health Probe:    http://${APP_HOST}:${INGRESS_HTTP_PORT}/health/deep
       - Prometheus Metrics:          http://${APP_HOST}:${INGRESS_HTTP_PORT}/metrics
-      - Authentication:              None required (Public Assessment UI & API)
 
-  [2] ArgoCD GitOps Dashboard & API (via NGINX Ingress)
+  [2] ArgoCD GitOps Dashboard & Dual Applications (via NGINX Ingress)
       - Web UI URL (HTTP Ingress):   http://${ARGOCD_HOST}:${INGRESS_HTTP_PORT}
       - Web UI URL (HTTPS Ingress):  https://${ARGOCD_HOST}:${INGRESS_HTTPS_PORT}
       - Username:                    admin
       - Password:                    ${ARGOCD_PASSWORD}
       - Watched Git Repo:            https://github.com/${GITHUB_REPO}.git
-      - Watched Kustomize Path:      k8s/overlays/kind
+      - Applications:                donegal-mica-testing (k8s/overlays/testing)
+                                     donegal-mica-production (k8s/overlays/production)
 
-  [3] Standalone MLflow Experiment Tracking & Artifact Registry (via NGINX Ingress)
+  [3] Standalone MLflow Experiment Tracking & Model Registry (via NGINX Ingress)
       - MLflow Tracking UI (HTTP):   http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}
       - MLflow Tracking UI (HTTPS):  https://${MLFLOW_HOST}:${INGRESS_HTTPS_PORT}
       - In-Cluster Tracking URI:     http://mlflow-tracking.mlops-infra.svc.cluster.local:5000
-      - Storage Architecture:        SQLite Metadata + HTTP Artifact Proxy (--serve-artifacts on PVC)
-      - Authentication:              None required
+      - Lifecycle Aliases:           Stage 2 registers @candidate -> Stage 3B promotes @production / @champion
 
-  [4] In-Cluster GitHub Actions Runner Pod (Hybrid Stage 2 & Stage 4 Execution)
+  [4] In-Cluster GitHub Actions Runner Pod (Hybrid Stage 2, Stage 3 & Stage 4 Execution)
       - Runner Pod Status:           ${RUNNER_POD_STATUS:-not deployed}
       - Runner Labels:               [self-hosted, ${RUNNER_LABELS}]
-      - Fallback Mode:               Automatically falls back to ubuntu-latest when KinD is stopped
 EOF
   echo "=============================================================================="
 }

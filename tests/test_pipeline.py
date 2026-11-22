@@ -33,6 +33,7 @@ from src.clean_preprocess import (
 from src.drift_monitor import run_drift_check
 from src.generate_data import generate_mica_dataset
 from src.train import train_and_export
+from src.validate_testing_env import run_testing_validation
 
 
 @pytest.fixture(scope="session")
@@ -295,11 +296,18 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
         "k8s/infra/mlflow.yaml",
         "k8s/infra/github-runner.yaml",
         "k8s/infra/argocd-ingress.yaml",
+        "k8s/overlays/testing/kustomization.yaml",
+        "k8s/overlays/production/kustomization.yaml",
         "k8s/overlays/kind/kustomization.yaml",
         "k8s/infra/kustomization.yaml",
     ]
     for rel_kust in expected_kustomize:
         assert (repo_root / rel_kust).exists(), f"Missing Kustomize file {rel_kust}"
+
+    testing_kust = (repo_root / "k8s/overlays/testing/kustomization.yaml").read_text(encoding="utf-8")
+    prod_kust = (repo_root / "k8s/overlays/production/kustomization.yaml").read_text(encoding="utf-8")
+    assert "namespace: testing" in testing_kust
+    assert "namespace: production" in prod_kust
 
     kind_cfg = (repo_root / "kind-config.yaml").read_text(encoding="utf-8")
     assert kind_cfg.count("role: worker") == 2, "kind-config.yaml must define 2 worker nodes"
@@ -307,5 +315,31 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
 
     svc_cfg = (repo_root / "k8s/base/service.yaml").read_text(encoding="utf-8")
     assert "type: ClusterIP" in svc_cfg, "Service must use ClusterIP behind NGINX Ingress"
+
+
+def test_testing_namespace_validation_and_mlflow_promotion(
+    pipeline_artifacts: dict[str, Path],
+) -> None:
+    """Verify 4-gate testing validation suite passes and promotes MLflow model to @production."""
+    report_json = pipeline_artifacts["base_dir"] / "testing_validation_report.json"
+    metadata_json = pipeline_artifacts["base_dir"] / "model_metadata.json"
+
+    report = run_testing_validation(
+        target_url=None,
+        model_path=pipeline_artifacts["onnx_model"],
+        metadata_path=metadata_json,
+        report_path=report_json,
+        promote_mlflow=True,
+    )
+    assert report["status"] == "PASSED"
+    assert report["prometheus_metrics_verified"] is True
+    assert report["negative_contract_gate_http_status"] == 400
+    assert (
+        report["scenario_scores"]["2004 Buncrana High-Risk"]
+        > report["scenario_scores"]["2012 Letterkenny Moderate-Risk"]
+        > report["scenario_scores"]["1978 Donegal Town Safe Baseline"]
+    )
+    assert report_json.exists()
+
 
 

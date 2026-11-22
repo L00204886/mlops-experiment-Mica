@@ -1,4 +1,4 @@
-name: "3 - Build Model-Baked Container & GitOps Promotion"
+name: "3 - Build Model-Baked Container, Validate in Testing & Promote to Production"
 
 on:
   workflow_run:
@@ -15,8 +15,8 @@ permissions:
   actions: read
 
 jobs:
-  build-and-promote:
-    name: "Build ONNX Container & Promote via Kustomize GitOps"
+  build-validate-and-promote:
+    name: "Build ONNX Container -> Deploy Testing -> Validate & Promote MLflow -> Promote Production"
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
 
@@ -33,7 +33,10 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Download ONNX Model & Reference Baseline from Stage 2
+      - name: Install Python Dependencies for Testing Gate & MLflow Promotion
+        run: make install
+
+      - name: Download ONNX Model, Reference Baseline & Candidate Metadata from Stage 2
         if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/download-artifact@v4
         with:
@@ -41,10 +44,6 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
-
-      - name: Install Dependencies (if fallback build needed)
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        run: make install
 
       - name: Stage 3A - Build & Push Model-Baked Container
         env:
@@ -54,8 +53,27 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: make docker-build-push
 
-      - name: Stage 3B - Update Kustomize Tag & Commit GitOps Promotion
+      - name: Stage 3B - Deploy Candidate Build to Testing Namespace (k8s/overlays/testing)
         env:
           IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
           IMAGE_TAG: ${{ github.sha }}
-        run: make gitops-promote
+        run: make deploy-testing
+
+      - name: Stage 3C - Execute 4-Gate Testing Validation & Promote MLflow Model (@candidate -> @production)
+        env:
+          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: make validate-testing
+
+      - name: Upload Testing Namespace Validation Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: testing-namespace-validation-report
+          path: artifacts/testing_validation_report.json
+          retention-days: 30
+
+      - name: Stage 3D - Gated Promotion to Production Namespace (k8s/overlays/production)
+        env:
+          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: make promote-production

@@ -49,6 +49,10 @@ DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]
 IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
 CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
+TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
+PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
+APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
+APP_HOST="${APP_HOST:-mica.localtest.me}"
 INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
 MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
 ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
@@ -138,17 +142,24 @@ deploy_cluster() {
     kind load docker-image "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
   fi
 
-  # Remove legacy MinIO deployment/service/ingress if present from earlier runs
+  # Remove legacy MinIO or default-namespace deployment if present from earlier runs
   kubectl delete deployment minio -n mlops-infra --ignore-not-found >/dev/null 2>&1 || true
   kubectl delete service minio -n mlops-infra --ignore-not-found >/dev/null 2>&1 || true
   kubectl delete ingress minio-ingress -n mlops-infra --ignore-not-found >/dev/null 2>&1 || true
+  kubectl delete deployment donegal-mica-api -n default --ignore-not-found >/dev/null 2>&1 || true
+  kubectl delete service donegal-mica-api -n default --ignore-not-found >/dev/null 2>&1 || true
+  kubectl delete ingress donegal-mica-api-ingress -n default --ignore-not-found >/dev/null 2>&1 || true
 
-  echo "[kind_cluster] Applying Kustomize infrastructure (standalone MLflow --serve-artifacts) and application overlay..."
+  echo "[kind_cluster] Creating '${TESTING_NAMESPACE}' and '${PRODUCTION_NAMESPACE}' namespaces..."
+  kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+  echo "[kind_cluster] Applying Kustomize infrastructure (standalone MLflow --serve-artifacts) and testing overlay..."
   kubectl apply -k k8s/infra
-  kubectl apply -k k8s/overlays/kind
+  kubectl apply -k k8s/overlays/testing
 
   if [[ "${INSTALL_ARGOCD}" == "true" ]]; then
-    echo "[kind_cluster] Installing/verifying ArgoCD and exposing via NGINX Ingress (argocd.localtest.me:8080)..."
+    echo "[kind_cluster] Installing/verifying ArgoCD and exposing via NGINX Ingress (${ARGOCD_HOST}:${INGRESS_HTTP_PORT})..."
     kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null
     kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
@@ -161,20 +172,27 @@ deploy_cluster() {
     register_in_cluster_runner
   fi
 
-  echo "[kind_cluster] Waiting for mlflow-tracking and donegal-mica-api rollouts..."
+  echo "[kind_cluster] Waiting for mlflow-tracking and testing namespace candidate deployment..."
   kubectl rollout status deployment/mlflow-tracking -n mlops-infra --timeout=120s
-  kubectl rollout status deployment/donegal-mica-api --timeout=120s
+  kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
 
-  echo "[kind_cluster] Waiting for NGINX Ingress route to pass /health/deep canary check..."
+  echo "[kind_cluster] Logging candidate model run into in-cluster MLflow (http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT})..."
+  MLFLOW_TRACKING_URI="http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}" PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh train || true
+
+  echo "[kind_cluster] Running 4-Gate Testing Validation on namespace '${TESTING_NAMESPACE}' & promoting MLflow model to @production..."
+  MLFLOW_TRACKING_URI="http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}" PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh validate-testing
+
+  echo "[kind_cluster] Testing validation PASSED! Promoting validated deployment to namespace '${PRODUCTION_NAMESPACE}'..."
+  kubectl apply -k k8s/overlays/production
+  kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s
+
+  echo "[kind_cluster] Waiting for NGINX Ingress production route to pass /health/deep canary check..."
   for i in {1..15}; do
     if curl -fsS "http://localhost:${INGRESS_HTTP_PORT}/health/deep" >/dev/null 2>&1; then
       break
     fi
     sleep 2
   done
-
-  echo "[kind_cluster] Logging current model run directly into in-cluster MLflow (http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT})..."
-  MLFLOW_TRACKING_URI="http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}" PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh train || true
 }
 
 stop_cluster() {
@@ -229,7 +247,8 @@ start_cluster() {
     --selector=app.kubernetes.io/component=controller \
     --timeout=120s || true
   kubectl rollout status deployment/mlflow-tracking -n mlops-infra --timeout=120s || true
-  kubectl rollout status deployment/donegal-mica-api --timeout=120s || true
+  kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s || true
+  kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s || true
 
   for i in {1..15}; do
     if curl -fsS http://localhost:8080/health/deep >/dev/null 2>&1; then

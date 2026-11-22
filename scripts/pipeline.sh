@@ -3,11 +3,14 @@
 # Consolidated MLOps Pipeline Executor (scripts/pipeline.sh)
 # ==============================================================================
 # Subcommands:
-#   - train             : Stage 2 training, MLflow lineage/registry, R2 >= 0.80 gate & ONNX export
-#   - ensure-artifacts  : Ensure model.onnx and reference_data.csv exist before container build or drift check
-#   - docker-build-push : Stage 3A multi-stage Docker build and optional Docker Hub push
-#   - gitops-promote    : Stage 3B Kustomize tag update, validation, and [skip ci] commit
-#   - drift-retrain     : Stage 4 Evidently drift monitor and automated Stage 2 dispatch
+#   - train              : Stage 2 training, MLflow @candidate registration, R2 >= 0.80 gate & ONNX export
+#   - ensure-artifacts   : Ensure model.onnx and reference_data.csv exist before container build or drift check
+#   - docker-build-push  : Stage 3A multi-stage Docker build and optional Docker Hub push
+#   - deploy-testing     : Stage 3B update k8s/overlays/testing image tag & deploy to testing namespace
+#   - validate-testing   : Stage 3C run 4-gate validation on testing namespace & promote MLflow -> @production
+#   - promote-production : Stage 3D update k8s/overlays/production image tag & commit [skip ci] to main
+#   - gitops-promote     : Full gated promotion (deploy-testing -> validate-testing -> promote-production)
+#   - drift-retrain      : Stage 4 Evidently drift monitor and automated Stage 2 dispatch
 
 set -euo pipefail
 
@@ -37,20 +40,31 @@ CLEAN_CSV="${CLEAN_CSV:-data/processed/clean_mica.csv}"
 RAW_CSV="${RAW_CSV:-data/raw/mica_houses.csv}"
 ONNX_OUT="${ONNX_OUT:-artifacts/model.onnx}"
 REFERENCE_OUT="${REFERENCE_OUT:-artifacts/reference_data.csv}"
+METADATA_OUT="${METADATA_OUT:-artifacts/model_metadata.json}"
+VALIDATION_REPORT_OUT="${VALIDATION_REPORT_OUT:-artifacts/testing_validation_report.json}"
 REPORT_HTML="${REPORT_HTML:-artifacts/drift_report.html}"
+
 DATA_ROWS="${DATA_ROWS:-500}"
 RANDOM_SEED="${RANDOM_SEED:-42}"
 MIN_R2="${MIN_R2:-0.80}"
 DRIFT_THRESHOLD="${DRIFT_THRESHOLD:-0.30}"
+
 GITHUB_USER="${GITHUB_USER:-L00204886}"
 REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
 GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
 GIT_BRANCH="${GIT_BRANCH:-main}"
+
 DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-l00204886}"
 IMAGE_REPO="${IMAGE_REPO:-donegal-mica-api}"
 DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')"
 IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
+
+CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
+TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
+PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
+APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
+APP_HOST="${APP_HOST:-mica.localtest.me}"
 MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
 INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
 
@@ -100,6 +114,10 @@ resolve_mlflow_uri() {
   fi
 }
 
+is_k8s_cluster_reachable() {
+  command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1
+}
+
 run_train() {
   ensure_venv_if_needed
   local py
@@ -114,6 +132,7 @@ run_train() {
   local tracking_uri
   tracking_uri=$(resolve_mlflow_uri)
   echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2})..."
+  echo "[pipeline:train] Registering model in MLflow as @candidate / @staging (awaiting testing namespace validation)..."
   MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/train.py \
     --input "${CLEAN_CSV}" \
     --onnx-out "${ONNX_OUT}" \
@@ -152,23 +171,73 @@ run_docker_build_push() {
   fi
 }
 
-run_gitops_promote() {
+run_deploy_testing() {
+  echo "[pipeline:deploy-testing] Updating Kustomize testing overlay (k8s/overlays/testing/kustomization.yaml) -> ${IMAGE_NAME}:${IMAGE_TAG}..."
+  if [[ -f "k8s/overlays/testing/kustomization.yaml" ]]; then
+    sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" k8s/overlays/testing/kustomization.yaml
+    sed -i.bak -E "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" k8s/overlays/testing/kustomization.yaml
+    rm -f k8s/overlays/testing/kustomization.yaml.bak
+  fi
+
+  if command -v kubectl >/dev/null 2>&1; then
+    kubectl kustomize k8s/overlays/testing >/dev/null
+    echo "[pipeline:deploy-testing] Verified Kustomize overlay k8s/overlays/testing renders cleanly."
+  fi
+
+  if is_k8s_cluster_reachable; then
+    echo "[pipeline:deploy-testing] Kubernetes cluster detected! Deploying candidate build to namespace '${TESTING_NAMESPACE}'..."
+    kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl apply -k k8s/overlays/testing
+    kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
+    echo "[pipeline:deploy-testing] Candidate pod ready in namespace '${TESTING_NAMESPACE}' (http://${APP_TEST_HOST}:${INGRESS_HTTP_PORT})."
+  else
+    echo "[pipeline:deploy-testing] No live Kubernetes cluster on this runner; updated k8s/overlays/testing/kustomization.yaml for ArgoCD."
+  fi
+}
+
+run_validate_testing() {
+  ensure_venv_if_needed
+  local py
+  py=$(resolve_python)
+
+  local tracking_uri
+  tracking_uri=$(resolve_mlflow_uri)
+  echo "[pipeline:validate-testing] Executing 4-Gate Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
+  MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/validate_testing_env.py \
+    --model-path "${ONNX_OUT}" \
+    --metadata-path "${METADATA_OUT}" \
+    --report-out "${VALIDATION_REPORT_OUT}"
+}
+
+run_promote_production() {
   local short_sha
   short_sha="${SHORT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo "${IMAGE_TAG:0:7}")}"
   local commit_and_push="${COMMIT_AND_PUSH:-true}"
 
-  for kfile in k8s/base/kustomization.yaml k8s/overlays/kind/kustomization.yaml; do
+  echo "[pipeline:promote-production] Testing validation PASSED! Promoting ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlays..."
+  for kfile in \
+    k8s/base/kustomization.yaml \
+    k8s/overlays/production/kustomization.yaml \
+    k8s/overlays/kind/kustomization.yaml; do
     if [[ -f "${kfile}" ]]; then
       sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" "${kfile}"
       sed -i.bak -E "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" "${kfile}"
       rm -f "${kfile}.bak"
-      echo "[pipeline:gitops] Updated ${kfile} -> newName: ${IMAGE_NAME}, newTag: \"${IMAGE_TAG}\""
+      echo "  - Updated ${kfile} -> newName: ${IMAGE_NAME}, newTag: \"${IMAGE_TAG}\""
     fi
   done
 
   if command -v kubectl >/dev/null 2>&1; then
-    kubectl kustomize k8s/overlays/kind >/dev/null
-    echo "[pipeline:gitops] Verified Kustomize overlay k8s/overlays/kind renders cleanly."
+    kubectl kustomize k8s/overlays/production >/dev/null
+    echo "[pipeline:promote-production] Verified Kustomize overlay k8s/overlays/production renders cleanly."
+  fi
+
+  if is_k8s_cluster_reachable; then
+    echo "[pipeline:promote-production] Rolling out validated build to Kubernetes namespace '${PRODUCTION_NAMESPACE}'..."
+    kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl apply -k k8s/overlays/production
+    kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s
+    echo "[pipeline:promote-production] Production rollout complete in namespace '${PRODUCTION_NAMESPACE}' (http://${APP_HOST}:${INGRESS_HTTP_PORT})."
   fi
 
   if [[ "${commit_and_push}" == "true" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -176,13 +245,24 @@ run_gitops_promote() {
     git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
 
     if git diff --quiet k8s/ artifacts/reference_data.csv 2>/dev/null; then
-      echo "[pipeline:gitops] No Kustomize manifest changes to commit."
+      echo "[pipeline:promote-production] No Kustomize manifest changes to commit."
     else
-      git add k8s/base/kustomization.yaml k8s/overlays/kind/kustomization.yaml artifacts/reference_data.csv
-      git commit -m "chore(gitops): promote ${IMAGE_NAME}:${short_sha} via Kustomize [skip ci]" || true
-      git push origin HEAD:main || true
+      git add \
+        k8s/base/kustomization.yaml \
+        k8s/overlays/testing/kustomization.yaml \
+        k8s/overlays/production/kustomization.yaml \
+        k8s/overlays/kind/kustomization.yaml \
+        artifacts/reference_data.csv
+      git commit -m "chore(gitops): promote validated ${IMAGE_NAME}:${short_sha} from testing to production [skip ci]" || true
+      git push origin "HEAD:${GIT_BRANCH}" || true
     fi
   fi
+}
+
+run_gitops_promote() {
+  run_deploy_testing
+  run_validate_testing
+  run_promote_production
 }
 
 run_drift_retrain() {
@@ -223,9 +303,9 @@ run_drift_retrain() {
 
   if [[ "${drift_detected}" == "true" ]] && [[ "${trigger_workflow}" == "true" ]]; then
     if command -v gh >/dev/null 2>&1 && [[ -n "${GH_TOKEN:-}" ]]; then
-      echo "[pipeline:drift] Drift exceeds threshold! Triggering 2-train-register.yml on main..."
+      echo "[pipeline:drift] Drift exceeds threshold! Triggering 2-train-register.yml on ${GIT_BRANCH}..."
       gh workflow run 2-train-register.yml \
-        --ref main \
+        --ref "${GIT_BRANCH}" \
         -f trigger_reason="automated_drift_retrain_share_${drifted_share}"
     elif [[ -n "${GH_TOKEN:-}" ]] && [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
       echo "[pipeline:drift] Triggering 2-train-register.yml via GitHub REST API..."
@@ -233,7 +313,7 @@ run_drift_retrain() {
         -H "Accept: application/vnd.github+json" \
         -H "Authorization: Bearer ${GH_TOKEN}" \
         "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/2-train-register.yml/dispatches" \
-        -d "{\"ref\":\"main\",\"inputs\":{\"trigger_reason\":\"automated_drift_retrain_share_${drifted_share}\"}}"
+        -d "{\"ref\":\"${GIT_BRANCH}\",\"inputs\":{\"trigger_reason\":\"automated_drift_retrain_share_${drifted_share}\"}}"
     else
       echo "[pipeline:drift] Drift detected, but GH_TOKEN not available to dispatch remote workflow."
     fi
@@ -250,6 +330,15 @@ case "${ACTION}" in
   docker-build-push)
     run_docker_build_push
     ;;
+  deploy-testing)
+    run_deploy_testing
+    ;;
+  validate-testing)
+    run_validate_testing
+    ;;
+  promote-production)
+    run_promote_production
+    ;;
   gitops-promote)
     run_gitops_promote
     ;;
@@ -257,7 +346,7 @@ case "${ACTION}" in
     run_drift_retrain
     ;;
   *)
-    echo "Usage: bash scripts/pipeline.sh {train|ensure-artifacts|docker-build-push|gitops-promote|drift-retrain}"
+    echo "Usage: bash scripts/pipeline.sh {train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|gitops-promote|drift-retrain}"
     exit 1
     ;;
 esac

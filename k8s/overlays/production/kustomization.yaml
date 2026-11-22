@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: production
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/environment: production
+
+resources:
+  - ../../base
+
+images:
+  - name: eamonfoy/donegal-mica-api
+    newName: l00204886/donegal-mica-api
+    newTag: "006bb90759dcada6f7f6e65ac505be58ef70f4cb"

@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: testing
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/environment: testing
+
+resources:
+  - ../../base
+
+images:
+  - name: eamonfoy/donegal-mica-api
+    newName: l00204886/donegal-mica-api
+    newTag: "006bb90759dcada6f7f6e65ac505be58ef70f4cb"
+
+patches:
+  - target:
+      kind: Deployment
+      name: donegal-mica-api
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Ingress
+      name: donegal-mica-api-ingress
+    patch: |-
+      - op: replace
+        path: /spec/rules
+        value:
+          - host: mica-test.localtest.me
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: donegal-mica-api
+                      port:
+                        number: 5000

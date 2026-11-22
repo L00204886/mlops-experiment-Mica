@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import subprocess
 import time
@@ -45,6 +46,7 @@ from sklearn.model_selection import KFold, cross_validate, train_test_split
 DEFAULT_CLEAN_PATH = Path("data/processed/clean_mica.csv")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
+DEFAULT_METADATA_PATH = Path("artifacts/model_metadata.json")
 
 EXPERIMENT_NAME = os.environ.get("MLFLOW_EXPERIMENT_NAME", "donegal-mica-risk-prediction")
 REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-rf-onnx")
@@ -601,6 +603,7 @@ def train_and_export(
             )
             for k, v in {
                 "quality_gate_status": "PASSED",
+                "validation_stage": "awaiting_testing_namespace_validation",
                 "r2": f"{r2:.4f}",
                 "rmse": f"{rmse:.4f}",
                 "cv_5fold_r2_mean": f"{cv_r2_mean:.4f}",
@@ -612,8 +615,8 @@ def train_and_export(
                     REGISTERED_MODEL_NAME, str(registered_version), k, v
                 )
 
-            # Assign @champion and @production aliases to the validated version
-            for alias in ("champion", "production"):
+            # Assign @candidate and @staging aliases (awaiting live testing namespace validation before @production)
+            for alias in ("candidate", "staging"):
                 try:
                     client.set_registered_model_alias(
                         REGISTERED_MODEL_NAME, alias, str(registered_version)
@@ -626,8 +629,11 @@ def train_and_export(
     metrics_summary = {
         "run_id": run_id,
         "experiment_id": experiment.experiment_id,
+        "experiment_name": EXPERIMENT_NAME,
         "registered_model_name": REGISTERED_MODEL_NAME,
         "registered_model_version": registered_version,
+        "registry_alias": "candidate",
+        "validation_stage": "awaiting_testing_namespace_validation",
         "rmse": round(rmse, 4),
         "mae": round(mae, 4),
         "r2": round(r2, 4),
@@ -639,6 +645,10 @@ def train_and_export(
         "onnx_path": str(onnx_path),
         "reference_path": str(reference_path),
     }
+
+    metadata_path = onnx_path.parent / "model_metadata.json"
+    metadata_path.parent.mkdir(parents=True, exist_ok=True)
+    metadata_path.write_text(json.dumps(metrics_summary, indent=2), encoding="utf-8")
 
     print(
         f"[train] Run ID: {run_id} | Version: {registered_version} | "

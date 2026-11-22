@@ -3,11 +3,10 @@
 # ==============================================================================
 # Loads configuration from `.env` (falling back to `.env.example` in CI).
 # Used identically for local development, 3-node KinD cluster lifecycle control,
-# in-cluster GitHub Actions runner management, and all 4 CI/CD/CT workflows.
+# gated `testing` -> MLflow Validation -> `production` promotion, and all 4 workflows.
 
 SHELL := /bin/bash
 
-# Load defaults from .env.example first, then override with local .env if present
 -include .env.example
 -include .env
 export
@@ -28,6 +27,8 @@ IMAGE_NAME ?= $(shell echo "$(DOCKERHUB_USERNAME)" | tr '[:upper:]' '[:lower:]')
 IMAGE_TAG ?= $(shell git rev-parse HEAD 2>/dev/null || echo latest)
 
 CLUSTER_NAME ?= donegal-mica-mlops
+TESTING_NAMESPACE ?= testing
+PRODUCTION_NAMESPACE ?= production
 LOCAL_SERVE_PORT ?= 5050
 PORT ?= $(LOCAL_SERVE_PORT)
 DATA_ROWS ?= 500
@@ -37,13 +38,14 @@ DRIFT_THRESHOLD ?= 0.30
 
 .PHONY: help env-init env-check configure github-secrets \
         install generate-data clean-data ingest-clean test train ensure-artifacts \
-        drift-check drift-retrain docker-build-push gitops-promote kustomize-build \
+        docker-build-push deploy-testing validate-testing promote-production gitops-promote \
+        drift-check drift-retrain kustomize-build \
         kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate \
         kind-deploy kind-runner k8s-status k8s-info argocd-info serve all
 
 ##@ 1. Help, Environment Configuration (.env) & Portability
 help: ## Show available MLOps pipeline, .env configuration, and KinD cluster targets
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
 env-init: ## Initialize local .env file from .env.example if not already present
 	bash scripts/configure_env.sh init
@@ -51,15 +53,15 @@ env-init: ## Initialize local .env file from .env.example if not already present
 env-check: ## Validate and display active configuration loaded from .env
 	bash scripts/configure_env.sh check
 
-configure: ## Sync .env settings (GITHUB_USER, REPO_NAME, IMAGE_NAME, CLUSTER_NAME, hosts) into all K8s/KinD/ArgoCD YAML files
+configure: ## Sync .env settings into all K8s/Kustomize (testing & production)/KinD/ArgoCD YAML files
 	bash scripts/configure_env.sh configure
 
-github-secrets: ## Push .env secrets & variables (DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, IMAGE_NAME, etc.) to GitHub Actions via gh CLI
+github-secrets: ## Push .env secrets & variables to GitHub Actions via gh CLI
 	bash scripts/configure_env.sh github-secrets
 
-all: ingest-clean train test drift-check ## Run complete local MLOps pipeline + pytest suite + Evidently drift check
+all: ingest-clean train test validate-testing drift-check ## Run complete local MLOps pipeline + pytest + testing validation + drift check
 
-##@ 2. MLOps Pipeline Stages (Used by Local Dev, Cloud CI & In-Cluster KinD Runner)
+##@ 2. MLOps Pipeline Stages & Gated Testing -> Production Promotion
 install: ## Install Python dependencies from requirements.txt
 	$(PYTHON) -m pip install --upgrade pip
 	$(PIP) install -r requirements.txt
@@ -72,7 +74,7 @@ clean-data: ## Stage 1B: Deduplicate, impute medians, drop leakage columns & val
 
 ingest-clean: generate-data clean-data ## Stage 1: Execute full data ingestion, cleaning & Pandera validation
 
-train: ## Stage 2: Train RandomForestRegressor, log to MLflow (--serve-artifacts), enforce R2 gate & export ONNX
+train: ## Stage 2: Train RandomForestRegressor, register @candidate in MLflow, enforce R2 >= 0.80 gate & export ONNX
 	PYTHON_BIN="$(PYTHON)" MIN_R2="$(MIN_R2)" bash scripts/pipeline.sh train
 
 ensure-artifacts: ## Ensure model.onnx and reference_data.csv exist before container build or drift monitoring
@@ -84,8 +86,17 @@ test: ## Run end-to-end pytest verification suite
 docker-build-push: ## Stage 3A: Build Model-Baked ONNX Docker image and push to Docker Hub (when secrets set)
 	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh docker-build-push
 
-gitops-promote: ## Stage 3B: Update image tag in Kustomize manifests and commit [skip ci] to main
-	IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh gitops-promote
+deploy-testing: ## Stage 3B: Update k8s/overlays/testing image tag & deploy candidate build to 'testing' namespace
+	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh deploy-testing
+
+validate-testing: ## Stage 3C: Run 4-gate validation against 'testing' namespace, log to MLflow & promote alias -> @production
+	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh validate-testing
+
+promote-production: ## Stage 3D: Promote validated build to 'production' Kustomize overlay & commit [skip ci] to main
+	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh promote-production
+
+gitops-promote: ## Stage 3 Full Gate: deploy-testing -> validate-testing (MLflow @production) -> promote-production
+	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh gitops-promote
 
 drift-check: ## Stage 4A: Run Evidently drift monitor locally (with simulated distribution shift)
 	PYTHON_BIN="$(PYTHON)" SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/pipeline.sh drift-retrain
@@ -94,10 +105,10 @@ drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2
 	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh drift-retrain
 
 ##@ 3. KinD Multi-Node Cluster Lifecycle (Bootstrap, Start, Stop, Delete & Runner)
-kind-bootstrap: ## Bootstrap everything from scratch to a working state (Artifacts -> Image -> 3-Node KinD -> Ingress -> MLflow -> ArgoCD -> Runner -> App)
+kind-bootstrap: ## Bootstrap everything (Artifacts -> Image -> 3-Node KinD -> Ingress -> MLflow -> Testing Gate -> Production)
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh bootstrap
 
-kind-start: ## Start a stopped 3-node KinD cluster and wait until NGINX Ingress & pods are healthy
+kind-start: ## Start a stopped 3-node KinD cluster and wait until NGINX Ingress, testing & production pods are healthy
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh start
 
 kind-stop: ## Gracefully stop the 3-node KinD cluster containers without losing state
@@ -112,20 +123,21 @@ kind-delete: ## Delete and tear down the 3-node KinD cluster completely
 kind-recreate: ## Delete existing KinD cluster and bootstrap a fresh 3-node cluster from scratch
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh recreate
 
-kind-deploy: ## Deploy/update Model-Baked container, NGINX Ingress, standalone MLflow, ArgoCD & Kustomize manifests
+kind-deploy: ## Deploy/update testing overlay, run 4-gate MLflow validation, and promote to production namespace
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh deploy
 
 kind-runner: ## Register/refresh the in-cluster GitHub Actions self-hosted runner pod inside KinD
 	CLUSTER_NAME="$(CLUSTER_NAME)" bash scripts/kind_cluster.sh register-runner
 
 ##@ 4. Kubernetes Observability, URLs, Credentials & Local Serving
-kustomize-build: ## Render and validate Kubernetes manifests via Kustomize overlay (k8s/overlays/kind)
-	kubectl kustomize k8s/overlays/kind
+kustomize-build: ## Render and validate both 'testing' and 'production' Kustomize overlays
+	kubectl kustomize k8s/overlays/testing >/dev/null
+	kubectl kustomize k8s/overlays/production
 
-k8s-status: ## Check live Kubernetes node, deployment, pod, ingress, runner & canary health status + URLs/credentials
+k8s-status: ## Check live Kubernetes node, testing/production namespace, ingress, runner & canary health status
 	bash scripts/k8s_status.sh all
 
-k8s-info: ## Show URLs and credentials for Flask App, ArgoCD, MLflow, and In-Cluster Runner (all via NGINX Ingress)
+k8s-info: ## Show URLs and credentials for Testing & Production Flask Apps, ArgoCD, MLflow, and Runner
 	bash scripts/k8s_status.sh info
 
 argocd-info: ## Alias for k8s-info: print ArgoCD Ingress URL and initial admin password

@@ -6,9 +6,9 @@
 #   - init           : Create `.env` from `.env.example` if `.env` does not exist
 #   - check          : Validate `.env` / environment variables and print active config summary
 #   - sync|configure : Propagate `.env` values into kind-config.yaml, k8s/argocd-app.yaml,
-#                      k8s/infra/github-runner.yaml, Kustomize overlays, and Ingress manifests
-#   - github-secrets : Sync `.env` secrets & variables (DOCKERHUB_USERNAME, DOCKERHUB_TOKEN,
-#                      IMAGE_NAME, CLUSTER_NAME, MIN_R2, DRIFT_THRESHOLD) to GitHub Actions via `gh`
+#                      k8s/infra/github-runner.yaml, Kustomize overlays (testing & production),
+#                      and Ingress manifests
+#   - github-secrets : Sync `.env` secrets & variables to GitHub Actions via `gh`
 
 set -euo pipefail
 
@@ -31,7 +31,6 @@ load_env_files() {
     set +a
   fi
 
-  # Normalize & derive composite variables if left blank
   GITHUB_USER="${GITHUB_USER:-L00204886}"
   REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
   GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
@@ -44,12 +43,17 @@ load_env_files() {
 
   CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
   APP_NAME="${APP_NAME:-donegal-mica-api}"
-  ARGOCD_APP_NAME="${ARGOCD_APP_NAME:-donegal-mica-risk-platform}"
+  TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
+  PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
+  ARGOCD_TEST_APP_NAME="${ARGOCD_TEST_APP_NAME:-donegal-mica-testing}"
+  ARGOCD_APP_NAME="${ARGOCD_APP_NAME:-donegal-mica-production}"
+
   INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
   INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-8443}"
   MLFLOW_NODEPORT_HOST="${MLFLOW_NODEPORT_HOST:-3000}"
   LOCAL_SERVE_PORT="${LOCAL_SERVE_PORT:-5050}"
 
+  APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
   APP_HOST="${APP_HOST:-mica.localtest.me}"
   MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
   ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
@@ -104,23 +108,21 @@ check_env() {
     IMAGE_REPO             = ${IMAGE_REPO}
     IMAGE_NAME             = ${IMAGE_NAME}
 
-  [KinD Kubernetes & Ingress]
+  [KinD Kubernetes, Namespaces & Ingress]
     CLUSTER_NAME           = ${CLUSTER_NAME}
-    APP_NAME               = ${APP_NAME}
-    ARGOCD_APP_NAME        = ${ARGOCD_APP_NAME}
-    INGRESS_HTTP_PORT      = ${INGRESS_HTTP_PORT}
-    INGRESS_HTTPS_PORT     = ${INGRESS_HTTPS_PORT}
-    APP_HOST               = ${APP_HOST}
-    MLFLOW_HOST            = ${MLFLOW_HOST}
-    ARGOCD_HOST            = ${ARGOCD_HOST}
+    TESTING_NAMESPACE      = ${TESTING_NAMESPACE} (Host: ${APP_TEST_HOST}:${INGRESS_HTTP_PORT})
+    PRODUCTION_NAMESPACE   = ${PRODUCTION_NAMESPACE} (Host: ${APP_HOST}:${INGRESS_HTTP_PORT})
+    ARGOCD_APPS            = ${ARGOCD_TEST_APP_NAME}, ${ARGOCD_APP_NAME}
+    MLFLOW_HOST            = ${MLFLOW_HOST}:${INGRESS_HTTP_PORT}
+    ARGOCD_HOST            = ${ARGOCD_HOST}:${INGRESS_HTTP_PORT}
     RUNNER_NAME            = ${RUNNER_NAME} (${RUNNER_LABELS})
 
-  [MLOps Pipeline & MLflow]
+  [MLOps Pipeline & MLflow Promotion Gate]
     DATA_ROWS              = ${DATA_ROWS} (seed=${RANDOM_SEED})
     MIN_R2                 = ${MIN_R2}
     DRIFT_THRESHOLD        = ${DRIFT_THRESHOLD}
     MLFLOW_EXPERIMENT_NAME = ${MLFLOW_EXPERIMENT_NAME}
-    MLFLOW_MODEL_NAME      = ${MLFLOW_MODEL_NAME}
+    MLFLOW_MODEL_NAME      = ${MLFLOW_MODEL_NAME} (@candidate -> testing -> @production)
 ==============================================================================
 EOF
 }
@@ -136,9 +138,8 @@ sync_manifests() {
     echo "  - Updated kind-config.yaml (name: ${CLUSTER_NAME})"
   fi
 
-  # 2. k8s/argocd-app.yaml
+  # 2. k8s/argocd-app.yaml (Dual ArgoCD Applications: testing & production)
   if [[ -f "k8s/argocd-app.yaml" ]]; then
-    sed -i.bak -E "s|^  name: .*|  name: ${ARGOCD_APP_NAME}|g" k8s/argocd-app.yaml
     sed -i.bak -E "s|repoURL: .*|repoURL: https://github.com/${GITHUB_REPO}.git|g" k8s/argocd-app.yaml
     sed -i.bak -E "s|targetRevision: .*|targetRevision: ${GIT_BRANCH}|g" k8s/argocd-app.yaml
     rm -f k8s/argocd-app.yaml.bak
@@ -154,8 +155,12 @@ sync_manifests() {
     echo "  - Updated k8s/infra/github-runner.yaml (REPO_URL: https://github.com/${GITHUB_REPO})"
   fi
 
-  # 4. Kustomize image newName in k8s/base/kustomization.yaml & k8s/overlays/kind/kustomization.yaml
-  for kfile in k8s/base/kustomization.yaml k8s/overlays/kind/kustomization.yaml; do
+  # 4. Kustomize image newName across base, testing, production, and kind overlays
+  for kfile in \
+    k8s/base/kustomization.yaml \
+    k8s/overlays/testing/kustomization.yaml \
+    k8s/overlays/production/kustomization.yaml \
+    k8s/overlays/kind/kustomization.yaml; do
     if [[ -f "${kfile}" ]]; then
       sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" "${kfile}"
       rm -f "${kfile}.bak"
@@ -163,7 +168,19 @@ sync_manifests() {
     fi
   done
 
-  # 5. Ingress Hostnames (k8s/base/ingress.yaml, k8s/infra/mlflow.yaml, k8s/infra/argocd-ingress.yaml)
+  if [[ -f "k8s/overlays/testing/kustomization.yaml" ]]; then
+    sed -i.bak -E "s|^namespace: .*|namespace: ${TESTING_NAMESPACE}|g" k8s/overlays/testing/kustomization.yaml
+    sed -i.bak -E "s|- host: .*|- host: ${APP_TEST_HOST}|g" k8s/overlays/testing/kustomization.yaml
+    rm -f k8s/overlays/testing/kustomization.yaml.bak
+  fi
+  for pfile in k8s/overlays/production/kustomization.yaml k8s/overlays/kind/kustomization.yaml; do
+    if [[ -f "${pfile}" ]]; then
+      sed -i.bak -E "s|^namespace: .*|namespace: ${PRODUCTION_NAMESPACE}|g" "${pfile}"
+      rm -f "${pfile}.bak"
+    fi
+  done
+
+  # 5. Ingress Hostnames
   if [[ -f "k8s/base/ingress.yaml" ]]; then
     sed -i.bak -E "s|- host: .*|- host: ${APP_HOST}|g" k8s/base/ingress.yaml
     rm -f k8s/base/ingress.yaml.bak
@@ -181,8 +198,9 @@ sync_manifests() {
   fi
 
   if command -v kubectl >/dev/null 2>&1; then
-    kubectl kustomize k8s/overlays/kind >/dev/null
-    echo "[configure_env] Verified Kustomize overlay k8s/overlays/kind renders cleanly."
+    kubectl kustomize k8s/overlays/testing >/dev/null
+    kubectl kustomize k8s/overlays/production >/dev/null
+    echo "[configure_env] Verified Kustomize overlays (testing & production) render cleanly."
   fi
 }
 
@@ -195,16 +213,16 @@ sync_github_secrets() {
 
   echo "[configure_env] Syncing .env variables and secrets to GitHub repository ${GITHUB_REPO}..."
 
-  # Set repository variables (non-sensitive configuration)
   gh variable set IMAGE_NAME --body "${IMAGE_NAME}" --repo "${GITHUB_REPO}"
   gh variable set CLUSTER_NAME --body "${CLUSTER_NAME}" --repo "${GITHUB_REPO}"
+  gh variable set TESTING_NAMESPACE --body "${TESTING_NAMESPACE}" --repo "${GITHUB_REPO}"
+  gh variable set PRODUCTION_NAMESPACE --body "${PRODUCTION_NAMESPACE}" --repo "${GITHUB_REPO}"
   gh variable set MIN_R2 --body "${MIN_R2}" --repo "${GITHUB_REPO}"
   gh variable set DRIFT_THRESHOLD --body "${DRIFT_THRESHOLD}" --repo "${GITHUB_REPO}"
   gh variable set MLFLOW_EXPERIMENT_NAME --body "${MLFLOW_EXPERIMENT_NAME}" --repo "${GITHUB_REPO}"
   gh variable set MLFLOW_MODEL_NAME --body "${MLFLOW_MODEL_NAME}" --repo "${GITHUB_REPO}"
-  echo "  - Set GitHub Actions variables: IMAGE_NAME, CLUSTER_NAME, MIN_R2, DRIFT_THRESHOLD, MLFLOW_*"
+  echo "  - Set GitHub Actions variables: IMAGE_NAME, CLUSTER_NAME, TESTING_NAMESPACE, PRODUCTION_NAMESPACE, MIN_R2, DRIFT_THRESHOLD, MLFLOW_*"
 
-  # Set repository secrets
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]]; then
     gh secret set DOCKERHUB_USERNAME --body "${DOCKERHUB_USERNAME}" --repo "${GITHUB_REPO}"
     echo "  - Set GitHub Actions secret: DOCKERHUB_USERNAME"
