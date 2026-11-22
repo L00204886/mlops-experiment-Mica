@@ -9,4 +9,4 @@ resources:
 images:
   - name: eamonfoy/donegal-mica-api
     newName: eamonfoy/donegal-mica-api
-    newTag: "01626c5e26cc0c317a9e166d236e7225e2ae3381"
+    newTag: "289c855cc2ebc8c51da7ac6886395d41565eccb4"
