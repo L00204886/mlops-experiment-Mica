@@ -46,18 +46,15 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 ```text
 .
 ├── .github/workflows/
-│   ├── 1-ingest-clean.yml       # Stage 1 CI: Calls `make install`, `make ingest-clean`, `make test`
-│   ├── 2-train-register.yml     # Stage 2 CT/CI: Calls `make train` (MLflow lineage, R2>=0.80 gate, ONNX export)
-│   ├── 3-build-deploy.yml       # Stage 3 CD: Calls `make docker-build-push` & `make gitops-promote` (Kustomize)
-│   └── 4-drift-retrain.yml      # Stage 4 CM/CT: Calls `make drift-retrain` -> dispatches Stage 2 on drift
-├── Makefile                     # Unified entrypoint used identically by local dev and GitHub Actions
+│   ├── 1-ingest-clean.yml       # Stage 1 CI (ubuntu-latest): `make install`, `make ingest-clean`, `make test`
+│   ├── 2-train-register.yml     # Stage 2 CT/CI (In-Cluster KinD Runner or fallback): `make train` -> live MLflow
+│   ├── 3-build-deploy.yml       # Stage 3 CD (ubuntu-latest): `make docker-build-push` & `make gitops-promote`
+│   └── 4-drift-retrain.yml      # Stage 4 CM/CT (In-Cluster KinD Runner or fallback): `make drift-retrain`
+├── Makefile                     # Unified entrypoint for local dev, KinD lifecycle, and GitHub Actions
 ├── scripts/
-│   ├── train_pipeline.sh        # Ensures cleaned dataset exists and runs Stage 2 training + ONNX export
-│   ├── ensure_artifacts.sh      # Ensures model.onnx and reference_data.csv exist before Docker build/drift check
-│   ├── docker_build_push.sh     # Builds model-baked Docker image and pushes to Docker Hub when secrets exist
-│   ├── gitops_promote.sh        # Updates image tag in Kustomize overlays, validates via kubectl kustomize & commits
-│   ├── drift_check_retrain.sh   # Runs Evidently drift report and dispatches 2-train-register.yml via gh CLI
-│   └── kind_deploy.sh           # Creates KinD cluster, loads image, and applies Kustomize overlays (`kubectl apply -k`)
+│   ├── pipeline.sh              # Consolidated MLOps pipeline executor (train, ensure-artifacts, docker, gitops, drift)
+│   ├── kind_cluster.sh          # 3-Node KinD lifecycle manager (bootstrap, start, stop, restart, delete, runner)
+│   └── k8s_status.sh            # Live Kubernetes node/pod/ingress status + URLs & credentials inspector
 ├── artifacts/
 │   ├── model.onnx               # Exported ONNX model baked into container
 │   └── reference_data.csv       # Training feature baseline for Evidently drift comparison
@@ -73,14 +70,15 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   │   ├── kustomization.yaml   # Base Kustomize configuration (Deployment, ClusterIP Service, Ingress)
 │   │   ├── deployment.yaml      # Multi-node Deployment (2 replicas pinned to worker nodes + anti-affinity)
 │   │   ├── service.yaml         # Internal ClusterIP Service (port 5000)
-│   │   ├── ingress.yaml         # NGINX Ingress routing `/` on localhost:8080 & mica.localtest.me:8080
-│   │   └── servicemonitor.yaml  # Prometheus ServiceMonitor scraping /metrics
+│   │   └── ingress.yaml         # NGINX Ingress routing `/` on localhost:8080 & mica.localtest.me:8080
 │   ├── overlays/
 │   │   └── kind/
 │   │       └── kustomization.yaml # KinD cluster Kustomize overlay reconciled by ArgoCD
 │   └── infra/
 │       ├── kustomization.yaml   # Infrastructure Kustomize manifest
-│       └── minio-mlflow.yaml    # Optional in-cluster MinIO & MLflow tracking manifests
+│       ├── mlflow.yaml          # Standalone MLflow v2 server (`--serve-artifacts` + SQLite + PVC + Ingress)
+│       ├── github-runner.yaml   # In-Cluster GitHub Actions self-hosted runner pod (`kind-cluster` label)
+│       └── argocd-ingress.yaml  # NGINX Ingress exposing ArgoCD UI at `http://argocd.localtest.me:8080`
 ├── src/
 │   ├── generate_data.py         # Synthetic Donegal Mica dataset generator with defect injection
 │   ├── clean_preprocess.py      # Deduplication, median imputation, leakage drop, Pandera & SHA-256

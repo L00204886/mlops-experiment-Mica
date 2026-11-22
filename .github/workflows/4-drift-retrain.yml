@@ -13,34 +13,75 @@ on:
         options:
           - "true"
           - "false"
+      runner_mode:
+        description: "Execution runner: 'auto' (use in-cluster KinD runner if online, else ubuntu-latest), 'kind-cluster', or 'ubuntu-latest'"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - "auto"
+          - "kind-cluster"
+          - "ubuntu-latest"
 
 permissions:
   contents: read
   actions: write
 
 jobs:
+  select-runner:
+    name: "Detect In-Cluster KinD Runner Availability"
+    runs-on: ubuntu-latest
+    outputs:
+      runs_on: ${{ steps.detect.outputs.runs_on }}
+    steps:
+      - name: Check Online Status of In-Cluster KinD Runner
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_MODE: ${{ inputs.runner_mode || 'auto' }}
+        run: |
+          if [ "${REQUESTED_MODE}" = "ubuntu-latest" ]; then
+            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${REQUESTED_MODE}" = "kind-cluster" ]; then
+            echo 'runs_on=["self-hosted","kind-cluster"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ONLINE_COUNT=$(
+            gh api "repos/${{ github.repository }}/actions/runners" \
+              --jq '[.runners[] | select(.status=="online" and ([.labels[].name] | index("kind-cluster")))] | length' 2>/dev/null || echo "0"
+          )
+          if [ "${ONLINE_COUNT}" -gt 0 ]; then
+            echo "In-cluster KinD runner is ONLINE (${ONLINE_COUNT}). Routing Stage 4 drift monitoring into KinD cluster!"
+            echo 'runs_on=["self-hosted","kind-cluster"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "In-cluster KinD runner is offline (${ONLINE_COUNT}). Falling back to ubuntu-latest."
+            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   monitor-and-retrain:
     name: "Run Evidently Drift Check & Trigger Retraining via Makefile"
-    runs-on: ubuntu-latest
+    needs: select-runner
+    runs-on: ${{ fromJson(needs.select-runner.outputs.runs_on) }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.11 (Cloud Runner)
+        if: ${{ contains(needs.select-runner.outputs.runs_on, 'ubuntu-latest') }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
-
-      - name: Install Dependencies
-        run: make install
 
       - name: Stage 4 - Run Evidently Drift Monitor & Dispatch Stage 2 on Drift
         env:
           SIMULATE_DRIFT: ${{ inputs.simulate_drift || 'true' }}
           TRIGGER_WORKFLOW: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: make drift-retrain
 
       - name: Upload Evidently HTML Drift Report Artifact

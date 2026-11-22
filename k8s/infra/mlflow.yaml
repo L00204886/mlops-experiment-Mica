@@ -3,58 +3,19 @@ kind: Namespace
 metadata:
   name: mlops-infra
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: v1
+kind: PersistentVolumeClaim
 metadata:
-  name: minio
+  name: mlflow-pvc
   namespace: mlops-infra
   labels:
-    app: minio
+    app: mlflow-tracking
 spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: minio
-  template:
-    metadata:
-      labels:
-        app: minio
-    spec:
-      containers:
-        - name: minio
-          image: ghcr.io/mlflow/mlflow:v2.14.1
-          imagePullPolicy: IfNotPresent
-          command:
-            - python
-            - -m
-            - http.server
-            - "9000"
-          env:
-            - name: MINIO_ROOT_USER
-              value: "minioadmin"
-            - name: MINIO_ROOT_PASSWORD
-              value: "minioadmin123"
-          ports:
-            - containerPort: 9000
-              name: api
-            - containerPort: 9001
-              name: console
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: minio
-  namespace: mlops-infra
-spec:
-  selector:
-    app: minio
-  ports:
-    - name: api
-      port: 9000
-      targetPort: 9000
-    - name: console
-      port: 9001
-      targetPort: 9001
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -84,12 +45,22 @@ spec:
             - --port
             - "5000"
             - --backend-store-uri
-            - sqlite:///mlflow.db
+            - sqlite:////mlflow/mlflow.db
             - --default-artifact-root
-            - /mlruns
+            - mlflow-artifacts:/
+            - --artifacts-destination
+            - /mlflow/artifacts
+            - --serve-artifacts
           ports:
             - containerPort: 5000
               name: http
+          volumeMounts:
+            - name: mlflow-storage
+              mountPath: /mlflow
+      volumes:
+        - name: mlflow-storage
+          persistentVolumeClaim:
+            claimName: mlflow-pvc
 ---
 apiVersion: v1
 kind: Service
@@ -125,24 +96,3 @@ spec:
                 name: mlflow-tracking
                 port:
                   number: 5000
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: minio-ingress
-  namespace: mlops-infra
-  labels:
-    app: minio
-spec:
-  ingressClassName: nginx
-  rules:
-    - host: minio.localtest.me
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: minio
-                port:
-                  number: 9000

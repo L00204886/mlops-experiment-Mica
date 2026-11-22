@@ -14,25 +14,65 @@ on:
         description: "Reason for training run (e.g., manual or drift-retrain)"
         required: false
         default: "manual_or_drift_trigger"
+      runner_mode:
+        description: "Execution runner: 'auto' (use in-cluster KinD runner if online, else ubuntu-latest), 'kind-cluster', or 'ubuntu-latest'"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - "auto"
+          - "kind-cluster"
+          - "ubuntu-latest"
 
 jobs:
-  train-and-register:
-    name: "Train RandomForest, Enforce R2 Gate & Export ONNX via Makefile"
+  select-runner:
+    name: "Detect In-Cluster KinD Runner Availability"
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    outputs:
+      runs_on: ${{ steps.detect.outputs.runs_on }}
+    steps:
+      - name: Check Online Status of In-Cluster KinD Runner
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_MODE: ${{ inputs.runner_mode || 'auto' }}
+        run: |
+          if [ "${REQUESTED_MODE}" = "ubuntu-latest" ]; then
+            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${REQUESTED_MODE}" = "kind-cluster" ]; then
+            echo 'runs_on=["self-hosted","kind-cluster"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ONLINE_COUNT=$(
+            gh api "repos/${{ github.repository }}/actions/runners" \
+              --jq '[.runners[] | select(.status=="online" and ([.labels[].name] | index("kind-cluster")))] | length' 2>/dev/null || echo "0"
+          )
+          if [ "${ONLINE_COUNT}" -gt 0 ]; then
+            echo "In-cluster KinD runner is ONLINE (${ONLINE_COUNT}). Routing Stage 2 training into KinD cluster!"
+            echo 'runs_on=["self-hosted","kind-cluster"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "In-cluster KinD runner is offline (${ONLINE_COUNT}). Falling back to ubuntu-latest."
+            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  train-and-register:
+    name: "Train RandomForest, Log to MLflow & Export ONNX via Makefile"
+    needs: select-runner
+    runs-on: ${{ fromJson(needs.select-runner.outputs.runs_on) }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.11 (Cloud Runner)
+        if: ${{ contains(needs.select-runner.outputs.runs_on, 'ubuntu-latest') }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
-
-      - name: Install Dependencies
-        run: make install
 
       - name: Download Cleaned Dataset from Upstream Workflow (if workflow_run)
         if: ${{ github.event_name == 'workflow_run' }}
@@ -43,18 +83,16 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
-      - name: Stage 2 - Train Model, Log MLflow Lineage, Enforce R2 >= 0.80 & Export ONNX
+      - name: Stage 2 - Train Model, Log MLflow Lineage/Registry, Enforce R2 >= 0.80 & Export ONNX
         env:
-          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI || './mlruns' }}
           GITHUB_SHA: ${{ github.sha }}
         run: make train
 
-      - name: Upload ONNX Model, Reference Baseline & MLflow Runs
+      - name: Upload ONNX Model & Reference Baseline Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: mica-onnx-model-artifacts
           path: |
             artifacts/model.onnx
             artifacts/reference_data.csv
-            mlruns/
           retention-days: 30

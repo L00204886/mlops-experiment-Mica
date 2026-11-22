@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-actions-runner
+  namespace: mlops-infra
+  labels:
+    app: github-actions-runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: github-actions-runner
+  template:
+    metadata:
+      labels:
+        app: github-actions-runner
+    spec:
+      nodeSelector:
+        mlops.atu.ie/role: serving-worker
+      containers:
+        - name: runner
+          image: myoung34/github-runner:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REPO_URL
+              value: "https://github.com/L00204886/mlops-experiment-Mica"
+            - name: RUNNER_SCOPE
+              value: "repo"
+            - name: RUNNER_NAME
+              value: "kind-mlops-worker-runner"
+            - name: LABELS
+              value: "kind-cluster,mlops-kind"
+            - name: RUNNER_WORKDIR
+              value: "/tmp/runner/work"
+            - name: DISABLE_AUTO_UPDATE
+              value: "true"
+            - name: EPHEMERAL
+              value: "false"
+            - name: MLFLOW_TRACKING_URI
+              value: "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
+            - name: RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: github-runner-secret
+                  key: RUNNER_TOKEN
+                  optional: true
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1536Mi"

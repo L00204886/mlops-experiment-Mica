@@ -235,12 +235,7 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
     assert (repo_root / "Makefile").exists()
 
     expected_scripts = [
-        "scripts/train_pipeline.sh",
-        "scripts/ensure_artifacts.sh",
-        "scripts/docker_build_push.sh",
-        "scripts/gitops_promote.sh",
-        "scripts/drift_check_retrain.sh",
-        "scripts/kind_deploy.sh",
+        "scripts/pipeline.sh",
         "scripts/kind_cluster.sh",
         "scripts/k8s_status.sh",
     ]
@@ -250,6 +245,8 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
     expected_kustomize = [
         "k8s/base/kustomization.yaml",
         "k8s/base/ingress.yaml",
+        "k8s/infra/mlflow.yaml",
+        "k8s/infra/github-runner.yaml",
         "k8s/infra/argocd-ingress.yaml",
         "k8s/overlays/kind/kustomization.yaml",
         "k8s/infra/kustomization.yaml",

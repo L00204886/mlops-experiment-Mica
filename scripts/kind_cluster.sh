@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Lifecycle manager for the 3-node Donegal Mica KinD Kubernetes cluster.
-# Supports:
-#   - stop      : Gracefully stop the 3 KinD node containers (preserving cluster state)
-#   - start     : Start paused/stopped KinD node containers and wait for nodes + Ingress
-#   - delete    : Tear down and delete the KinD cluster completely
-#   - bootstrap : Full end-to-end bootstrap (artifacts -> Docker build -> 3-node KinD ->
-#                 NGINX Ingress -> MLflow/MinIO -> ArgoCD -> Kustomize App -> Status & Creds)
+# ==============================================================================
+# Consolidated 3-Node KinD Cluster & In-Cluster GitHub Runner Manager
+# (scripts/kind_cluster.sh)
+# ==============================================================================
+# Subcommands:
+#   - bootstrap       : Build artifacts + image, provision 3-node KinD, NGINX Ingress,
+#                       standalone MLflow (--serve-artifacts), ArgoCD, In-Cluster GitHub
+#                       Actions Runner Pod, and Donegal Mica Kustomize app
+#   - deploy          : Deploy/update Kustomize manifests, Ingress, MLflow, ArgoCD & Runner
+#   - register-runner : Mint a fresh GitHub Actions runner token via `gh api` and start
+#                       the in-cluster `github-actions-runner` pod in `mlops-infra`
+#   - start           : Start stopped KinD node containers and wait for Ingress & pods
+#   - stop            : Gracefully stop KinD node containers (preserving state)
+#   - restart         : Stop then start the KinD cluster
+#   - delete          : Delete the KinD cluster completely
+#   - recreate        : Delete then bootstrap a fresh 3-node KinD cluster
 
 set -euo pipefail
 
@@ -13,10 +22,125 @@ ACTION="${1:-help}"
 CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
 IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
+GITHUB_REPO="${GITHUB_REPO:-L00204886/mlops-experiment-Mica}"
+INSTALL_ARGOCD="${INSTALL_ARGOCD:-true}"
+INSTALL_RUNNER="${INSTALL_RUNNER:-true}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
+INGRESS_NGINX_MANIFEST="https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml"
 
 get_cluster_nodes() {
   kind get nodes --name "${CLUSTER_NAME}" 2>/dev/null || true
+}
+
+register_in_cluster_runner() {
+  echo "[kind_cluster:runner] Configuring in-cluster GitHub Actions self-hosted runner pod for ${GITHUB_REPO}..."
+  kubectl create namespace mlops-infra --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+  if command -v gh >/dev/null 2>&1; then
+    RUNNER_REG_TOKEN=$(
+      gh api -X POST "repos/${GITHUB_REPO}/actions/runners/registration-token" --jq '.token' 2>/dev/null || echo ""
+    )
+    if [[ -n "${RUNNER_REG_TOKEN}" ]]; then
+      kubectl create secret generic github-runner-secret \
+        -n mlops-infra \
+        --from-literal=RUNNER_TOKEN="${RUNNER_REG_TOKEN}" \
+        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+      kubectl apply -f k8s/infra/github-runner.yaml
+      kubectl rollout restart deployment/github-actions-runner -n mlops-infra >/dev/null 2>&1 || true
+      echo "[kind_cluster:runner] In-cluster GitHub Actions runner pod deployed with fresh registration token (labels: kind-cluster,mlops-kind)."
+      return 0
+    fi
+  fi
+  echo "[kind_cluster:runner] Note: Could not mint runner registration token via gh CLI; workflows will use ubuntu-latest fallback."
+}
+
+deploy_cluster() {
+  # Ensure a 3-node (1 control-plane + 2 workers) KinD cluster exists
+  if kind get clusters | grep -qx "${CLUSTER_NAME}"; then
+    NODE_COUNT=$(kind get nodes --name "${CLUSTER_NAME}" 2>/dev/null | wc -l | tr -d ' ')
+    if [[ "${NODE_COUNT}" -lt 3 ]]; then
+      echo "[kind_cluster] Existing cluster '${CLUSTER_NAME}' has ${NODE_COUNT} node(s); recreating as 3-node cluster..."
+      kind delete cluster --name "${CLUSTER_NAME}"
+    fi
+  fi
+
+  if ! kind get clusters | grep -qx "${CLUSTER_NAME}"; then
+    echo "[kind_cluster] Creating 3-node KinD cluster '${CLUSTER_NAME}' using kind-config.yaml..."
+    kind create cluster --config kind-config.yaml
+  else
+    echo "[kind_cluster] 3-node KinD cluster '${CLUSTER_NAME}' already exists."
+  fi
+
+  for node in $(kubectl get nodes --no-headers -o custom-columns=":metadata.name" | grep "worker" || true); do
+    kubectl label node "${node}" mlops.atu.ie/role=serving-worker --overwrite >/dev/null
+  done
+
+  echo "[kind_cluster] Installing/verifying official KinD NGINX Ingress Controller..."
+  kubectl apply -f "${INGRESS_NGINX_MANIFEST}"
+
+  echo "[kind_cluster] Waiting for ingress-nginx-controller to become ready on control-plane..."
+  kubectl wait --namespace ingress-nginx \
+    --for=condition=ready pod \
+    --selector=app.kubernetes.io/component=controller \
+    --timeout=180s
+
+  echo "[kind_cluster] Loading Docker image ${IMAGE_NAME}:${IMAGE_TAG} and ${IMAGE_NAME}:latest into all KinD nodes..."
+  if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
+    if docker image inspect "${IMAGE_NAME}:latest" >/dev/null 2>&1; then
+      docker tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${IMAGE_TAG}"
+    else
+      PYTHON_BIN="${PYTHON_BIN}" IMAGE_NAME="${IMAGE_NAME}" IMAGE_TAG="${IMAGE_TAG}" bash scripts/pipeline.sh docker-build-push
+    fi
+  fi
+
+  KUSTOMIZE_TAG=$(grep -E 'newTag:' k8s/overlays/kind/kustomization.yaml | head -n 1 | awk '{print $2}' | tr -d '"' || true)
+  if [[ -n "${KUSTOMIZE_TAG}" ]] && [[ "${KUSTOMIZE_TAG}" != "${IMAGE_TAG}" ]]; then
+    docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${KUSTOMIZE_TAG}"
+    kind load docker-image "${IMAGE_NAME}:${KUSTOMIZE_TAG}" --name "${CLUSTER_NAME}"
+  fi
+
+  kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
+  if [[ "${IMAGE_TAG}" != "latest" ]]; then
+    kind load docker-image "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
+  fi
+
+  # Remove legacy MinIO deployment/service/ingress if present from earlier runs
+  kubectl delete deployment minio -n mlops-infra --ignore-not-found >/dev/null 2>&1 || true
+  kubectl delete service minio -n mlops-infra --ignore-not-found >/dev/null 2>&1 || true
+  kubectl delete ingress minio-ingress -n mlops-infra --ignore-not-found >/dev/null 2>&1 || true
+
+  echo "[kind_cluster] Applying Kustomize infrastructure (standalone MLflow --serve-artifacts) and application overlay..."
+  kubectl apply -k k8s/infra
+  kubectl apply -k k8s/overlays/kind
+
+  if [[ "${INSTALL_ARGOCD}" == "true" ]]; then
+    echo "[kind_cluster] Installing/verifying ArgoCD and exposing via NGINX Ingress (argocd.localtest.me:8080)..."
+    kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+    kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null
+    kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
+    kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
+    kubectl apply -f k8s/infra/argocd-ingress.yaml
+    kubectl apply -f k8s/argocd-app.yaml
+  fi
+
+  if [[ "${INSTALL_RUNNER}" == "true" ]]; then
+    register_in_cluster_runner
+  fi
+
+  echo "[kind_cluster] Waiting for mlflow-tracking and donegal-mica-api rollouts..."
+  kubectl rollout status deployment/mlflow-tracking -n mlops-infra --timeout=120s
+  kubectl rollout status deployment/donegal-mica-api --timeout=120s
+
+  echo "[kind_cluster] Waiting for NGINX Ingress route to pass /health/deep canary check..."
+  for i in {1..15}; do
+    if curl -fsS http://localhost:8080/health/deep >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+
+  echo "[kind_cluster] Logging current model run directly into in-cluster MLflow (http://mlflow.localtest.me:8080)..."
+  MLFLOW_TRACKING_URI="http://mlflow.localtest.me:8080" PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh train || true
 }
 
 stop_cluster() {
@@ -27,7 +151,6 @@ stop_cluster() {
   fi
 
   echo "[kind_cluster] Stopping KinD node containers for cluster '${CLUSTER_NAME}'..."
-  # Stop worker nodes first, then control-plane
   for node in $(echo "${NODES}" | grep "worker" || true); do
     docker stop "${node}" >/dev/null && echo "  - Stopped ${node}"
   done
@@ -46,7 +169,6 @@ start_cluster() {
   fi
 
   echo "[kind_cluster] Starting KinD node containers for cluster '${CLUSTER_NAME}'..."
-  # Start control-plane first, then worker nodes
   for node in $(echo "${NODES}" | grep "control-plane" || true); do
     docker start "${node}" >/dev/null && echo "  - Started ${node}"
   done
@@ -67,11 +189,12 @@ start_cluster() {
   echo "[kind_cluster] Waiting for all 3 Kubernetes nodes to report Ready..."
   kubectl wait --for=condition=Ready nodes --all --timeout=120s
 
-  echo "[kind_cluster] Waiting for NGINX Ingress Controller and Donegal Mica API pods..."
+  echo "[kind_cluster] Waiting for NGINX Ingress Controller, MLflow, and Donegal Mica API pods..."
   kubectl wait --namespace ingress-nginx \
     --for=condition=ready pod \
     --selector=app.kubernetes.io/component=controller \
     --timeout=120s || true
+  kubectl rollout status deployment/mlflow-tracking -n mlops-infra --timeout=120s || true
   kubectl rollout status deployment/donegal-mica-api --timeout=120s || true
 
   for i in {1..15}; do
@@ -97,11 +220,11 @@ delete_cluster() {
 
 bootstrap_cluster() {
   echo "=============================================================================="
-  echo "  BOOTSTRAPPING DONEGAL MICA 3-NODE KIND CLUSTER & GITOPS PLATFORM"
+  echo "  BOOTSTRAPPING DONEGAL MICA 3-NODE KIND CLUSTER, MLFLOW & GITOPS PLATFORM"
   echo "=============================================================================="
 
   echo "[1/4] Ensuring cleaned dataset, ONNX model artifact, and reference baseline exist..."
-  PYTHON_BIN="${PYTHON_BIN}" bash scripts/ensure_artifacts.sh
+  PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh ensure-artifacts
 
   echo "[2/4] Building Model-Baked ONNX Docker image (${IMAGE_NAME}:${IMAGE_TAG})..."
   docker build \
@@ -109,18 +232,20 @@ bootstrap_cluster() {
     -t "${IMAGE_NAME}:latest" \
     .
 
-  echo "[3/4] Provisioning 3-node KinD cluster, NGINX Ingress, MLflow/MinIO, ArgoCD & Kustomize app..."
-  CLUSTER_NAME="${CLUSTER_NAME}" \
-  IMAGE_NAME="${IMAGE_NAME}" \
-  IMAGE_TAG="${IMAGE_TAG}" \
-  INSTALL_ARGOCD="true" \
-    bash scripts/kind_deploy.sh
+  echo "[3/4] Provisioning 3-node KinD cluster, NGINX Ingress, standalone MLflow, ArgoCD, Runner & App..."
+  deploy_cluster
 
   echo "[4/4] Verifying cluster health and printing service URLs & credentials..."
   bash scripts/k8s_status.sh all
 }
 
 case "${ACTION}" in
+  deploy)
+    deploy_cluster
+    ;;
+  register-runner|runner)
+    register_in_cluster_runner
+    ;;
   stop)
     stop_cluster
     ;;
@@ -142,7 +267,7 @@ case "${ACTION}" in
     bootstrap_cluster
     ;;
   *)
-    echo "Usage: bash scripts/kind_cluster.sh {bootstrap|start|stop|restart|delete|recreate}"
+    echo "Usage: bash scripts/kind_cluster.sh {bootstrap|deploy|register-runner|start|stop|restart|delete|recreate}"
     exit 1
     ;;
 esac

@@ -1,8 +1,8 @@
 # ==============================================================================
 # Donegal Mica Structural Risk MLOps Platform - Unified Makefile
 # ==============================================================================
-# Used identically for local development, KinD cluster lifecycle control,
-# and all 4 GitHub Actions CI/CD/CT workflows.
+# Used identically for local development, 3-node KinD cluster lifecycle control,
+# in-cluster GitHub Actions runner management, and all 4 CI/CD/CT workflows.
 
 SHELL := /bin/bash
 PYTHON ?= $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi)
@@ -17,8 +17,8 @@ PORT ?= 5050
 
 .PHONY: help install generate-data clean-data ingest-clean test train ensure-artifacts \
         drift-check drift-retrain docker-build-push gitops-promote kustomize-build \
-        kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate kind-deploy \
-        k8s-status k8s-info argocd-info serve all
+        kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate \
+        kind-deploy kind-runner k8s-status k8s-info argocd-info serve all
 
 ##@ 1. Help & End-to-End Workflows
 help: ## Show available MLOps pipeline and KinD cluster lifecycle targets
@@ -26,7 +26,7 @@ help: ## Show available MLOps pipeline and KinD cluster lifecycle targets
 
 all: ingest-clean train test drift-check ## Run complete local MLOps pipeline + pytest suite + Evidently drift check
 
-##@ 2. MLOps Pipeline Stages (Used by Local Dev & GitHub Actions CI/CD/CT)
+##@ 2. MLOps Pipeline Stages (Used by Local Dev, Cloud CI & In-Cluster KinD Runner)
 install: ## Install Python dependencies from requirements.txt
 	$(PYTHON) -m pip install --upgrade pip
 	$(PIP) install -r requirements.txt
@@ -39,29 +39,29 @@ clean-data: ## Stage 1B: Deduplicate, impute medians, drop leakage columns & val
 
 ingest-clean: generate-data clean-data ## Stage 1: Execute full data ingestion, cleaning & Pandera validation
 
-train: ## Stage 2: Train RandomForestRegressor, log to MLflow, enforce R2 >= 0.80 gate & export ONNX
-	PYTHON_BIN="$(PYTHON)" bash scripts/train_pipeline.sh
+train: ## Stage 2: Train RandomForestRegressor, log to MLflow (--serve-artifacts), enforce R2 >= 0.80 gate & export ONNX
+	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh train
 
 ensure-artifacts: ## Ensure model.onnx and reference_data.csv exist before container build or drift monitoring
-	PYTHON_BIN="$(PYTHON)" bash scripts/ensure_artifacts.sh
+	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh ensure-artifacts
 
 test: ## Run end-to-end pytest verification suite
 	$(PYTEST) -v
 
 docker-build-push: ## Stage 3A: Build Model-Baked ONNX Docker image and push to Docker Hub (when secrets set)
-	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/docker_build_push.sh
+	PYTHON_BIN="$(PYTHON)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh docker-build-push
 
 gitops-promote: ## Stage 3B: Update image tag in Kustomize manifests and commit [skip ci] to main
-	IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/gitops_promote.sh
+	IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/pipeline.sh gitops-promote
 
 drift-check: ## Stage 4A: Run Evidently drift monitor locally (with simulated distribution shift)
-	PYTHON_BIN="$(PYTHON)" SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/drift_check_retrain.sh
+	PYTHON_BIN="$(PYTHON)" SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/pipeline.sh drift-retrain
 
 drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 retraining if drift detected
-	PYTHON_BIN="$(PYTHON)" bash scripts/drift_check_retrain.sh
+	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh drift-retrain
 
-##@ 3. KinD Multi-Node Cluster Lifecycle (Bootstrap, Start, Stop, Delete)
-kind-bootstrap: ## Bootstrap everything from scratch to a working state (Artifacts -> Image -> 3-Node KinD -> Ingress -> ArgoCD -> App)
+##@ 3. KinD Multi-Node Cluster Lifecycle (Bootstrap, Start, Stop, Delete & Runner)
+kind-bootstrap: ## Bootstrap everything from scratch to a working state (Artifacts -> Image -> 3-Node KinD -> Ingress -> MLflow -> ArgoCD -> Runner -> App)
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh bootstrap
 
 kind-start: ## Start a stopped 3-node KinD cluster and wait until NGINX Ingress & pods are healthy
@@ -79,17 +79,20 @@ kind-delete: ## Delete and tear down the 3-node KinD cluster completely
 kind-recreate: ## Delete existing KinD cluster and bootstrap a fresh 3-node cluster from scratch
 	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh recreate
 
-kind-deploy: ## Deploy/update Model-Baked container, NGINX Ingress, ArgoCD & Kustomize manifests on KinD
-	CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_deploy.sh
+kind-deploy: ## Deploy/update Model-Baked container, NGINX Ingress, standalone MLflow, ArgoCD & Kustomize manifests
+	PYTHON_BIN="$(PYTHON)" CLUSTER_NAME="$(CLUSTER_NAME)" IMAGE_NAME="$(IMAGE_NAME)" IMAGE_TAG="$(IMAGE_TAG)" bash scripts/kind_cluster.sh deploy
+
+kind-runner: ## Register/refresh the in-cluster GitHub Actions self-hosted runner pod inside KinD
+	CLUSTER_NAME="$(CLUSTER_NAME)" bash scripts/kind_cluster.sh register-runner
 
 ##@ 4. Kubernetes Observability, URLs, Credentials & Local Serving
 kustomize-build: ## Render and validate Kubernetes manifests via Kustomize overlay (k8s/overlays/kind)
 	kubectl kustomize k8s/overlays/kind
 
-k8s-status: ## Check live Kubernetes node, deployment, pod, ingress, and canary health status + URLs/credentials
+k8s-status: ## Check live Kubernetes node, deployment, pod, ingress, runner & canary health status + URLs/credentials
 	bash scripts/k8s_status.sh all
 
-k8s-info: ## Show URLs and credentials for Flask App, ArgoCD, MLflow, and MinIO (all via NGINX Ingress)
+k8s-info: ## Show URLs and credentials for Flask App, ArgoCD, MLflow, and In-Cluster Runner (all via NGINX Ingress)
 	bash scripts/k8s_status.sh info
 
 argocd-info: ## Alias for k8s-info: print ArgoCD Ingress URL and initial admin password

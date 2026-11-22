@@ -175,10 +175,11 @@ def train_and_export(
         reference_path.parent.mkdir(parents=True, exist_ok=True)
         X_train.to_csv(reference_path, index=False)
 
-        # Log sklearn model and exported ONNX/reference artifacts to MLflow
+        # Log sklearn model, register in MLflow Model Registry, and upload ONNX/reference artifacts
         mlflow.sklearn.log_model(
             model,
             artifact_path="sklearn_model",
+            registered_model_name="donegal-mica-rf-onnx",
             serialization_format=mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE,
         )
         mlflow.log_artifact(str(onnx_path), artifact_path="onnx")

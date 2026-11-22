@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Display live status of the 3-node KinD Kubernetes cluster, NGINX Ingress,
-# Donegal Mica Flask API replicas, MLflow/MinIO infra, and ArgoCD GitOps
-# (all exposed via NGINX Ingress), along with all access URLs and credentials.
+# ==============================================================================
+# Kubernetes Multi-Node Status, Ingress Route & Credentials Inspector
+# (scripts/k8s_status.sh)
+# ==============================================================================
 
 set -euo pipefail
 
@@ -14,46 +15,27 @@ print_header() {
   echo "=============================================================================="
 }
 
-ensure_argocd_ingress() {
-  if ! kubectl get namespace argocd >/dev/null 2>&1 || ! kubectl get deployment argocd-server -n argocd >/dev/null 2>&1; then
-    echo "[k8s_status] ArgoCD is not yet installed in the cluster. Installing ArgoCD now..."
-    kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
-    kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-  fi
-
-  CURRENT_INSECURE=$(kubectl get configmap argocd-cmd-params-cm -n argocd -o jsonpath="{.data['server\.insecure']}" 2>/dev/null || echo "")
-  if [[ "${CURRENT_INSECURE}" != "true" ]]; then
-    echo "[k8s_status] Configuring argocd-server for NGINX Ingress routing (server.insecure=true)..."
-    kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
-    kubectl rollout restart deployment/argocd-server -n argocd >/dev/null
-  fi
-
-  kubectl rollout status deployment/argocd-server -n argocd --timeout=180s >/dev/null
-  kubectl apply -f k8s/infra/argocd-ingress.yaml >/dev/null
-  kubectl apply -f k8s/argocd-app.yaml >/dev/null
-}
-
 print_cluster_status() {
-  ensure_argocd_ingress
-
   print_header "1. MULTI-NODE KIND CLUSTER NODES (1 Control-Plane + 2 Serving Workers)"
   kubectl get nodes -o wide -L mlops.atu.ie/role,ingress-ready
 
   print_header "2. DONEGAL MICA SERVING DEPLOYMENT, POD PLACEMENT & INGRESS (namespace: default)"
   kubectl get deployments,pods,svc,ingress -n default -o wide
 
-  print_header "3. NGINX INGRESS CONTROLLER & ALL INGRESS ROUTES Across Namespaces"
+  print_header "3. NGINX INGRESS CONTROLLER & ALL INGRESS ROUTES ACROSS NAMESPACES"
   kubectl get pods,svc -n ingress-nginx -o wide
   echo ""
   kubectl get ingress -A -o wide
 
-  print_header "4. MLOPS INFRASTRUCTURE: MLFLOW & MINIO (namespace: mlops-infra)"
-  kubectl get deployments,pods,svc,ingress -n mlops-infra -o wide || true
+  print_header "4. MLOPS INFRASTRUCTURE: STANDALONE MLFLOW (--serve-artifacts) & GITHUB RUNNER (namespace: mlops-infra)"
+  kubectl get deployments,pods,svc,pvc,ingress -n mlops-infra -o wide || true
 
-  print_header "5. ARGOCD GITOPS CONTROL PLANE, INGRESS & APPLICATION SYNC (namespace: argocd)"
-  kubectl get pods,svc,ingress -n argocd
-  echo ""
-  kubectl get applications.argoproj.io -n argocd -o wide 2>/dev/null || true
+  if kubectl get namespace argocd >/dev/null 2>&1; then
+    print_header "5. ARGOCD GITOPS CONTROL PLANE, INGRESS & APPLICATION SYNC (namespace: argocd)"
+    kubectl get pods,svc,ingress -n argocd
+    echo ""
+    kubectl get applications.argoproj.io -n argocd -o wide 2>/dev/null || true
+  fi
 
   print_header "6. LIVE CANARY HEALTH PROBE VIA NGINX INGRESS (GET /health/deep)"
   if HEALTH_JSON=$(curl -fsS http://localhost:8080/health/deep 2>/dev/null); then
@@ -64,14 +46,16 @@ print_cluster_status() {
 }
 
 print_urls_and_credentials() {
-  ensure_argocd_ingress
-
   ARGOCD_PASSWORD=$(
     kubectl -n argocd get secret argocd-initial-admin-secret \
       -o jsonpath="{.data.password}" 2>/dev/null | base64 -d || echo "<pending-secret>"
   )
 
-  print_header "SERVICE URLS & CREDENTIALS SUMMARY (EXPOSED VIA NGINX INGRESS)"
+  RUNNER_POD_STATUS=$(
+    kubectl get pods -n mlops-infra -l app=github-actions-runner --no-headers 2>/dev/null | awk '{print $1 " (" $3 ")"}' || echo "not deployed"
+  )
+
+  print_header "SERVICE URLS & CREDENTIALS SUMMARY (ALL EXPOSED VIA NGINX INGRESS)"
   cat <<EOF
   [1] Donegal Mica Structural Risk Flask App & UI (via NGINX Ingress)
       - Dashboard UI (Localhost):    http://localhost:8080
@@ -89,13 +73,18 @@ print_urls_and_credentials() {
       - Password:                    ${ARGOCD_PASSWORD}
       - Watched Git Repo:            https://github.com/L00204886/mlops-experiment-Mica.git
       - Watched Kustomize Path:      k8s/overlays/kind
-      - Note:                        *.localtest.me automatically resolves to 127.0.0.1 (no /etc/hosts edit needed).
 
-  [3] MLflow Experiment Tracking & MinIO Object Storage (via NGINX Ingress)
+  [3] Standalone MLflow Experiment Tracking & Artifact Registry (via NGINX Ingress)
       - MLflow Tracking UI (HTTP):   http://mlflow.localtest.me:8080
       - MLflow Tracking UI (HTTPS):  https://mlflow.localtest.me:8443
-      - MinIO Object Endpoint:       http://minio.localtest.me:8080
-      - MinIO Credentials:           User: minioadmin | Pass: minioadmin123
+      - In-Cluster Tracking URI:     http://mlflow-tracking.mlops-infra.svc.cluster.local:5000
+      - Storage Architecture:        SQLite Metadata + HTTP Artifact Proxy (--serve-artifacts on PVC)
+      - Authentication:              None required
+
+  [4] In-Cluster GitHub Actions Runner Pod (Hybrid Stage 2 & Stage 4 Execution)
+      - Runner Pod Status:           ${RUNNER_POD_STATUS:-not deployed}
+      - Runner Labels:               [self-hosted, kind-cluster, mlops-kind]
+      - Fallback Mode:               Automatically falls back to ubuntu-latest when KinD is stopped
 EOF
   echo "=============================================================================="
 }
