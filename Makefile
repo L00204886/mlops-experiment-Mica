@@ -8,12 +8,11 @@
 SHELL := /bin/bash
 
 -include .env
-export
 
-PYTHON ?= $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi)
-PIP ?= $(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; fi)
-PYTEST ?= $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
-GUNICORN ?= $(shell if [ -x .venv/bin/gunicorn ]; then echo .venv/bin/gunicorn; else echo gunicorn; fi)
+PYTHON := $(or $(PYTHON),$(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi))
+PIP := $(or $(PIP),$(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; fi))
+PYTEST := $(or $(PYTEST),$(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi))
+GUNICORN := $(or $(GUNICORN),$(shell if [ -x .venv/bin/gunicorn ]; then echo .venv/bin/gunicorn; else echo gunicorn; fi))
 
 GITHUB_USER ?= L00204886
 REPO_NAME ?= mlops-experiment-Mica
@@ -22,12 +21,12 @@ GIT_BRANCH ?= main
 
 DOCKERHUB_USERNAME ?= l00204886
 IMAGE_REPO ?= donegal-mica-api
-IMAGE_NAME ?= $(shell echo "$(DOCKERHUB_USERNAME)" | tr '[:upper:]' '[:lower:]')/$(IMAGE_REPO)
-MAJOR_MINOR ?= $(shell if [ -f VERSION ]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi)
-MODEL_VER ?= $(shell python3 -c 'import json; d=json.load(open("artifacts/model_metadata.json")); print(d.get("registered_model_version") or d.get("model_version") or "3")' 2>/dev/null || echo 3)
-SEMVER ?= $(MAJOR_MINOR).$(MODEL_VER)
-SHORT_SHA ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo local)
-IMAGE_TAG ?= v$(SEMVER)-g$(SHORT_SHA)
+IMAGE_NAME := $(or $(IMAGE_NAME),$(shell echo "$(DOCKERHUB_USERNAME)" | tr '[:upper:]' '[:lower:]')/$(IMAGE_REPO))
+MAJOR_MINOR := $(or $(MAJOR_MINOR),$(shell if [ -f VERSION ]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi))
+MODEL_VER := $(or $(MODEL_VER),$(shell python3 -c 'import json; d=json.load(open("artifacts/model_metadata.json")); print(d.get("registered_model_version") or d.get("model_version") or "1")' 2>/dev/null || echo 1))
+SEMVER := $(or $(SEMVER),$(MAJOR_MINOR).$(MODEL_VER))
+SHORT_SHA := $(or $(SHORT_SHA),$(shell git rev-parse --short=7 HEAD 2>/dev/null || echo local))
+IMAGE_TAG := $(or $(IMAGE_TAG),v$(SEMVER)-g$(SHORT_SHA))
 
 CLUSTER_NAME ?= donegal-mica-mlops
 TESTING_NAMESPACE ?= testing
@@ -38,6 +37,11 @@ DATA_ROWS ?= 500
 RANDOM_SEED ?= 42
 MIN_R2 ?= 0.80
 DRIFT_THRESHOLD ?= 0.30
+
+export GITHUB_USER REPO_NAME GITHUB_REPO GIT_BRANCH DOCKERHUB_USERNAME DOCKERHUB_TOKEN \
+       IMAGE_REPO IMAGE_NAME MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA IMAGE_TAG \
+       CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE LOCAL_SERVE_PORT PORT \
+       DATA_ROWS RANDOM_SEED MIN_R2 DRIFT_THRESHOLD
 
 .PHONY: help env-init env-check configure github-secrets \
         version bump-minor bump-major verify-alignment \
@@ -76,8 +80,7 @@ all: ingest-clean train test validate-testing drift-check ## Run complete local 
 
 ##@ 2. MLOps Pipeline Stages & Gated Testing -> Production Promotion
 install: ## Install Python dependencies from requirements.txt
-	$(PYTHON) -m pip install --upgrade pip
-	$(PIP) install -r requirements.txt
+	$(PYTHON) -m pip install --upgrade pip && $(PIP) install -r requirements.txt
 
 generate-data: ## Stage 1A: Generate synthetic Donegal Mica raw dataset with quality defects
 	$(PYTHON) src/generate_data.py --output data/raw/mica_houses.csv --rows $(DATA_ROWS) --seed $(RANDOM_SEED)
