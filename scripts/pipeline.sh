@@ -153,6 +153,47 @@ run_train() {
     --min-r2 "${MIN_R2}"
 }
 
+sync_mlflow_metadata() {
+  if curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/health" >/dev/null 2>&1; then
+    local live_ver
+    live_ver=$(curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-rf-onnx}" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    rm = json.load(sys.stdin).get("registered_model", {})
+    aliases = {a["alias"]: a["version"] for a in rm.get("aliases", [])}
+    v = aliases.get("candidate") or aliases.get("production") or (rm.get("latest_versions") or [{}])[0].get("version")
+    if v:
+        print(v)
+except Exception:
+    pass
+' 2>/dev/null || echo "")
+    if [[ -n "${live_ver}" ]]; then
+      MODEL_VER="${live_ver}"
+      SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
+      IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
+      python3 -c '
+import hashlib, json, sys
+from pathlib import Path
+ver, semver, tag, img = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+onnx_p = Path("artifacts/model.onnx")
+sha = hashlib.sha256(onnx_p.read_bytes()).hexdigest() if onnx_p.exists() else ""
+meta_p = Path("artifacts/model_metadata.json")
+meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
+meta.update({
+    "registered_model_version": ver,
+    "model_version": ver,
+    "semver": semver,
+    "release_tag": tag,
+    "container_image": f"{img}:{tag}",
+    "onnx_sha256": sha,
+})
+meta_p.parent.mkdir(parents=True, exist_ok=True)
+meta_p.write_text(json.dumps(meta, indent=2))
+' "${MODEL_VER}" "${SEMVER}" "${IMAGE_TAG}" "${IMAGE_NAME}" 2>/dev/null || true
+    fi
+  fi
+}
+
 run_ensure_artifacts() {
   if [[ ! -f "${ONNX_OUT}" ]] || [[ ! -f "${REFERENCE_OUT}" ]]; then
     echo "[pipeline:ensure-artifacts] Missing ${ONNX_OUT} or ${REFERENCE_OUT}. Running training pipeline..."
@@ -160,6 +201,7 @@ run_ensure_artifacts() {
   else
     echo "[pipeline:ensure-artifacts] Found existing ${ONNX_OUT} and ${REFERENCE_OUT}."
   fi
+  sync_mlflow_metadata
 }
 
 run_docker_build_push() {
@@ -185,6 +227,7 @@ run_docker_build_push() {
 }
 
 run_deploy_testing() {
+  sync_mlflow_metadata
   echo "[pipeline:deploy-testing] Updating Kustomize testing overlay (k8s/overlays/testing/kustomization.yaml) -> ${IMAGE_NAME}:${IMAGE_TAG}..."
   if [[ -f "k8s/overlays/testing/kustomization.yaml" ]]; then
     sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" k8s/overlays/testing/kustomization.yaml
@@ -226,6 +269,7 @@ run_validate_testing() {
 }
 
 run_promote_production() {
+  sync_mlflow_metadata
   local short_sha
   short_sha="${SHORT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo "${IMAGE_TAG:0:7}")}"
   local commit_and_push="${COMMIT_AND_PUSH:-true}"
