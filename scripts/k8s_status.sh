@@ -89,7 +89,7 @@ print_provenance_alignment() {
   local test_json prod_json mlflow_json
   test_json=$(curl -kfsS --max-time 3 "https://${APP_TEST_HOST}/health/deep" 2>/dev/null || echo "{}")
   prod_json=$(curl -kfsS --max-time 3 "https://${APP_HOST}/health/deep" 2>/dev/null || echo "{}")
-  mlflow_json=$(curl -kfsS --max-time 3 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=donegal-mica-rf-onnx" 2>/dev/null || echo "{}")
+  mlflow_json=$(curl -kfsS --max-time 3 "https://${MLFLOW_HOST}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME:-donegal-mica-api}" 2>/dev/null || echo "{}")
   local test_img prod_img
   test_img=$(kubectl get deployment donegal-mica-api -n "${TESTING_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "-")
   prod_img=$(kubectl get deployment donegal-mica-api -n "${PRODUCTION_NAMESPACE}" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "-")
@@ -104,7 +104,7 @@ test_img = sys.argv[4]
 prod_img = sys.argv[5]
 
 aliases = {a["alias"]: "v1.2." + str(a["version"]) for a in mf_d.get("aliases", [])}
-mf_cand = aliases.get("candidate", "-")
+mf_cand = aliases.get("testing") or aliases.get("candidate") or "-"
 mf_prod = aliases.get("production", "-")
 
 hdr = "{:<12} {:<18} {:<16} {:<14} {:<22} {:<44} {}".format(
@@ -117,7 +117,7 @@ print(hdr)
 print(sep)
 
 for ns, d, mf_ver, alias_lbl, img in [
-    ("testing", test_d, mf_cand, "@candidate", test_img),
+    ("testing", test_d, mf_cand, "@testing", test_img),
     ("production", prod_d, mf_prod, "@production", prod_img),
 ]:
     prov = d.get("model_provenance", {})

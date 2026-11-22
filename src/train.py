@@ -49,7 +49,7 @@ DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
 DEFAULT_METADATA_PATH = Path("artifacts/model_metadata.json")
 
 EXPERIMENT_NAME = os.environ.get("MLFLOW_EXPERIMENT_NAME", "donegal-mica-risk-prediction")
-REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-rf-onnx")
+REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-api")
 
 FEATURE_COLUMNS = [
     "year_built",
@@ -98,10 +98,12 @@ End-to-end MLOps experiment tracking **I.S. 465 Defective Concrete Blocks (Mica)
 - **Automated Quality Gate:** Candidate models must achieve holdout **$R^2 \\ge 0.80$** before ONNX compilation (`artifacts/model.onnx`) and Model-Baked container promotion.
 """
 
-REGISTERED_MODEL_DESCRIPTION_MD = """# Donegal Mica Structural Risk Regressor (`donegal-mica-rf-onnx`)
+REGISTERED_MODEL_DESCRIPTION_MD = """# Donegal Mica Structural Risk Model (`donegal-mica-api`)
 
-Production `RandomForestRegressor` compiled to **ONNX (`opset=15`)** and baked into the `eamonfoy/donegal-mica-api` container image for deterministic, sub-millisecond CPU inference on Kubernetes (KinD + ArgoCD GitOps).
+Production `RandomForestRegressor` compiled to **ONNX (`opset=15`)** and baked into the **`l00204886/donegal-mica-api:v1.2.<VERSION>-g<GIT_SHA>`** container image for deterministic, sub-millisecond CPU inference on Kubernetes (KinD + ArgoCD GitOps).
 
+- **Unified Versioning (`v1.2.<VERSION>-g<GIT_SHA>`):** Both the MLflow Model Registry version and the Docker container image share the same Semantic Version (`v1.2.1`, `v1.2.2`, ...) and 7-char Git commit SHA.
+- **Aliases:** `@testing` (`testing` namespace candidate gate), `@production` (`production` namespace live serving), and `@v1_2_<VERSION>`.
 - **Inputs (6 `float32` features):** `year_built`, `supplier_risk`, `distance_to_risk_zone_km`, `rainfall_index`, `distance_to_coast_km`, `crack_severity`
 - **Output (`float32`):** `mica_risk_score` (`[0.0, 10.0]`), mapped to `LOW` (`<4.0`), `MODERATE` (`4.0-6.99`), and `HIGH` (`>=7.0`, `remediation_priority=True`).
 """
@@ -597,43 +599,39 @@ def train_and_export(
                 )
 
         if registered_version:
-            version_desc = (
-                f"PASSED Quality Gate (Holdout R²={r2:.4f}, RMSE={rmse:.4f}, MAE={mae:.4f} | "
-                f"5-Fold CV R²={cv_r2_mean:.4f}±{cv_r2_std:.4f} | "
-                f"ONNX max_abs_diff={onnx_max_abs_diff:.7f}) | "
-                f"Git SHA: {git_sha[:7]} | Dataset SHA-256: {dataset_sha[:12]}"
-            )
             major_minor = ".".join(semver.split(".")[:2]) if "." in semver else "1.2"
             unified_semver = f"{major_minor}.{registered_version}"
             release_tag = f"v{unified_semver}-g{git_sha[:7]}"
             container_image = f"{image_repo_name}:{release_tag}"
-            version_desc = f"[{release_tag}] " + version_desc
+            version_desc = (
+                f"{release_tag} | Image: {container_image} | "
+                f"Holdout R²={r2:.4f} (5-Fold CV R²={cv_r2_mean:.4f}±{cv_r2_std:.4f}, RMSE={rmse:.4f}) | "
+                f"ONNX SHA-256: {onnx_sha256[:12]}"
+            )
             client.update_model_version(
                 name=REGISTERED_MODEL_NAME,
                 version=str(registered_version),
                 description=version_desc,
             )
             client.set_tag(run_id, "mlflow.runName", release_tag)
+            client.set_tag(run_id, "release_tag", release_tag)
+            client.set_tag(run_id, "container_image", container_image)
+            client.set_tag(run_id, "onnx_sha256", onnx_sha256)
+
+            client.set_registered_model_tag(REGISTERED_MODEL_NAME, "release_version", release_tag)
+            client.set_registered_model_tag(REGISTERED_MODEL_NAME, "container_image", container_image)
+
+            # Set ONLY 2 tags on the Model Version row so both always display in the MLflow Versions table
             for k, v in {
-                "quality_gate_status": "PASSED",
-                "validation_stage": "awaiting_testing_namespace_validation",
-                "r2": f"{r2:.4f}",
-                "rmse": f"{rmse:.4f}",
-                "cv_5fold_r2_mean": f"{cv_r2_mean:.4f}",
-                "dataset_sha256": dataset_sha,
-                "onnx_sha256": onnx_sha256,
-                "git_sha": git_sha,
-                "semver": f"v{unified_semver}",
-                "release_tag": release_tag,
-                "container_image": container_image,
-                "onnx_opset": "15",
+                "version": release_tag,
+                "image": container_image,
             }.items():
                 client.set_model_version_tag(
                     REGISTERED_MODEL_NAME, str(registered_version), k, v
                 )
 
             semver_alias = f"v{unified_semver.replace('.', '_')}"
-            for alias in ("candidate", "staging", semver_alias):
+            for alias in ("testing", semver_alias):
                 try:
                     client.set_registered_model_alias(
                         REGISTERED_MODEL_NAME, alias, str(registered_version)
@@ -654,7 +652,7 @@ def train_and_export(
         "registered_model_name": REGISTERED_MODEL_NAME,
         "registered_model_version": registered_version,
         "model_version": registered_version,
-        "semver": unified_semver,
+        "semver": semver,
         "release_tag": release_tag,
         "container_image": container_image,
         "registry_alias": "candidate",

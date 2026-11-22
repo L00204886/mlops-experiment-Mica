@@ -14,6 +14,6 @@ resources:
   - ingress.yaml
 
 images:
-  - name: l00204886/donegal-mica-api
+  - name: eamonfoy/donegal-mica-api
     newName: l00204886/donegal-mica-api
-    newTag: "v1.2.5-g2eff66e"
+    newTag: "949c270280b8445afed4c44fdb1d68905ef0c3fb"

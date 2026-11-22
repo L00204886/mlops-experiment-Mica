@@ -45,7 +45,7 @@ DEFAULT_REPORT_PATH = Path("artifacts/testing_validation_report.json")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
 
 EXPERIMENT_NAME = os.environ.get("MLFLOW_EXPERIMENT_NAME", "donegal-mica-risk-prediction")
-REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-rf-onnx")
+REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-api")
 
 GOLDEN_SCENARIOS: list[dict[str, Any]] = [
     {
@@ -325,19 +325,8 @@ def promote_model_in_mlflow(
             model_version = str(max(int(v.version) for v in versions))
 
         if model_version:
-            client.set_model_version_tag(
-                model_name, model_version, "validation_stage", "testing_namespace_validated"
-            )
-            client.set_model_version_tag(
-                model_name, model_version, "testing_namespace_validation", "PASSED"
-            )
-            client.set_model_version_tag(
-                model_name,
-                model_version,
-                "testing_canary_score",
-                str(validation_report["canary"]["canary_score"]),
-            )
-            for alias in ("production", "champion"):
+            semver_alias = f"v1_2_{model_version}"
+            for alias in ("testing", "production", semver_alias):
                 client.set_registered_model_alias(model_name, alias, str(model_version))
     except Exception as exc:
         print(f"[validate_testing_env] Note: MLflow Registry alias promotion skipped ({exc})")
@@ -347,7 +336,7 @@ def promote_model_in_mlflow(
         "run_id": run_id,
         "registered_model_name": model_name,
         "promoted_model_version": model_version,
-        "promoted_aliases": ["production", "champion"],
+        "promoted_aliases": ["testing", "production"],
     }
 
 
