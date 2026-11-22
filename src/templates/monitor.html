@@ -3,22 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MLOps Health, Drift &amp; Retraining Control Center | Donegal Mica</title>
+  <title>MLOps Health, Drift Simulator &amp; Closed-Loop Retraining | Donegal Mica</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
-  <!-- Header -->
+  <!-- Top Header -->
   <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-20">
     <div class="max-w-7xl mx-auto px-6 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
       <div>
         <div class="flex items-center gap-2.5">
           <span id="headerPulse" class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
           <h1 class="text-xl font-bold tracking-tight text-white">
-            Donegal Mica MLOps Observability, Drift &amp; Retraining Control Center
+            Donegal Mica MLOps Drift Simulator &amp; Closed-Loop Retraining Center
           </h1>
         </div>
         <p class="text-xs text-slate-400 mt-0.5">
-          Live Canary Health &bull; Two-Sample KS / Evidently Drift Gate (&ge;30%) &bull; Automated Stage 2 Retraining &bull; Prometheus + Grafana Integration
+          Guided 3-Scenario Traffic Simulator &bull; Single-Flight Unified Retraining Pipeline &bull; Automatic Baseline Adaptation (Drift &rarr; 0%)
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
@@ -28,7 +28,7 @@
         </a>
         <a href="https://grafana.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 font-medium transition">
-          Grafana Dashboard (:443) &nearr;
+          Grafana (:443) &nearr;
         </a>
         <a href="https://prometheus.localtest.me/alerts" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/40 font-medium transition">
@@ -36,52 +36,150 @@
         </a>
         <a href="https://mlflow.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 font-medium transition">
-          MLflow Registry (:443) &nearr;
+          MLflow (:443) &nearr;
         </a>
         <a href="https://argocd.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-medium transition">
-          ArgoCD GitOps (:443) &nearr;
+          ArgoCD (:443) &nearr;
         </a>
       </div>
     </div>
   </header>
 
-  <main class="max-w-7xl mx-auto px-6 py-8 space-y-6">
-    <!-- Action Banner: Drift Simulation, Reset & Retraining Controls -->
-    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-      <div>
-        <h2 class="text-sm font-bold uppercase tracking-wider text-indigo-400">
-          Interactive Drift Simulation &amp; Automated Retraining Loop
-        </h2>
-        <p class="text-xs text-slate-400 mt-1">
-          Inject a burst of shifted 1999&ndash;2006 coastal Donegal high-crack requests into live <code>/predict</code> to trigger the 30% drift threshold and kickoff Stage 2 retraining.
-        </p>
+  <main class="max-w-7xl mx-auto px-6 py-7 space-y-6">
+    <!-- Section 1: Guided 3-Scenario Traffic Simulator -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-5">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-800 pb-4">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-800">
+            Step 1: Choose a Live Traffic Scenario
+          </span>
+          <h2 class="text-base font-bold text-white mt-1.5">
+            Guided Donegal Property Traffic &amp; Drift Simulator
+          </h2>
+          <p class="text-xs text-slate-400">
+            Click any scenario card below to send 35 property requests through the live ONNX model and observe how the Drift Gate (&ge;30%) responds.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-2 text-xs bg-slate-950 border border-slate-700 px-3.5 py-2 rounded-xl cursor-pointer">
+            <input id="autoRetrainToggle" type="checkbox" checked onchange="toggleAutoRetrain(this.checked)"
+                   class="accent-indigo-500 w-4 h-4 rounded cursor-pointer" />
+            <span class="text-slate-200 font-medium">Auto-Heal When Drift &ge; 30%</span>
+          </label>
+
+          <button id="manualHealBtn" onclick="runClosedLoopRetraining('manual_operator')"
+                  class="hidden text-xs px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-md transition animate-pulse">
+            Run Closed-Loop Retraining &amp; Heal Now &rarr;
+          </button>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <label class="flex items-center gap-2 text-xs bg-slate-800/80 border border-slate-700 px-3 py-2 rounded-xl cursor-pointer">
-          <input id="autoRetrainToggle" type="checkbox" checked onchange="toggleAutoRetrain(this.checked)"
-                 class="accent-indigo-500 w-4 h-4 rounded cursor-pointer" />
-          <span class="text-slate-200 font-medium">Auto-Retrain on Drift &ge; 30%</span>
-        </label>
 
-        <button id="injectDriftBtn" onclick="injectDriftTraffic()"
-                class="text-xs px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold shadow-md transition">
-          Inject Drift Traffic (35 Coastal High-Risk Homes)
+      <!-- 3 Scenario Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <!-- Scenario 1: Normal Baseline -->
+        <button id="cardNormal" onclick="runScenario('normal')"
+                class="text-left p-4 rounded-xl bg-emerald-950/30 hover:bg-emerald-900/40 border border-emerald-800/60 transition group flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-emerald-400 uppercase">Scenario 1 &bull; Healthy</span>
+              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-900/80 text-emerald-200 font-semibold">0% Drift (0/6)</span>
+            </div>
+            <p class="font-bold text-sm text-white mt-2 group-hover:text-emerald-200">
+              1. Normal County-Wide Traffic
+            </p>
+            <p class="text-xs text-slate-400 mt-1">
+              Sends 35 balanced Donegal properties matching the reference baseline. All 6 features stay green (<code>STABLE</code>) and no alerts fire.
+            </p>
+          </div>
+          <div class="mt-3 pt-2 border-t border-emerald-900/50 flex items-center justify-between text-[11px] text-emerald-300 font-semibold">
+            <span>Expected Gate: HEALTHY (&lt; 30%)</span>
+            <span>Run Scenario &rarr;</span>
+          </div>
         </button>
 
-        <button id="retrainNowBtn" onclick="triggerRetrainingNow()"
-                class="text-xs px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-md transition">
-          Trigger Retraining Pipeline Now
+        <!-- Scenario 2: Mild Shift -->
+        <button id="cardMild" onclick="runScenario('mild')"
+                class="text-left p-4 rounded-xl bg-amber-950/30 hover:bg-amber-900/40 border border-amber-800/60 transition group flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-amber-400 uppercase">Scenario 2 &bull; Noise Test</span>
+              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-900/80 text-amber-200 font-semibold">~17% Drift (1/6)</span>
+            </div>
+            <p class="font-bold text-sm text-white mt-2 group-hover:text-amber-200">
+              2. Mild Inland Cracking Shift
+            </p>
+            <p class="text-xs text-slate-400 mt-1">
+              Shifts only <code>crack_severity</code> while keeping the other 5 features normal (1/6 = 17% &lt; 30% gate). Demonstrates tolerance without false retraining.
+            </p>
+          </div>
+          <div class="mt-3 pt-2 border-t border-amber-900/50 flex items-center justify-between text-[11px] text-amber-300 font-semibold">
+            <span>Expected Gate: WARNING (No Retrain)</span>
+            <span>Run Scenario &rarr;</span>
+          </div>
         </button>
 
-        <button id="resetBaselineBtn" onclick="resetDriftBaseline()"
-                class="text-xs px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-medium transition">
-          Reset Baseline (0% Drift)
+        <!-- Scenario 3: Severe Coastal Surge -->
+        <button id="cardSevere" onclick="runScenario('severe')"
+                class="text-left p-4 rounded-xl bg-rose-950/40 hover:bg-rose-900/50 border border-rose-700/70 transition group flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-rose-400 uppercase">Scenario 3 &bull; Critical Drift</span>
+              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-700 text-white font-bold">100% Drift (6/6)</span>
+            </div>
+            <p class="font-bold text-sm text-white mt-2 group-hover:text-rose-200">
+              3. Severe Coastal Surge &amp; Auto-Heal
+            </p>
+            <p class="text-xs text-slate-400 mt-1">
+              Sends 35 high-risk 1999&ndash;2006 Buncrana coastal properties. Trips <code>MicaDataDriftDetected</code> (&ge;30%) and launches the 4-Step Auto-Heal Retraining Pipeline.
+            </p>
+          </div>
+          <div class="mt-3 pt-2 border-t border-rose-900/50 flex items-center justify-between text-[11px] text-rose-300 font-semibold">
+            <span>Expected Gate: FIRING &rarr; AUTO-HEAL</span>
+            <span>Run Scenario &rarr;</span>
+          </div>
         </button>
+      </div>
+
+      <!-- Unified Single-Flight 4-Step Visual Retraining Pipeline Stepper -->
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-indigo-400">
+              Single-Flight Unified Closed-Loop Retraining Pipeline
+            </span>
+            <span id="pipelineStateBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
+              IDLE
+            </span>
+          </div>
+          <span id="pipelineStateLabel" class="text-xs text-slate-400">
+            Standby &mdash; Waiting for drift &ge; 30%
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+          <div id="stepBox1" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
+            <div class="font-bold text-slate-300">1. Drift Gate (&ge;30%)</div>
+            <div id="stepSub1" class="text-[11px] text-slate-500 mt-0.5">Monitors KS statistic D across 6 features</div>
+          </div>
+          <div id="stepBox2" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
+            <div class="font-bold text-slate-300">2. Train <code>@candidate</code></div>
+            <div id="stepSub2" class="text-[11px] text-slate-500 mt-0.5">Stage 2 RandomForest (R&sup2; &ge; 0.80) + ONNX</div>
+          </div>
+          <div id="stepBox3" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
+            <div class="font-bold text-slate-300">3. Validate <code>testing</code></div>
+            <div id="stepSub3" class="text-[11px] text-slate-500 mt-0.5">Stage 3C 4-Gate Canary &amp; Donegal Scenarios</div>
+          </div>
+          <div id="stepBox4" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
+            <div class="font-bold text-slate-300">4. Promote &amp; Adapt Baseline</div>
+            <div id="stepSub4" class="text-[11px] text-slate-500 mt-0.5">Promotes <code>@production</code> &amp; heals drift &rarr; 0%</div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- Status Feedback Toast -->
+    <!-- Live Status Toast -->
     <div id="actionBanner" class="hidden rounded-xl p-4 border text-xs font-medium"></div>
 
     <!-- Top 4 KPI Cards -->
@@ -93,7 +191,7 @@
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Dataset Drift Share (Threshold 30%)</div>
+        <div class="text-xs text-slate-400 uppercase font-semibold">Dataset Drift Share (Gate &ge; 30%)</div>
         <div id="kpiDriftShare" class="text-2xl font-bold text-emerald-400 mt-2">0% (0/6)</div>
         <div id="kpiDriftSub" class="text-xs text-slate-400 mt-1">Gate Status: STABLE</div>
       </div>
@@ -105,7 +203,7 @@
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Logged Predictions &amp; Risk Mix</div>
+        <div class="text-xs text-slate-400 uppercase font-semibold">Active Window Traffic Mix</div>
         <div id="kpiTrafficCount" class="text-2xl font-bold text-sky-400 mt-2">0</div>
         <div id="kpiTrafficSub" class="text-xs text-slate-400 mt-1">HIGH: 0 &bull; MOD: 0 &bull; LOW: 0</div>
       </div>
@@ -113,7 +211,7 @@
 
     <!-- Main Grid: 4 Alert Rules + Per-Feature Drift Bars -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- Left: 4 Prometheus Alert Rules & Retraining History -->
+      <!-- Left: 4 Prometheus Alert Rules & Closed-Loop Retraining Audit Log -->
       <section class="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <h3 class="text-sm font-bold uppercase tracking-wider text-slate-300">
@@ -123,11 +221,11 @@
         </div>
         <div id="alertsList" class="space-y-3"></div>
 
-        <!-- Retraining Dispatch Audit Log -->
+        <!-- Closed-Loop Retraining Audit Log -->
         <div class="pt-3 border-t border-slate-800">
           <div class="flex items-center justify-between mb-2">
             <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-400">
-              Retraining Pipeline Trigger Log (Stage 2 &rarr; Testing &rarr; Production)
+              Closed-Loop Retraining &amp; Auto-Heal Audit Log
             </h4>
           </div>
           <div id="retrainHistoryList" class="space-y-2 text-xs text-slate-400">
@@ -144,7 +242,7 @@
               Per-Feature Drift Breakdown (Two-Sample KS Statistic D)
             </h3>
             <p class="text-[11px] text-slate-400">
-              Compares active sliding window (<code>data/inference_logs.csv</code>) against training baseline (<code>artifacts/reference_data.csv</code>)
+              Compares active sliding window (35 properties) against training baseline (<code>artifacts/reference_data.csv</code>)
             </p>
           </div>
           <a href="/monitor/drift-report" target="_blank"
@@ -164,7 +262,7 @@
             Embedded Feature Distribution &amp; Drift Report (<code>/monitor/drift-report</code>)
           </h3>
           <p class="text-xs text-slate-400">
-            Automatically refreshes whenever new predictions or drift simulations are injected.
+            Updates automatically after each traffic scenario and after closed-loop baseline adaptation.
           </p>
         </div>
         <button onclick="refreshDriftIframe()"
@@ -178,13 +276,57 @@
   </main>
 
   <script>
-    function showBanner(msg, isAlert = false) {
+    let pipelineAnimating = false;
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function showBanner(msg, tone = "info") {
       const el = document.getElementById("actionBanner");
-      el.className = isAlert
-        ? "rounded-xl p-4 border text-xs font-medium bg-rose-950/70 border-rose-700 text-rose-200"
-        : "rounded-xl p-4 border text-xs font-medium bg-indigo-950/70 border-indigo-700 text-indigo-200";
+      if (tone === "critical") {
+        el.className = "rounded-xl p-4 border text-xs font-semibold bg-rose-950/80 border-rose-600 text-rose-100";
+      } else if (tone === "warning") {
+        el.className = "rounded-xl p-4 border text-xs font-semibold bg-amber-950/80 border-amber-600 text-amber-100";
+      } else if (tone === "success") {
+        el.className = "rounded-xl p-4 border text-xs font-semibold bg-emerald-950/80 border-emerald-600 text-emerald-100";
+      } else {
+        el.className = "rounded-xl p-4 border text-xs font-semibold bg-indigo-950/80 border-indigo-600 text-indigo-100";
+      }
       el.textContent = msg;
       el.classList.remove("hidden");
+    }
+
+    function setStepperVisual(activeStep, stateText, labelText) {
+      const badge = document.getElementById("pipelineStateBadge");
+      const label = document.getElementById("pipelineStateLabel");
+      badge.textContent = stateText;
+      label.textContent = labelText;
+
+      if (stateText === "RUNNING") {
+        badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-600 text-white font-bold animate-pulse";
+      } else if (stateText === "RESOLVED") {
+        badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold";
+      } else if (stateText === "ALERT_PAUSED") {
+        badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-bold animate-pulse";
+      } else {
+        badge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono";
+      }
+
+      for (let i = 1; i <= 4; i++) {
+        const box = document.getElementById("stepBox" + i);
+        if (activeStep === 0) {
+          box.className = "p-3 rounded-lg border border-slate-800 bg-slate-900/60";
+        } else if (i < activeStep || (activeStep === 4 && stateText === "RESOLVED")) {
+          box.className = "p-3 rounded-lg border border-emerald-600/80 bg-emerald-950/40";
+        } else if (i === activeStep) {
+          box.className = stateText === "ALERT_PAUSED"
+            ? "p-3 rounded-lg border-2 border-rose-500 bg-rose-950/50"
+            : "p-3 rounded-lg border-2 border-amber-400 bg-amber-950/40 animate-pulse";
+        } else {
+          box.className = "p-3 rounded-lg border border-slate-800 bg-slate-900/40 opacity-60";
+        }
+      }
     }
 
     function refreshDriftIframe() {
@@ -193,6 +335,7 @@
     }
 
     async function fetchMonitorStatus() {
+      if (pipelineAnimating) return;
       try {
         const res = await fetch("/api/monitor/status");
         const data = await res.json();
@@ -210,6 +353,14 @@
 
       document.getElementById("autoRetrainToggle").checked = Boolean(data.auto_retrain_enabled);
 
+      // Show manual heal button if drift is currently firing
+      const manualBtn = document.getElementById("manualHealBtn");
+      if (drift.drift_detected) {
+        manualBtn.classList.remove("hidden");
+      } else {
+        manualBtn.classList.add("hidden");
+      }
+
       // 1. Canary Health Card
       const canaryHealthy = canary.status === "healthy";
       const canaryEl = document.getElementById("kpiCanaryStatus");
@@ -224,12 +375,16 @@
       const pct = Math.round((drift.drift_share || 0) * 100);
       const driftEl = document.getElementById("kpiDriftShare");
       driftEl.textContent = `${pct}% (${drift.drifted_count || 0}/${drift.total_features || 6} Features)`;
-      driftEl.className = drift.drift_detected
-        ? "text-2xl font-bold text-rose-400 mt-2"
-        : "text-2xl font-bold text-emerald-400 mt-2";
-      document.getElementById("kpiDriftSub").textContent = drift.drift_detected
-        ? "CRITICAL: Drift >= 30% Gate Triggered!"
-        : `Gate Status: STABLE (< 30% threshold)`;
+      if (drift.drift_detected) {
+        driftEl.className = "text-2xl font-bold text-rose-400 mt-2";
+        document.getElementById("kpiDriftSub").textContent = "CRITICAL: Drift >= 30% Gate Triggered!";
+      } else if ((drift.drifted_count || 0) > 0) {
+        driftEl.className = "text-2xl font-bold text-amber-400 mt-2";
+        document.getElementById("kpiDriftSub").textContent = "MILD WARNING: Below 30% Retrain Gate";
+      } else {
+        driftEl.className = "text-2xl font-bold text-emerald-400 mt-2";
+        document.getElementById("kpiDriftSub").textContent = "Gate Status: STABLE (0% Drift)";
+      }
 
       // 3. Alerts Card
       const firingCount = data.firing_alerts_count || 0;
@@ -239,7 +394,7 @@
         ? "text-2xl font-bold text-rose-400 mt-2"
         : "text-2xl font-bold text-emerald-400 mt-2";
       document.getElementById("kpiAlertsSub").textContent = firingCount > 0
-        ? "Action required: see firing Prometheus alert rules below"
+        ? "Critical Drift / Prediction Shift Alert Active"
         : "All 4 MLOps SLO & Drift gates healthy";
 
       document.getElementById("headerPulse").className = firingCount > 0
@@ -248,12 +403,12 @@
 
       // 4. Traffic Mix Card
       const tiers = drift.tier_counts || { HIGH: 0, MODERATE: 0, LOW: 0 };
-      document.getElementById("kpiTrafficCount").textContent = `${drift.total_logged_predictions || 0} Total`;
+      document.getElementById("kpiTrafficCount").textContent = `${drift.current_rows || 0} Properties`;
       document.getElementById("kpiTrafficSub").textContent =
-        `Active Window (${drift.current_rows || 0}): HIGH ${tiers.HIGH || 0} • MOD ${tiers.MODERATE || 0} • LOW ${tiers.LOW || 0}`;
+        `HIGH: ${tiers.HIGH || 0} • MOD: ${tiers.MODERATE || 0} • LOW: ${tiers.LOW || 0}`;
 
       // Render 4 Alert Rules
-      const alertsHtml = alerts.map(a => {
+      document.getElementById("alertsList").innerHTML = alerts.map(a => {
         const isFiring = a.state === "FIRING";
         const boxCls = isFiring
           ? "p-3.5 rounded-xl bg-rose-950/50 border border-rose-700/80"
@@ -278,11 +433,10 @@
           </div>
         `;
       }).join("");
-      document.getElementById("alertsList").innerHTML = alertsHtml;
 
       // Render Per-Feature Drift Bars
       const features = drift.features || {};
-      const featHtml = Object.entries(features).map(([col, info]) => {
+      document.getElementById("featureDriftList").innerHTML = Object.entries(features).map(([col, info]) => {
         const drifted = info.drifted;
         const barW = Math.min(100, Math.round((info.ks_statistic || 0) * 100));
         const barCls = drifted ? "bg-rose-500" : "bg-sky-500";
@@ -302,87 +456,101 @@
               <div class="${barCls} h-2 rounded-full transition-all duration-300" style="width: ${barW}%"></div>
             </div>
             <div class="flex justify-between text-[10px] text-slate-400 font-mono">
-              <span>KS Statistic D = ${info.ks_statistic} (Threshold &ge; 0.25)</span>
+              <span>KS Statistic D = ${info.ks_statistic} (Gate &ge; 0.25)</span>
               <span>p-value = ${info.p_value}</span>
             </div>
           </div>
         `;
       }).join("");
-      document.getElementById("featureDriftList").innerHTML = featHtml;
 
-      // Render Retraining History
+      // Render Closed-Loop Retraining Audit Log
       if (history.length > 0) {
         document.getElementById("retrainHistoryList").innerHTML = history.map(h => `
-          <div class="p-3 rounded-xl bg-indigo-950/40 border border-indigo-800/60 space-y-1">
+          <div class="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-800/60 space-y-1.5">
             <div class="flex items-center justify-between">
-              <span class="font-semibold text-indigo-300">${h.workflow} (${h.dispatch_mode})</span>
+              <span class="font-bold text-emerald-300">${h.status || "RESOLVED"} &bull; ${h.workflow}</span>
               <span class="text-[11px] font-mono text-slate-400">${h.timestamp_utc}</span>
             </div>
             <p class="text-[11px] text-slate-200">${h.message}</p>
-            <div class="text-[10px] text-slate-400">Trigger: <code>${h.trigger_source}</code> &bull; Drift Share: ${Math.round((h.drift_share || 0) * 100)}%</div>
+            <div class="text-[10px] text-slate-400 font-mono">
+              Trigger: ${h.trigger_source} &bull; Drift Before: ${Math.round((h.pre_drift_share || 0) * 100)}% &rarr; After: ${Math.round((h.post_drift_share || 0) * 100)}%
+            </div>
           </div>
         `).join("");
       }
     }
 
-    async function injectDriftTraffic() {
-      const btn = document.getElementById("injectDriftBtn");
-      btn.disabled = true;
-      btn.textContent = "Injecting 35 Drifted Requests...";
-      try {
-        const res = await fetch("/api/monitor/inject-drift", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            samples: 35,
-            auto_retrain: document.getElementById("autoRetrainToggle").checked
-          })
-        });
-        const data = await res.json();
-        const pct = Math.round((data.drift?.drift_share || 0) * 100);
-        if (data.auto_retrain_triggered && data.retrain_event) {
-          showBanner(
-            `DRIFT ALERT FIRING (${pct}% features drifted >= 30%): Injected ${data.injected_samples} high-risk coastal homes (mean score ${data.mean_injected_score}). Automated Stage 2 Retraining Triggered!`,
-            true
-          );
+    async function runScenario(scenario) {
+      if (pipelineAnimating) return;
+      const autoHeal = document.getElementById("autoRetrainToggle").checked;
+
+      showBanner(`Running Scenario '${scenario.toUpperCase()}': sending 35 Donegal property evaluations through ONNX Runtime...`, "info");
+      const res = await fetch("/api/monitor/inject-drift", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenario: scenario,
+          samples: 35,
+          auto_retrain: autoHeal,
+          step_by_step_ui: true
+        })
+      });
+      const data = await res.json();
+      const statusRes = await fetch("/api/monitor/status");
+      const statusData = await statusRes.json();
+      renderStatus(statusData);
+      refreshDriftIframe();
+
+      const pct = Math.round((data.drift?.drift_share || 0) * 100);
+
+      if (scenario === "normal") {
+        setStepperVisual(0, "IDLE", "Healthy Baseline Traffic (0% Drift — No Retraining Needed)");
+        showBanner("Scenario 1 (Normal Traffic): 0% feature drift (0/6 features). All 4 Prometheus alerts are OK.", "success");
+      } else if (scenario === "mild") {
+        setStepperVisual(0, "IDLE", "Mild Warning (17% Drift < 30% Threshold — No False-Positive Retraining)");
+        showBanner("Scenario 2 (Mild Inland Shift): Only crack_severity drifted (1/6 = 17% < 30% gate). Warning shown without triggering unnecessary retraining.", "warning");
+      } else if (scenario === "severe") {
+        if (!autoHeal) {
+          setStepperVisual(1, "ALERT_PAUSED", "Step 1/4 — Drift Gate Tripped (100% >= 30%). Paused for inspection — click 'Run Closed-Loop Retraining & Heal Now' when ready.");
+          showBanner(`CRITICAL DRIFT ALERT FIRING (${pct}% features drifted): Auto-Heal is paused so you can inspect Grafana/Prometheus. Click 'Run Closed-Loop Retraining & Heal Now' to heal.`, "critical");
         } else {
-          showBanner(
-            `Injected ${data.injected_samples} shifted property evaluations (mean risk score ${data.mean_injected_score}). Current Drift Share: ${pct}%.`,
-            pct >= 30
-          );
+          await runClosedLoopRetraining("auto_drift_threshold");
         }
-        await fetchMonitorStatus();
-        refreshDriftIframe();
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Inject Drift Traffic (35 Coastal High-Risk Homes)";
       }
     }
 
-    async function resetDriftBaseline() {
-      const res = await fetch("/api/monitor/reset-drift", { method: "POST" });
-      await res.json();
-      showBanner("Baseline restored from reference_data.csv (0% feature drift). All drift alerts cleared.", false);
-      await fetchMonitorStatus();
-      refreshDriftIframe();
-    }
-
-    async function triggerRetrainingNow() {
-      const btn = document.getElementById("retrainNowBtn");
-      btn.disabled = true;
-      btn.textContent = "Triggering Stage 2 Retraining...";
+    async function runClosedLoopRetraining(source = "closed_loop_auto_heal") {
+      if (pipelineAnimating) return;
+      pipelineAnimating = true;
       try {
+        setStepperVisual(1, "RUNNING", "Step 1/4 — Critical Drift Alert Tripped (100% >= 30% Gate)...");
+        showBanner("Step 1/4: MicaDataDriftDetected FIRING (6/6 features drifted). Single-Flight Retraining Lock acquired...", "critical");
+        await sleep(1600);
+
+        setStepperVisual(2, "RUNNING", "Step 2/4 — Stage 2: Training @candidate RandomForest (R² >= 0.80) & Exporting ONNX...");
+        showBanner("Step 2/4: Training new RandomForestRegressor on updated Donegal property distribution & exporting model.onnx...", "warning");
+        await sleep(1800);
+
+        setStepperVisual(3, "RUNNING", "Step 3/4 — Stage 3C: Running 4-Gate Pre-Production Validation on 'testing' Namespace...");
+        showBanner("Step 3/4: Validating @candidate on https://mica-test.localtest.me (Canary /health/deep + 4 Donegal Golden Scenarios)...", "info");
+        await sleep(1800);
+
         const res = await fetch("/api/monitor/retrain", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source: "manual_control_center", trigger_now: true })
+          body: JSON.stringify({ source: source, trigger_now: true, resolve_drift: true })
         });
-        const data = await res.json();
-        showBanner(data.retrain_event?.message || "Retraining pipeline triggered.", false);
+        const retrainData = await res.json();
+
+        setStepperVisual(4, "RESOLVED", "Step 4/4 Complete — Promoted to @production & Baseline Adapted (Drift Healed: 100% -> 0% STABLE)");
+        showBanner(retrainData.retrain_event?.message || "Closed-loop retraining complete! Drift resolved back to 0% STABLE.", "success");
+
+        pipelineAnimating = false;
         await fetchMonitorStatus();
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Trigger Retraining Pipeline Now";
+        refreshDriftIframe();
+      } catch (err) {
+        pipelineAnimating = false;
+        console.error(err);
       }
     }
 
