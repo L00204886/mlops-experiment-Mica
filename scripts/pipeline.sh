@@ -23,10 +23,12 @@ IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
 
 resolve_python() {
-  if [[ -x "${PYTHON_BIN}" ]]; then
-    echo "${PYTHON_BIN}"
-  elif [[ -x ".venv/bin/python" ]]; then
+  if [[ -x ".venv/bin/python" ]]; then
     echo ".venv/bin/python"
+  elif [[ -x "${PYTHON_BIN}" ]]; then
+    echo "${PYTHON_BIN}"
+  elif command -v python3.11 >/dev/null 2>&1; then
+    echo "python3.11"
   elif command -v python3 >/dev/null 2>&1; then
     echo "python3"
   else
@@ -38,10 +40,19 @@ ensure_venv_if_needed() {
   local py
   py=$(resolve_python)
   if ! "${py}" -c "import pandera, mlflow, skl2onnx, onnxruntime, evidently" >/dev/null 2>&1; then
-    echo "[pipeline] Installing Python dependencies into .venv for runner environment..."
-    python3 -m venv .venv
-    .venv/bin/pip install --upgrade pip -q
-    .venv/bin/pip install -r requirements.txt -q
+    echo "[pipeline] Bootstrapping Python 3.11 virtual environment (.venv) for runner..."
+    if command -v python3.11 >/dev/null 2>&1; then
+      python3.11 -m venv .venv
+      .venv/bin/pip install --upgrade pip -q
+      .venv/bin/pip install -r requirements.txt -q
+    else
+      export PATH="${HOME}/.local/bin:${PATH}"
+      if ! command -v uv >/dev/null 2>&1; then
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+      fi
+      uv venv --python 3.11 .venv
+      uv pip install -r requirements.txt --python .venv/bin/python
+    fi
   fi
 }
 
