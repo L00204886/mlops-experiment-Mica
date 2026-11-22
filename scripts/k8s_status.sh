@@ -48,7 +48,7 @@ print_cluster_status() {
   kubectl get ingress -A -o wide
 
   print_header "4. MLOPS INFRASTRUCTURE: MLFLOW & MINIO (namespace: mlops-infra)"
-  kubectl get deployments,pods,svc -n mlops-infra -o wide || true
+  kubectl get deployments,pods,svc,ingress -n mlops-infra -o wide || true
 
   print_header "5. ARGOCD GITOPS CONTROL PLANE, INGRESS & APPLICATION SYNC (namespace: argocd)"
   kubectl get pods,svc,ingress -n argocd
@@ -91,8 +91,10 @@ print_urls_and_credentials() {
       - Watched Kustomize Path:      k8s/overlays/kind
       - Note:                        *.localtest.me automatically resolves to 127.0.0.1 (no /etc/hosts edit needed).
 
-  [3] MLflow Experiment Tracking & MinIO Object Storage (namespace: mlops-infra)
-      - MLflow Tracking UI:          http://localhost:3000
+  [3] MLflow Experiment Tracking & MinIO Object Storage (via NGINX Ingress)
+      - MLflow Tracking UI (HTTP):   http://mlflow.localtest.me:8080
+      - MLflow Tracking UI (HTTPS):  https://mlflow.localtest.me:8443
+      - MinIO Object Endpoint:       http://minio.localtest.me:8080
       - MinIO Credentials:           User: minioadmin | Pass: minioadmin123
 EOF
   echo "=============================================================================="

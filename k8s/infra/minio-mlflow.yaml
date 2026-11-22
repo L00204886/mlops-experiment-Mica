@@ -97,11 +97,52 @@ metadata:
   name: mlflow-tracking
   namespace: mlops-infra
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: mlflow-tracking
   ports:
     - name: http
       port: 5000
       targetPort: 5000
-      nodePort: 30300
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlflow-tracking-ingress
+  namespace: mlops-infra
+  labels:
+    app: mlflow-tracking
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: mlflow.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mlflow-tracking
+                port:
+                  number: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minio-ingress
+  namespace: mlops-infra
+  labels:
+    app: minio
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: minio.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: minio
+                port:
+                  number: 9000

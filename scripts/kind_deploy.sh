@@ -90,4 +90,4 @@ for i in {1..15}; do
   fi
   sleep 2
 done
-echo "[kind_deploy] Multi-node Ingress deployment ready at http://localhost:8080, http://mica.localtest.me:8080, and http://argocd.localtest.me:8080"
+echo "[kind_deploy] Multi-node Ingress deployment ready at http://localhost:8080, http://mica.localtest.me:8080, http://argocd.localtest.me:8080, and http://mlflow.localtest.me:8080"
