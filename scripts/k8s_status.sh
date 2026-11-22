@@ -115,22 +115,37 @@ print_urls_and_credentials() {
 
 print_dockerhub_status() {
   print_header "[5/5] DOCKER HUB CONTAINER REGISTRY (https://hub.docker.com/r/${IMAGE_NAME}/tags)"
-  curl -fsSL --max-time 8 "https://hub.docker.com/v2/repositories/${IMAGE_NAME}/tags?page_size=25" 2>/dev/null | python3 -c '
-import json, sys
+  python3 -c '
+import json, sys, urllib.request
+
+repo = sys.argv[1]
 try:
-    data = json.load(sys.stdin)
-    results = data.get("results", [])[:6]
-    print("{:<30} {:<24} {:<12} {}".format("TAG", "DIGEST (SHA-256)", "SIZE", "LAST PUSHED (UTC)"))
-    print("{} {} {} {}".format("-" * 30, "-" * 24, "-" * 12, "-" * 25))
-    for r in results:
-        tag = r.get("name", "?")
-        digest = (r.get("digest") or "")[:23]
-        size_mb = "{} MB".format(round((r.get("full_size") or 0) / (1024 * 1024), 1))
-        updated = (r.get("last_updated") or "")[:19].replace("T", " ") + " UTC"
-        print("{:<30} {:<24} {:<12} {}".format(tag, digest, size_mb, updated))
+    tok_url = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:{}:pull".format(repo)
+    tok = json.loads(urllib.request.urlopen(tok_url, timeout=5).read())["token"]
+    req = urllib.request.Request(
+        "https://registry-1.docker.io/v2/{}/tags/list".format(repo),
+        headers={"Authorization": "Bearer " + tok},
+    )
+    tags = json.loads(urllib.request.urlopen(req, timeout=5).read()).get("tags", [])
+    ordered = sorted(tags, key=lambda x: (0 if x.startswith("v") and "-g" in x else (1 if x.startswith("v") else (2 if x == "latest" else 3)), x))[:6]
+    print("{:<30} {:<46} {}".format("TAG", "OCI MANIFEST DIGEST (SHA-256)", "REGISTRY STATUS"))
+    print("{} {} {}".format("-" * 30, "-" * 46, "-" * 24))
+    accept = ", ".join([
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+    ])
+    for t in ordered:
+        mreq = urllib.request.Request(
+            "https://registry-1.docker.io/v2/{}/manifests/{}".format(repo, t),
+            headers={"Authorization": "Bearer " + tok, "Accept": accept},
+        )
+        with urllib.request.urlopen(mreq, timeout=5) as resp:
+            digest = (resp.headers.get("Docker-Content-Digest") or "?")[:44]
+            print("{:<30} {:<46} {}".format(t, digest, "VERIFIED ON DOCKER HUB"))
 except Exception as e:
-    print("Unable to query Docker Hub tags:", e)
-' || echo "Unable to query Docker Hub Registry."
+    print("Unable to query Docker Hub OCI Registry:", e)
+' "${IMAGE_NAME}" || echo "Unable to query Docker Hub Registry."
   echo "=============================================================================================================="
 }
 
