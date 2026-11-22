@@ -275,6 +275,7 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
     assert (repo_root / "Makefile").exists()
 
     expected_scripts = [
+        "scripts/common.sh",
         "scripts/configure_env.sh",
         "scripts/pipeline.sh",
         "scripts/kind_cluster.sh",
@@ -301,9 +302,9 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
         "k8s/infra/mlflow.yaml",
         "k8s/infra/github-runner.yaml",
         "k8s/infra/argocd-ingress.yaml",
+        "k8s/infra/monitoring.yaml",
         "k8s/overlays/testing/kustomization.yaml",
         "k8s/overlays/production/kustomization.yaml",
-        "k8s/overlays/kind/kustomization.yaml",
         "k8s/infra/kustomization.yaml",
     ]
     for rel_kust in expected_kustomize:

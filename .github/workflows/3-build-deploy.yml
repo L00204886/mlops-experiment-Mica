@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       model_version:
-        description: "Optional MLflow model version number (e.g., 1, 2) from drift retraining"
+        description: "Optional MLflow model version number (e.g., 1, 2)"
         required: false
         default: ""
         type: string
@@ -30,6 +30,10 @@ jobs:
     name: "Build ONNX Container -> Deploy Testing -> Validate & Promote MLflow -> Promote Production"
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    env:
+      IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
+      MODEL_VER: ${{ inputs.model_version || '' }}
+      IMAGE_TAG: ${{ inputs.release_tag || '' }}
 
     steps:
       - name: Checkout Repository (main)
@@ -44,10 +48,10 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install Python Dependencies for Testing Gate & MLflow Promotion
+      - name: Install Python Dependencies
         run: make install
 
-      - name: Download ONNX Model, Reference Baseline & Candidate Metadata from Stage 2
+      - name: Download ONNX Model, Reference Baseline & Metadata from Stage 2
         if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/download-artifact@v4
         with:
@@ -56,39 +60,24 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
-      - name: Stage 3A - Build & Push Model-Baked Container (v1.2.<N>-g<sha7>, v1.2.<N>, latest)
+      - name: Stage 3A - Build & Push Model-Baked Container (v1.2.N-gSHA, v1.2.N, latest)
         env:
-          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          MODEL_VER: ${{ inputs.model_version || '' }}
-          IMAGE_TAG: ${{ inputs.release_tag || '' }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: make docker-build-push
 
-      - name: Stage 3B - Deploy Candidate Build to Testing Namespace (k8s/overlays/testing)
-        env:
-          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          MODEL_VER: ${{ inputs.model_version || '' }}
-          IMAGE_TAG: ${{ inputs.release_tag || '' }}
+      - name: Stage 3B - Deploy Candidate Build to Testing Namespace
         run: make deploy-testing
 
-      - name: Stage 3C - Execute 4-Gate Testing Validation & Promote MLflow Model (@testing -> @production)
-        env:
-          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          MODEL_VER: ${{ inputs.model_version || '' }}
-          IMAGE_TAG: ${{ inputs.release_tag || '' }}
+      - name: Stage 3C - Execute 4-Gate Testing Validation & Promote MLflow (@testing -> @production)
         run: make validate-testing
 
-      - name: Upload Testing Namespace Validation Report Artifact
+      - name: Upload Testing Namespace Validation Report
         uses: actions/upload-artifact@v4
         with:
           name: testing-namespace-validation-report
           path: artifacts/testing_validation_report.json
           retention-days: 30
 
-      - name: Stage 3D - Gated Promotion to Production Namespace (k8s/overlays/production)
-        env:
-          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
-          MODEL_VER: ${{ inputs.model_version || '' }}
-          IMAGE_TAG: ${{ inputs.release_tag || '' }}
+      - name: Stage 3D - Gated Promotion to Production Namespace
         run: make promote-production

@@ -14,31 +14,10 @@ spec:
   tls:
     - hosts:
         - mica-prod.localtest.me
-        - mica.localtest.me
-        - localhost
       secretName: localtest-tls
   rules:
     - host: mica-prod.localtest.me
       http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: donegal-mica-api
-                port:
-                  number: 5000
-    - host: mica.localtest.me
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: donegal-mica-api
-                port:
-                  number: 5000
-    - http:
         paths:
           - path: /
             pathType: Prefix

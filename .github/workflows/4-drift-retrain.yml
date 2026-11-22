@@ -14,7 +14,7 @@ on:
           - "true"
           - "false"
       runner_mode:
-        description: "Execution runner: 'auto' (use in-cluster KinD runner if online, else ubuntu-latest), 'kind-cluster', or 'ubuntu-latest'"
+        description: "Execution runner: 'auto', 'kind-cluster', or 'ubuntu-latest'"
         required: false
         default: "auto"
         type: choice
@@ -29,36 +29,17 @@ permissions:
 
 jobs:
   select-runner:
-    name: "Detect In-Cluster KinD Runner Availability"
+    name: "Select KinD or Cloud Runner"
     runs-on: ubuntu-latest
     outputs:
       runs_on: ${{ steps.detect.outputs.runs_on }}
     steps:
-      - name: Check Online Status of In-Cluster KinD Runner
-        id: detect
+      - uses: actions/checkout@v4
+      - id: detect
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REQUESTED_MODE: ${{ inputs.runner_mode || 'auto' }}
-        run: |
-          if [ "${REQUESTED_MODE}" = "ubuntu-latest" ]; then
-            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${REQUESTED_MODE}" = "kind-cluster" ]; then
-            echo 'runs_on=["self-hosted","kind-cluster"]' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ONLINE_COUNT=$(
-            gh api "repos/${{ github.repository }}/actions/runners" \
-              --jq '[.runners[] | select(.status=="online" and ([.labels[].name] | index("kind-cluster")))] | length' 2>/dev/null || echo "0"
-          )
-          if [ "${ONLINE_COUNT}" -gt 0 ]; then
-            echo "In-cluster KinD runner is ONLINE (${ONLINE_COUNT}). Routing Stage 4 drift monitoring into KinD cluster!"
-            echo 'runs_on=["self-hosted","kind-cluster"]' >> "$GITHUB_OUTPUT"
-          else
-            echo "In-cluster KinD runner is offline (${ONLINE_COUNT}). Falling back to ubuntu-latest."
-            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-          fi
+        run: bash scripts/pipeline.sh select-runner
 
   monitor-and-retrain:
     name: "Run Evidently Drift Check & Trigger Retraining via Makefile"

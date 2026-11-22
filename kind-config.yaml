@@ -18,10 +18,6 @@ nodes:
       - containerPort: 443
         hostPort: 443
         protocol: TCP
-      # MLflow Tracking UI NodePort fallback (containerPort 30300 -> localhost:3000)
-      - containerPort: 30300
-        hostPort: 3000
-        protocol: TCP
   - role: worker
     labels:
       mlops.atu.ie/role: serving-worker

@@ -17,9 +17,19 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.domain import (
+    EXPERIMENT_NAME,
+    FEATURE_COLUMNS,
+    REGISTERED_MODEL_NAME,
+    TARGET_COLUMN,
+)
 
 os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
@@ -47,19 +57,6 @@ DEFAULT_CLEAN_PATH = Path("data/processed/clean_mica.csv")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
 DEFAULT_METADATA_PATH = Path("artifacts/model_metadata.json")
-
-EXPERIMENT_NAME = os.environ.get("MLFLOW_EXPERIMENT_NAME", "donegal-mica-risk-prediction")
-REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-api")
-
-FEATURE_COLUMNS = [
-    "year_built",
-    "supplier_risk",
-    "distance_to_risk_zone_km",
-    "rainfall_index",
-    "distance_to_coast_km",
-    "crack_severity",
-]
-TARGET_COLUMN = "mica_risk_score"
 MIN_R2_QUALITY_GATE = float(os.environ.get("MIN_R2", "0.80"))
 
 PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {

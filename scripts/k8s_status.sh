@@ -3,33 +3,17 @@
 # Compact Kubernetes Status, HTTPS (:443) Subdomains & Docker Hub Inspector
 # (scripts/k8s_status.sh)
 # ==============================================================================
+# Subcommands: {all|status|info|dockerhub}
 
 set -euo pipefail
 
-if [[ -f ".env.example" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source ".env.example"
-  set +a
-fi
-if [[ -f ".env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source ".env"
-  set +a
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}/.."
+# shellcheck source=scripts/common.sh
+source "${SCRIPT_DIR}/common.sh"
+load_project_env
 
 MODE="${1:-all}"
-DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-l00204886}"
-IMAGE_REPO="${IMAGE_REPO:-donegal-mica-api}"
-DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')"
-IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
-TESTING_NAMESPACE="${TESTING_NAMESPACE:-testing}"
-PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
-APP_TEST_HOST="${APP_TEST_HOST:-mica-test.localtest.me}"
-APP_HOST="${APP_HOST:-mica-prod.localtest.me}"
-MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
-ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
 
 print_header() {
   echo ""
@@ -46,10 +30,11 @@ probe_canary_status() {
 import json, sys
 try:
     d = json.loads(sys.argv[1])
-    score = d.get("canary_score", "?")
-    tier = d.get("canary_risk_tier", "?")
-    lat = d.get("canary_latency_ms", "?")
-    print(f"200 OK | Canary: {score} {tier} ({lat}ms)")
+    print("200 OK | Canary: {} {} ({}ms)".format(
+        d.get("canary_score", "?"),
+        d.get("canary_risk_tier", "?"),
+        d.get("canary_latency_ms", "?"),
+    ))
 except Exception:
     print("200 OK")
 ' "${json}" 2>/dev/null || echo "200 OK"
@@ -86,13 +71,12 @@ print_cluster_status() {
 }
 
 print_urls_and_credentials() {
-  local argocd_pass
+  local argocd_pass test_status prod_status argocd_status mlflow_status
   argocd_pass=$(
     kubectl -n argocd get secret argocd-initial-admin-secret \
       -o jsonpath="{.data.password}" 2>/dev/null | base64 -d || echo "<pending>"
   )
 
-  local test_status prod_status argocd_status mlflow_status
   test_status=$(probe_canary_status "https://${APP_TEST_HOST}")
   prod_status=$(probe_canary_status "https://${APP_HOST}")
   argocd_status=$(probe_http_status "https://${ARGOCD_HOST}")
@@ -150,15 +134,9 @@ except Exception as e:
 }
 
 case "${MODE}" in
-  status)
-    print_cluster_status
-    ;;
-  info|creds|urls)
-    print_urls_and_credentials
-    ;;
-  dockerhub|docker)
-    print_dockerhub_status
-    ;;
+  status)           print_cluster_status ;;
+  info|creds|urls)  print_urls_and_credentials ;;
+  dockerhub|docker) print_dockerhub_status ;;
   all|*)
     print_cluster_status
     print_urls_and_credentials

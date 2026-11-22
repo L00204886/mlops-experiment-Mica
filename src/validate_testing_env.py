@@ -39,76 +39,16 @@ os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 import mlflow
 from mlflow.tracking import MlflowClient
 
+from src.domain import (
+    EXPERIMENT_NAME,
+    REGISTERED_MODEL_NAME,
+    VALIDATION_SCENARIOS as GOLDEN_SCENARIOS,
+)
+
 
 DEFAULT_METADATA_PATH = Path("artifacts/model_metadata.json")
 DEFAULT_REPORT_PATH = Path("artifacts/testing_validation_report.json")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
-
-EXPERIMENT_NAME = os.environ.get("MLFLOW_EXPERIMENT_NAME", "donegal-mica-risk-prediction")
-REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-api")
-
-GOLDEN_SCENARIOS: list[dict[str, Any]] = [
-    {
-        "name": "2004 Buncrana High-Risk",
-        "payload": {
-            "year_built": 2004,
-            "supplier_risk": 0.92,
-            "distance_to_risk_zone_km": 4.5,
-            "rainfall_index": 0.88,
-            "distance_to_coast_km": 2.0,
-            "crack_severity": 8.5,
-        },
-        "expected_tiers": ("HIGH",),
-        "expected_priority": True,
-        "min_score": 7.0,
-        "max_score": 10.0,
-    },
-    {
-        "name": "2012 Letterkenny Moderate-Risk",
-        "payload": {
-            "year_built": 2012,
-            "supplier_risk": 0.45,
-            "distance_to_risk_zone_km": 28.0,
-            "rainfall_index": 0.65,
-            "distance_to_coast_km": 18.0,
-            "crack_severity": 4.2,
-        },
-        "expected_tiers": ("MODERATE",),
-        "expected_priority": False,
-        "min_score": 3.5,
-        "max_score": 6.99,
-    },
-    {
-        "name": "1978 Donegal Town Safe Baseline",
-        "payload": {
-            "year_built": 1978,
-            "supplier_risk": 0.05,
-            "distance_to_risk_zone_km": 62.0,
-            "rainfall_index": 0.55,
-            "distance_to_coast_km": 12.0,
-            "crack_severity": 0.8,
-        },
-        "expected_tiers": ("LOW",),
-        "expected_priority": False,
-        "min_score": 0.0,
-        "max_score": 3.99,
-    },
-    {
-        "name": "2023 Post-Regulation New Build",
-        "payload": {
-            "year_built": 2023,
-            "supplier_risk": 0.08,
-            "distance_to_risk_zone_km": 15.0,
-            "rainfall_index": 0.72,
-            "distance_to_coast_km": 8.0,
-            "crack_severity": 0.3,
-        },
-        "expected_tiers": ("LOW",),
-        "expected_priority": False,
-        "min_score": 0.0,
-        "max_score": 3.99,
-    },
-]
 
 
 def _make_http_requester(
