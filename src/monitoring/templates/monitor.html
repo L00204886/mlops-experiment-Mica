@@ -18,7 +18,7 @@
           </h1>
         </div>
         <p class="text-xs text-slate-400 mt-0.5">
-          Guided 3-Scenario Traffic Simulator &bull; Real-Time MLflow Registry (<code>@candidate</code> &rarr; <code>@production</code>) &bull; ArgoCD GitOps Sync
+          Guided 3-Scenario Traffic Simulator &bull; Real-Time MLflow Registry (<code>@testing</code> &rarr; <code>@production</code>) &bull; ArgoCD GitOps Sync
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
@@ -129,7 +129,7 @@
               3. Severe Coastal Surge &amp; Auto-Heal
             </p>
             <p class="text-xs text-slate-400 mt-1">
-              Sends 35 high-risk 1999&ndash;2006 Buncrana coastal properties. Trips <code>MicaDataDriftDetected</code>, registers a new MLflow Model Version (<code>@candidate</code> &rarr; <code>@production</code>), commits to GitHub for ArgoCD, and heals drift &rarr; 0%.
+              Sends 35 high-risk 1999&ndash;2006 Buncrana coastal properties. Trips <code>MicaDataDriftDetected</code>, registers a new MLflow Model Version (<code>@testing</code> &rarr; <code>@production</code>), commits to GitHub for ArgoCD, and heals drift &rarr; 0%.
             </p>
           </div>
           <div class="mt-3 pt-2 border-t border-rose-900/50 flex items-center justify-between text-[11px] text-rose-300 font-semibold">
@@ -161,12 +161,12 @@
             <div id="stepSub1" class="text-[11px] text-slate-500 mt-0.5">Monitors KS statistic D across 6 features</div>
           </div>
           <div id="stepBox2" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
-            <div class="font-bold text-slate-300">2. MLflow <code>@candidate</code></div>
+            <div class="font-bold text-slate-300">2. MLflow <code>@testing</code></div>
             <div id="stepSub2" class="text-[11px] text-slate-500 mt-0.5">Creates MLflow Run &amp; bumps vN+1 + testing GitOps</div>
           </div>
           <div id="stepBox3" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
             <div class="font-bold text-slate-300">3. Validate <code>testing</code></div>
-            <div id="stepSub3" class="text-[11px] text-slate-500 mt-0.5">4-Gate Canary &amp; Donegal Scenarios logged to MLflow</div>
+            <div id="stepSub3" class="text-[11px] text-slate-500 mt-0.5">5-Check Canary &amp; Donegal Scenarios logged to MLflow</div>
           </div>
           <div id="stepBox4" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
             <div class="font-bold text-slate-300">4. Promote <code>@production</code></div>
@@ -185,7 +185,7 @@
             @production: <strong id="mlflowProdVer">v1</strong>
           </span>
           <span class="px-2.5 py-1 rounded-lg bg-amber-950/80 border border-amber-700/70 text-amber-300 font-mono font-semibold">
-            @candidate: <strong id="mlflowCandVer">v1</strong>
+            @testing: <strong id="mlflowCandVer">v1</strong>
           </span>
           <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 font-mono">
             Run: <strong id="mlflowRunId" class="text-white">--</strong>
@@ -562,8 +562,8 @@
         showBanner("Step 1/4: MicaDataDriftDetected FIRING (6/6 features drifted). Single-Flight Retraining Lock acquired...", "critical");
         await sleep(1400);
 
-        setStepperVisual(2, "RUNNING", "Step 2/4 — Registering New Model Version (@candidate) in MLflow & Syncing 'testing' GitOps Overlay...");
-        showBanner("Step 2/4: Creating new MLflow Experiment Run, registering Model Version vN+1 (@candidate), and updating k8s/overlays/testing...", "warning");
+        setStepperVisual(2, "RUNNING", "Step 2/4 — Registering New Model Version (@testing) in MLflow & Syncing 'testing' GitOps Overlay...");
+        showBanner("Step 2/4: Creating new MLflow Experiment Run, registering Model Version vN+1 (@testing), and updating k8s/overlays/testing...", "warning");
         const candRes = await fetch("/api/monitor/retrain", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -575,8 +575,8 @@
         }
         await sleep(1600);
 
-        setStepperVisual(3, "RUNNING", "Step 3/4 — Running 4-Gate Pre-Production Validation on 'testing' Namespace & Logging to MLflow...");
-        showBanner("Step 3/4: Validating @candidate on https://mica-test.localtest.me (Canary /health/deep + 4 Donegal Golden Scenarios) & logging metrics to MLflow...", "info");
+        setStepperVisual(3, "RUNNING", "Step 3/4 — Running 5-Check Pre-Production Validation on 'testing' Namespace & Logging to MLflow...");
+        showBanner("Step 3/4: Validating @testing on https://mica-test.localtest.me (Canary /health/deep + 4 Donegal Golden Scenarios + ONNX SHA-256) & logging metrics to MLflow...", "info");
         const valRes = await fetch("/api/monitor/retrain", {
           method: "POST",
           headers: { "Content-Type": "application/json" },

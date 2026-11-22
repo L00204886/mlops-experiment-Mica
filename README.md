@@ -6,11 +6,14 @@ An end-to-end, reproducible MLOps platform in Python for **Donegal Defective Con
 
 ## 1. Architectural Overview
 
-The platform implements all **6 core MLOps stages** — **Data Acquisition & Preprocessing**, **Model Training & Testing**, **Model Deployment**, **Continuous Integration (CI)**, **Continuous Delivery (CD)**, and **Continuous Training & Monitoring (CT/CM)** — using **CSV-backed immutable pipeline artifacts**, **Pandera** data contracts, **MLflow** lineage & registry tracking, a **Model-Baked ONNX Runtime Flask container**, **Evidently** + **Kolmogorov-Smirnov** drift monitoring, **Prometheus** & **Grafana** observability, **GitHub Actions**, **Docker Hub**, and **ArgoCD GitOps** on a **3-node KinD Kubernetes cluster** over trusted **HTTPS (`:443`)**.
+The platform implements all **6 core MLOps stages** — **Data Acquisition & Preprocessing**, **Model Training & Testing**, **Model Deployment**, **Continuous Integration (CI)**, **Continuous Delivery (CD)**, and **Continuous Training & Monitoring (CT/CM)** — using **CSV-backed immutable pipeline artifacts**, **Pandera** data contracts, **stock MLflow v2** lineage & `@testing` → `@production` registry tracking, a **slim Model-Baked ONNX Runtime Flask container**, **Evidently** + **Kolmogorov-Smirnov** drift monitoring, **Prometheus** & **Grafana** observability, **GitHub Actions**, **Docker Hub**, and **ArgoCD GitOps** on a **3-node KinD Kubernetes cluster** over trusted **HTTPS (`:443`)**.
 
-> **High-Level Architecture Diagram:** See [`diagrams/end_to_end_mlops_architecture.svg`](diagrams/end_to_end_mlops_architecture.svg) and [`diagrams/end_to_end_mlops_architecture.md`](diagrams/end_to_end_mlops_architecture.md).
+> **Architecture & Design Docs:**
+> - Visual Guide & Runtime Cheat-Sheet: [`docs/end_to_end_mlops_architecture.md`](docs/end_to_end_mlops_architecture.md)
+> - High-Level Technical Design: [`docs/high_level_technical_design.md`](docs/high_level_technical_design.md)
+> - Assessment Report: [`assignment/mlops_assessment_report.md`](assignment/mlops_assessment_report.md)
 
-![Donegal Mica MLOps Pipeline Architecture](diagrams/end_to_end_mlops_architecture.svg)
+![Donegal Mica MLOps Pipeline Architecture](docs/end_to_end_mlops_architecture.svg)
 
 ---
 
@@ -26,6 +29,13 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 ├── .env.example                 # Portable environment template (GitHub, Docker Hub, KinD, MLflow)
 ├── Makefile                     # Unified entrypoint across local dev, KinD, and GitHub Actions
 ├── VERSION                      # Semantic version Major.Minor track (`1.2.0` -> `v1.2.<MLFLOW_VER>`)
+├── assignment/
+│   ├── assignment-brief.md      # ATU MLOps Assessment Specification
+│   └── mlops_assessment_report.md # 2-page MLOps Assessment Report
+├── docs/
+│   ├── end_to_end_mlops_architecture.svg # End-to-end MLOps architecture diagram
+│   ├── end_to_end_mlops_architecture.md  # Visual guide & execution-zone reference
+│   └── high_level_technical_design.md    # Technical design & lifecycle specification
 ├── scripts/
 │   ├── common.sh                # Shared `.env` loader, Python/MLflow/SemVer & TLS helpers
 │   ├── configure_env.sh         # Initializes `.env`, syncs K8s YAMLs & GitHub Actions secrets
@@ -52,7 +62,7 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   │   └── clean.py             # Stage 1B: Deduplication, median imputation, leakage drop & Pandera validation
 │   ├── training/
 │   │   ├── train.py             # Stage 2: 80/20 split, RandomForest, 5-fold CV, MLflow `@testing`, ONNX export
-│   │   └── validate_gate.py     # Stage 3C: Pre-production `testing` namespace gate & MLflow `@production` promoter
+│   │   └── validate_gate.py     # Stage 3C: 5-check `testing` namespace gate & MLflow `@production` promoter
 │   ├── inference/
 │   │   ├── app.py               # WSGI Application Factory (`src.inference.app:app`)
 │   │   ├── api.py               # Pure JSON REST Inference & Health API (`/predict`, `/health`, `/health/deep`)
@@ -78,7 +88,7 @@ make env-init
 make configure
 make github-secrets
 
-# 2. Run local MLOps pipeline + 10-test pytest suite
+# 2. Run local MLOps pipeline + 4-test pytest suite
 make all
 
 # 3. Provision 3-node KinD cluster, HTTPS (:443) TLS, MLflow, ArgoCD, Testing Gate & Production
@@ -102,3 +112,4 @@ make dockerhub-status
 | **ArgoCD GitOps UI** | `argocd` | `https://argocd.localtest.me` |
 | **MLflow Tracking & Registry** | `mlops-infra` | `https://mlflow.localtest.me` |
 | **Grafana MLOps Dashboard** | `mlops-infra` | `https://grafana.localtest.me` |
+| **Prometheus Metrics & Alerts** | `mlops-infra` | `https://prometheus.localtest.me` |

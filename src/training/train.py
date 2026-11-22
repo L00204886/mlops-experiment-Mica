@@ -1,4 +1,4 @@
-"""Stage 2: Model Training, MLflow Registry Lineage, Quality Gate & ONNX Export (`src/train.py`).
+"""Stage 2: Model Training, MLflow Registry Lineage, Quality Gate & ONNX Export (`src/training/train.py`).
 
 Pipeline Role:
 - Loads Pandera-validated `data/processed/clean_mica.csv` from Stage 1B and asserts
@@ -93,7 +93,7 @@ EXPERIMENT_DESCRIPTION_MD = """# Donegal Mica Structural Risk Prediction (`doneg
 End-to-end MLOps experiment tracking **I.S. 465 Defective Concrete Blocks (Mica)** structural risk regression models (`mica_risk_score` scale `0.0` to `10.0`).
 
 ### Governance & Pipeline Controls
-- **Target Leakage Prevention:** `house_id` and `latent_exposure` (unobservable laboratory core-sample mica content) are stripped during Stage 1 (`src/clean_preprocess.py`) and verified absent prior to training.
+- **Target Leakage Prevention:** `house_id` and `latent_exposure` (unobservable laboratory core-sample mica content) are stripped during Stage 1 (`src/data/clean.py`) and verified absent prior to training.
 - **Data Contract:** Validated via `pandera` schema bounds and tracked via deterministic **SHA-256 dataset lineage hashes** and native `mlflow.data` inputs.
 - **Automated Quality Gate:** Candidate models must achieve holdout **$R^2 \\ge 0.80$** before ONNX compilation (`artifacts/model.onnx`) and Model-Baked container promotion.
 """
@@ -103,7 +103,7 @@ REGISTERED_MODEL_DESCRIPTION_MD = """# Donegal Mica Structural Risk Model (`done
 Production `RandomForestRegressor` compiled to **ONNX (`opset=15`)** and baked into the **`l00204886/donegal-mica-api:v1.2.<VERSION>-g<GIT_SHA>`** container image for deterministic, sub-millisecond CPU inference on Kubernetes (KinD + ArgoCD GitOps).
 
 - **Unified Versioning (`v1.2.<VERSION>-g<GIT_SHA>`):** Both the MLflow Model Registry version and the Docker container image share the same Semantic Version (`v1.2.1`, `v1.2.2`, ...) and 7-char Git commit SHA.
-- **Aliases:** `@testing` (`testing` namespace candidate gate), `@production` (`production` namespace live serving), and `@v1_2_<VERSION>`.
+- **Aliases & Tags:** `@testing` (`testing` namespace candidate gate), `@production` (`production` namespace live serving), and SemVer tags (`semver`, `release`, `image`).
 - **Inputs (6 `float32` features):** `year_built`, `supplier_risk`, `distance_to_risk_zone_km`, `rainfall_index`, `distance_to_coast_km`, `crack_severity`
 - **Output (`float32`):** `mica_risk_score` (`[0.0, 10.0]`), mapped to `LOW` (`<4.0`), `MODERATE` (`4.0-6.99`), and `HIGH` (`>=7.0`, `remediation_priority=True`).
 """
@@ -267,7 +267,7 @@ def train_and_export(
     """Train RandomForestRegressor, log enriched metadata to MLflow, enforce R2 gate, and export ONNX."""
     if not clean_path.exists():
         raise FileNotFoundError(
-            f"Cleaned dataset not found at {clean_path}. Run src/clean_preprocess.py first."
+            f"Cleaned dataset not found at {clean_path}. Run src/data/clean.py first."
         )
 
     df = pd.read_csv(clean_path)

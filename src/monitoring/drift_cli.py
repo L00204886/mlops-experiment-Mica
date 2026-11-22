@@ -1,4 +1,4 @@
-"""Stage 4: Continuous Data Drift Monitoring with Evidently (`src/drift_monitor.py`).
+"""Stage 4: Continuous Data Drift Monitoring with Evidently (`src/monitoring/drift_cli.py`).
 
 Pipeline Role:
 - Compares the training feature baseline (`artifacts/reference_data.csv`) against
@@ -100,7 +100,7 @@ def run_drift_check(
     """Evaluate feature distribution drift against `reference_data.csv` and write HTML report."""
     if not reference_path.exists():
         raise FileNotFoundError(
-            f"Reference data not found at {reference_path}. Run src/train.py first."
+            f"Reference data not found at {reference_path}. Run src/training/train.py first."
         )
 
     reference_df = pd.read_csv(reference_path)[FEATURE_COLUMNS]

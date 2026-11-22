@@ -6,9 +6,9 @@
 #   - select-runner      : Output JSON runner array for GitHub Actions (KinD vs ubuntu-latest)
 #   - train              : Stage 2 training, MLflow @testing registration, R2 >= 0.80 gate & ONNX export
 #   - ensure-artifacts   : Ensure model.onnx and reference_data.csv exist before container build or drift check
-#   - docker-build-push  : Stage 3A multi-stage Docker build and Docker Hub push (v1.2.N-gSHA, v1.2.N, latest)
+#   - docker-build-push  : Stage 3A slim Docker build and Docker Hub push (v1.2.N-gSHA, v1.2.N, latest)
 #   - deploy-testing     : Stage 3B update k8s/overlays/testing image tag & deploy to testing namespace
-#   - validate-testing   : Stage 3C run 4-gate validation on testing namespace & promote MLflow -> @production
+#   - validate-testing   : Stage 3C run 5-check validation on testing namespace & promote MLflow -> @production
 #   - promote-production : Stage 3D update k8s/overlays/production image tag & commit [skip ci] to main
 #   - drift-retrain      : Stage 4 Evidently drift monitor and automated Stage 2 dispatch
 
@@ -161,7 +161,7 @@ run_validate_testing() {
   py=$(resolve_python)
   tracking_uri=$(resolve_mlflow_uri)
   [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
-  echo "[pipeline:validate-testing] Running 4-Gate Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
+  echo "[pipeline:validate-testing] Running 5-Check Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
   SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
     --model-path "${ONNX_OUT}" \
     --metadata-path "${METADATA_OUT}" \

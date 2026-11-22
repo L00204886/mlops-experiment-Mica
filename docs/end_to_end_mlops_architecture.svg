@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1620 960" width="100%" height="100%" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <defs>
-    <!-- Soft Card Drop Shadows matching the reference ML Platform Architecture image -->
+    <!-- Soft Card Drop Shadows -->
     <filter id="card-shadow" x="-6%" y="-6%" width="114%" height="118%">
       <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#0f172a" flood-opacity="0.12"/>
     </filter>
@@ -83,7 +83,7 @@
   <!-- MAIN TITLE                                                            -->
   <!-- ===================================================================== -->
   <text x="810" y="46" text-anchor="middle" fill="#1e293b" font-size="30" font-weight="800" letter-spacing="-0.3">Donegal Mica MLOps Platform Architecture</text>
-  <text x="810" y="70" text-anchor="middle" fill="#64748b" font-size="13.5" font-weight="600">Portable .env Config  •  Execution Zones (GitHub Cloud vs. 3-Node KinD K8s)  •  Gated Testing Namespace → MLflow @production Promotion → Production Namespace</text>
+  <text x="810" y="70" text-anchor="middle" fill="#64748b" font-size="13.5" font-weight="600">Modular src/* Packages  •  Execution Zones (GitHub Cloud vs. 3-Node KinD HTTPS :443)  •  5-Check Testing Gate → MLflow @testing → @production Promotion</text>
 
   <!-- ===================================================================== -->
   <!-- ZONE 1 (LEFT): GITHUB CLOUD & DOCKER HUB REGISTRY                     -->
@@ -97,8 +97,8 @@
   <g transform="translate(40, 162)">
     <rect x="0" y="0" width="136" height="84" rx="14" fill="url(#blue-grad)" filter="url(#card-shadow)"/>
     <text x="68" y="32" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Raw Data</text>
-    <text x="68" y="51" text-anchor="middle" fill="#dbeafe" font-size="11.5" font-weight="600">mica_houses.csv</text>
-    <text x="68" y="68" text-anchor="middle" fill="#bfdbfe" font-size="10.2" font-weight="500">505 Donegal Rows</text>
+    <text x="68" y="51" text-anchor="middle" fill="#dbeafe" font-size="11.5" font-weight="600">src/data/generate.py</text>
+    <text x="68" y="68" text-anchor="middle" fill="#bfdbfe" font-size="10.2" font-weight="500">mica_houses.csv (505)</text>
   </g>
 
   <!-- Arrow: Raw Data -> Pandera -->
@@ -109,7 +109,7 @@
     <rect x="0" y="0" width="154" height="84" rx="14" fill="url(#green-grad)" filter="url(#card-shadow)"/>
     <text x="77" y="31" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Pandera</text>
     <text x="77" y="49" text-anchor="middle" fill="#d1fae5" font-size="11.5" font-weight="600">Data Validation</text>
-    <text x="77" y="66" text-anchor="middle" fill="#a7f3d0" font-size="10.2" font-weight="500">clean_preprocess.py</text>
+    <text x="77" y="66" text-anchor="middle" fill="#a7f3d0" font-size="10.2" font-weight="500">src/data/clean.py</text>
   </g>
 
   <!-- Dashed Red Line -> Rejected / Leakage Dropped Box -->
@@ -146,7 +146,7 @@
   <g transform="translate(40, 444)">
     <rect x="0" y="0" width="528" height="224" rx="16" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8" filter="url(#card-shadow)"/>
     <rect x="0" y="0" width="528" height="32" rx="14" fill="#334155"/>
-    <text x="264" y="21" text-anchor="middle" fill="#ffffff" font-size="11.8" font-weight="800" letter-spacing="0.3">STAGE 3 PACKAGING, .ENV CONFIG &amp; DUAL KUSTOMIZE OVERLAYS (3-build-deploy.yml)</text>
+    <text x="264" y="21" text-anchor="middle" fill="#ffffff" font-size="11.8" font-weight="800" letter-spacing="0.3">STAGE 3 PACKAGING (docker/Dockerfile), .ENV &amp; DUAL KUSTOMIZE OVERLAYS</text>
 
     <!-- .env Portability Strip -->
     <rect x="16" y="42" width="496" height="30" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
@@ -155,11 +155,11 @@
     <!-- Docker Build & Docker Hub Sub-Card -->
     <rect x="16" y="82" width="234" height="126" rx="12" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
     <text x="133" y="106" text-anchor="middle" fill="#38bdf8" font-size="14.5" font-weight="800">Docker Hub Registry</text>
-    <text x="133" y="124" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">Model-Baked ONNX Container</text>
+    <text x="133" y="124" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">Slim ONNX Serving Image</text>
     <rect x="28" y="136" width="210" height="58" rx="8" fill="#334155"/>
-    <text x="133" y="154" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">l00204886/donegal-mica-api</text>
-    <text x="133" y="170" text-anchor="middle" fill="#93c5fd" font-size="9.8" font-family="ui-monospace, monospace">Bakes model.onnx + reference.csv</text>
-    <text x="133" y="185" text-anchor="middle" fill="#fde047" font-size="9.5" font-weight="700">make docker-build-push</text>
+    <text x="133" y="154" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">l00204886/donegal-mica-api</text>
+    <text x="133" y="170" text-anchor="middle" fill="#93c5fd" font-size="9.6" font-family="ui-monospace, monospace">v1.2.N-gSHA • v1.2.N • latest</text>
+    <text x="133" y="185" text-anchor="middle" fill="#fde047" font-size="9.5" font-weight="700">docker/Dockerfile + serving.txt</text>
 
     <!-- Arrow inside Stage 3 box -->
     <line x1="250" y1="145" x2="274" y2="145" stroke="#334155" stroke-width="2.2" marker-end="url(#arrow-dark)"/>
@@ -171,7 +171,7 @@
     <rect x="290" y="136" width="210" height="58" rx="8" fill="#0e7490"/>
     <text x="395" y="154" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">1. k8s/overlays/testing (1st)</text>
     <text x="395" y="170" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">2. k8s/overlays/production (Gated)</text>
-    <text x="395" y="185" text-anchor="middle" fill="#cffafe" font-size="9.5" font-weight="600">Commits newTag with [skip ci]</text>
+    <text x="395" y="185" text-anchor="middle" fill="#cffafe" font-size="9.5" font-weight="600">Commits exact newTag [skip ci]</text>
   </g>
 
   <!-- ===================================================================== -->
@@ -180,11 +180,11 @@
   <rect x="608" y="90" width="988" height="600" rx="18" fill="#ecfeff" fill-opacity="0.6" stroke="#06b6d4" stroke-width="2.2" stroke-dasharray="8,4" filter="url(#zone-shadow)"/>
   <rect x="624" y="104" width="956" height="34" rx="9" fill="#cffafe" stroke="#22d3ee" stroke-width="1.2"/>
   <circle cx="644" cy="121" r="6" fill="#0891b2"/>
-  <text x="658" y="126" fill="#083344" font-size="12.5" font-weight="800" letter-spacing="0.3">ZONE 2: LOCAL 3-NODE KIND KUBERNETES CLUSTER (donegal-mica-mlops — mlops-infra, argocd, testing &amp; production Namespaces)</text>
+  <text x="658" y="126" fill="#083344" font-size="12.5" font-weight="800" letter-spacing="0.3">ZONE 2: LOCAL 3-NODE KIND KUBERNETES CLUSTER (donegal-mica-mlops — HTTPS :443 across mlops-infra, argocd, testing &amp; production)</text>
 
-  <!-- Sub-Boundary 2A: Namespace mlops-infra (Self-Hosted Runner + MLflow) -->
+  <!-- Sub-Boundary 2A: Namespace mlops-infra (Self-Hosted Runner + MLflow + Prometheus/Grafana) -->
   <rect x="624" y="150" width="510" height="266" rx="14" fill="#ffffff" fill-opacity="0.72" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4,3"/>
-  <text x="640" y="170" fill="#334155" font-size="11.2" font-weight="800">Namespace: mlops-infra (In-Cluster GitHub Runner Pod &amp; Standalone MLflow v2 Server)</text>
+  <text x="640" y="170" fill="#334155" font-size="11.2" font-weight="800">Namespace: mlops-infra (GitHub Runner, Stock MLflow v2, Prometheus &amp; Grafana)</text>
 
   <!-- 5. Training Pipeline (Orange Card - runs in KinD Runner Pod) -->
   <g transform="translate(640, 214)">
@@ -192,10 +192,10 @@
     <rect x="24" y="-11" width="134" height="20" rx="10" fill="#78350f"/>
     <text x="91" y="3" text-anchor="middle" fill="#fef3c7" font-size="9.2" font-weight="800">KIND RUNNER POD (WF2)</text>
     <text x="91" y="34" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Training Pipeline</text>
-    <text x="91" y="52" text-anchor="middle" fill="#fef3c7" font-size="11.5" font-weight="600">src/train.py (make train)</text>
+    <text x="91" y="52" text-anchor="middle" fill="#fef3c7" font-size="11" font-weight="600">src/training/train.py</text>
     <text x="91" y="70" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">RandomForest (R² = 0.9454)</text>
     <text x="91" y="86" text-anchor="middle" fill="#ffffff" font-size="10" font-family="ui-monospace, monospace">Gate: Holdout R² &gt;= 0.80</text>
-    <text x="91" y="102" text-anchor="middle" fill="#78350f" font-size="9.8" font-weight="800">Registers @candidate</text>
+    <text x="91" y="102" text-anchor="middle" fill="#78350f" font-size="9.8" font-weight="800">Registers @testing + SemVer</text>
   </g>
 
   <!-- Dashed Purple Arrow: CSV Data Store (Zone 1) -> Training Pipeline (Zone 2) -->
@@ -205,11 +205,11 @@
   <!-- Arrow: Training Pipeline -> MLflow -->
   <line x1="822" y1="271" x2="854" y2="271" stroke="#334155" stroke-width="2.4" marker-end="url(#arrow-dark)"/>
 
-  <!-- 6. MLflow Dark Card (With @candidate -> @production promotion lifecycle) -->
+  <!-- 6. MLflow Dark Card (With @testing -> @production promotion lifecycle) -->
   <g transform="translate(858, 182)">
     <rect x="0" y="0" width="260" height="218" rx="16" fill="url(#dark-grad)" filter="url(#card-shadow)"/>
     <text x="130" y="27" text-anchor="middle" fill="#ffffff" font-size="18" font-weight="800">MLflow v2</text>
-    <text x="130" y="44" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">In-Cluster Server (https://mlflow.localtest.me)</text>
+    <text x="130" y="44" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">Stock Server (https://mlflow.localtest.me)</text>
 
     <!-- Sub-card Left: Tracking (Blue) -->
     <rect x="16" y="56" width="108" height="56" rx="10" fill="url(#blue-grad)"/>
@@ -219,19 +219,19 @@
     <!-- Sub-card Right: Registry (Green) -->
     <rect x="136" y="56" width="108" height="56" rx="10" fill="url(#green-grad)"/>
     <text x="190" y="78" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="800">Registry</text>
-    <text x="190" y="96" text-anchor="middle" fill="#d1fae5" font-size="10.2" font-weight="600">Gated Aliases</text>
+    <text x="190" y="96" text-anchor="middle" fill="#d1fae5" font-size="10.2" font-weight="600">SemVer Tags</text>
 
-    <!-- Candidate -> Production Status Dots Bar -->
+    <!-- Testing -> Production Status Dots Bar -->
     <rect x="16" y="122" width="228" height="44" rx="8" fill="#334155" fill-opacity="0.75"/>
-    <circle cx="34" cy="144" r="6.5" fill="#f59e0b"/>
-    <text x="46" y="148" fill="#fde68a" font-size="10.8" font-weight="700">@candidate</text>
-    <text x="118" y="148" fill="#94a3b8" font-size="11" font-weight="800">──►</text>
+    <circle cx="38" cy="144" r="6.5" fill="#f59e0b"/>
+    <text x="50" y="148" fill="#fde68a" font-size="10.8" font-weight="700">@testing</text>
+    <text x="115" y="148" fill="#94a3b8" font-size="11" font-weight="800">──►</text>
     <circle cx="150" cy="144" r="6.5" fill="#10b981"/>
     <text x="162" y="148" fill="#6ee7b7" font-size="10.8" font-weight="700">@production</text>
 
     <!-- Bottom Artifact Pill -->
     <rect x="16" y="176" width="228" height="28" rx="6" fill="#334155"/>
-    <text x="130" y="194" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600" font-family="ui-monospace, monospace">model.onnx • model_metadata.json</text>
+    <text x="130" y="194" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600" font-family="ui-monospace, monospace">model.onnx • semver: v1.2.N</text>
   </g>
 
   <!-- Arrow: MLflow Exported ONNX -> Stage 3 Docker Hub Bake (Zone 1) -->
@@ -257,7 +257,7 @@
   <line x1="568" y1="564" x2="620" y2="564" stroke="#ea580c" stroke-width="2.5" marker-end="url(#arrow-argo)"/>
   <text x="594" y="553" text-anchor="middle" fill="#c2410c" font-size="10" font-weight="800">Git Sync</text>
 
-  <!-- 8. TESTING NAMESPACE CARD (Teal Card - Pre-Production 4-Gate Validator) -->
+  <!-- 8. TESTING NAMESPACE CARD (Teal Card - Pre-Production 5-Check Validator) -->
   <g transform="translate(874, 482)">
     <rect x="0" y="0" width="244" height="164" rx="16" fill="url(#teal-grad)" filter="url(#card-shadow)"/>
     <rect x="28" y="-11" width="188" height="20" rx="10" fill="#134e4a"/>
@@ -265,20 +265,20 @@
     <text x="122" y="32" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Testing Namespace Gate</text>
     <text x="122" y="49" text-anchor="middle" fill="#ccfbf1" font-size="10.5" font-weight="600" font-family="ui-monospace, monospace">https://mica-test.localtest.me</text>
     <rect x="14" y="60" width="216" height="90" rx="8" fill="#ffffff" fill-opacity="0.18"/>
-    <text x="122" y="78" text-anchor="middle" fill="#fde047" font-size="10.8" font-weight="800">validate_testing_env.py (4 Gates):</text>
-    <text x="122" y="95" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">1. /health &amp; /health/deep Canary</text>
-    <text x="122" y="111" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">2. 4 Donegal Golden Scenarios</text>
-    <text x="122" y="127" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">3. HTTP 400 Negative Contract Check</text>
-    <text x="122" y="143" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="600">4. Prometheus /metrics Verification</text>
+    <text x="122" y="78" text-anchor="middle" fill="#fde047" font-size="10.5" font-weight="800">validate_gate.py (5 Checks):</text>
+    <text x="122" y="95" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="600">1. /health &amp; /health/deep Canary</text>
+    <text x="122" y="111" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="600">2. 4 Donegal Golden Scenarios</text>
+    <text x="122" y="127" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="600">3. HTTP 400 Negative Contract Gate</text>
+    <text x="122" y="143" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="600">4-5. /metrics &amp; ONNX SHA-256 Gate</text>
   </g>
 
   <!-- Arrow: ArgoCD -> Testing Namespace -->
   <line x1="838" y1="564" x2="870" y2="564" stroke="#ea580c" stroke-width="2.4" marker-end="url(#arrow-argo)"/>
 
-  <!-- GREEN FEEDBACK ARROW: Testing Namespace Validation -> MLflow (@candidate -> @production) -->
+  <!-- GREEN FEEDBACK ARROW: Testing Namespace Validation -> MLflow (@testing -> @production) -->
   <line x1="996" y1="471" x2="996" y2="404" stroke="#059669" stroke-width="2.8" marker-end="url(#arrow-green)"/>
   <rect x="886" y="425" width="220" height="26" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5" filter="url(#zone-shadow)"/>
-  <text x="996" y="442" text-anchor="middle" fill="#065f46" font-size="10.5" font-weight="800">Promotes @candidate → @production</text>
+  <text x="996" y="442" text-anchor="middle" fill="#065f46" font-size="10.5" font-weight="800">Promotes @testing → @production</text>
 
   <!-- 9. Client UI & NGINX Ingress (Slate Card - Control-Plane Node) -->
   <g transform="translate(1162, 412)">
@@ -286,7 +286,7 @@
     <rect x="28" y="-11" width="178" height="20" rx="10" fill="#0f172a"/>
     <text x="117" y="3" text-anchor="middle" fill="#38bdf8" font-size="9.2" font-weight="800">KIND: CONTROL-PLANE NODE</text>
     <text x="117" y="31" text-anchor="middle" fill="#ffffff" font-size="15.5" font-weight="800">Client UI &amp; Ingress</text>
-    <text x="117" y="49" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">NGINX HTTPS (:443) • Tailwind UI</text>
+    <text x="117" y="49" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600">mkcert HTTPS (:443) • Web UI</text>
     <text x="117" y="66" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="ui-monospace, monospace">https://mica-prod.localtest.me</text>
   </g>
 
@@ -295,11 +295,11 @@
     <rect x="0" y="0" width="234" height="126" rx="16" fill="url(#red-grad)" filter="url(#card-shadow)"/>
     <rect x="20" y="-11" width="194" height="20" rx="10" fill="#7f1d1d"/>
     <text x="117" y="3" text-anchor="middle" fill="#fecaca" font-size="9.2" font-weight="800">KIND: production NAMESPACE (2 PODS)</text>
-    <text x="117" y="31" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">Flask + ONNX (Prod)</text>
+    <text x="117" y="31" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">src.inference.app</text>
     <text x="117" y="48" text-anchor="middle" fill="#fee2e2" font-size="10.5" font-weight="700">2 Anti-Affinity Pods (Workers 1 &amp; 2)</text>
     <rect x="14" y="58" width="206" height="54" rx="8" fill="#ffffff" fill-opacity="0.18"/>
     <text x="117" y="76" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace">POST /predict • GET /metrics</text>
-    <text x="117" y="92" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">GET /health/deep (Canary)</text>
+    <text x="117" y="92" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">GET /health/deep • /monitor</text>
     <text x="117" y="106" text-anchor="middle" fill="#fee2e2" font-size="9.5" font-weight="600">Unlocked Only After Testing Gate</text>
   </g>
 
@@ -315,14 +315,14 @@
   <g transform="translate(1330, 166)">
     <rect x="0" y="0" width="246" height="162" rx="16" fill="url(#pink-grad)" filter="url(#card-shadow)"/>
     <rect x="43" y="-11" width="160" height="20" rx="10" fill="#831843"/>
-    <text x="123" y="3" text-anchor="middle" fill="#fce7f3" font-size="9.2" font-weight="800">KIND RUNNER POD (STAGE 4)</text>
-    <text x="123" y="32" text-anchor="middle" fill="#ffffff" font-size="17.5" font-weight="800">Evidently AI</text>
-    <text x="123" y="49" text-anchor="middle" fill="#fce7f3" font-size="11.5" font-weight="600">ML &amp; Drift Monitoring</text>
+    <text x="123" y="3" text-anchor="middle" fill="#fce7f3" font-size="9.2" font-weight="800">STAGE 4 DRIFT &amp; OBSERVABILITY</text>
+    <text x="123" y="32" text-anchor="middle" fill="#ffffff" font-size="17" font-weight="800">Evidently &amp; KS Drift</text>
+    <text x="123" y="49" text-anchor="middle" fill="#fce7f3" font-size="11" font-weight="600">drift_cli.py • simulator.py</text>
 
     <rect x="16" y="60" width="214" height="86" rx="10" fill="#ffffff" fill-opacity="0.18"/>
     <text x="123" y="80" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Feature Data Drift (&gt;= 30%)</text>
-    <text x="123" y="99" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Prometheus Telemetry (/metrics)</text>
-    <text x="123" y="118" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Canary Latency &amp; Health</text>
+    <text x="123" y="99" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Prometheus &amp; Grafana (:443)</text>
+    <text x="123" y="118" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">Live /monitor Simulator UI</text>
     <text x="123" y="136" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">artifacts/drift_report.html</text>
   </g>
 
@@ -371,17 +371,17 @@
     <rect x="27" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
     <text x="77" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.5" font-weight="800">CLOUD RUNNER</text>
     <text x="77" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">1-Ingest-Clean</text>
-    <text x="77" y="47" text-anchor="middle" fill="#cffafe" font-size="10" font-weight="600">Pandera &amp; Pytest (9/9)</text>
+    <text x="77" y="47" text-anchor="middle" fill="#cffafe" font-size="10" font-weight="600">Pandera &amp; Pytest (4/4)</text>
   </g>
   <line x1="468" y1="768" x2="484" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
-  <!-- Step 3: WF2 Train (@candidate) -->
+  <!-- Step 3: WF2 Train (@testing) -->
   <g transform="translate(484, 736)">
     <rect x="0" y="0" width="158" height="64" rx="10" fill="url(#orange-grad)" filter="url(#card-shadow)"/>
     <rect x="24" y="-9" width="110" height="17" rx="8" fill="#78350f"/>
     <text x="79" y="3" text-anchor="middle" fill="#fef3c7" font-size="8.5" font-weight="800">KIND RUNNER POD</text>
     <text x="79" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">2-Train Model</text>
-    <text x="79" y="47" text-anchor="middle" fill="#fef3c7" font-size="10" font-weight="700">MLflow @candidate</text>
+    <text x="79" y="47" text-anchor="middle" fill="#fef3c7" font-size="10" font-weight="700">MLflow @testing</text>
   </g>
   <line x1="642" y1="768" x2="658" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
@@ -391,7 +391,7 @@
     <rect x="25" y="-9" width="100" height="17" rx="8" fill="#1e3a8a"/>
     <text x="75" y="3" text-anchor="middle" fill="#dbeafe" font-size="8.5" font-weight="800">STAGE 3A (CD)</text>
     <text x="75" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">3A-Docker Bake</text>
-    <text x="75" y="47" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="600">Bake model.onnx</text>
+    <text x="75" y="47" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="600">v1.2.N-gSHA Push</text>
   </g>
   <line x1="808" y1="768" x2="824" y2="768" stroke="#0284c7" stroke-width="2.2"/>
 
@@ -409,7 +409,7 @@
   <g transform="translate(998, 736)">
     <rect x="0" y="0" width="176" height="64" rx="10" fill="url(#green-grad)" filter="url(#card-shadow)"/>
     <rect x="23" y="-9" width="130" height="17" rx="8" fill="#064e3b"/>
-    <text x="88" y="3" text-anchor="middle" fill="#fde047" font-size="8.5" font-weight="800">4-GATE MLFLOW PROMOTE</text>
+    <text x="88" y="3" text-anchor="middle" fill="#fde047" font-size="8.5" font-weight="800">5-CHECK MLFLOW PROMOTE</text>
     <text x="88" y="29" text-anchor="middle" fill="#ffffff" font-size="12.8" font-weight="800">3C-Validate Testing</text>
     <text x="88" y="47" text-anchor="middle" fill="#d1fae5" font-size="10" font-weight="700">Promotes → @production</text>
   </g>
@@ -444,7 +444,7 @@
   <!-- FOOTER STACK TEXT & COLOR LAYER LEGEND PILLS                          -->
   <!-- ===================================================================== -->
   <text x="810" y="852" text-anchor="middle" fill="#64748b" font-size="14" font-weight="600">
-    .env Portability  |  Pandera  |  scikit-learn  |  MLflow v2 (@candidate → @production)  |  ONNX Runtime  |  Flask  |  Evidently AI  |  Docker  |  Kustomize (testing &amp; production)  |  ArgoCD  |  3-Node KinD
+    .env Portability  |  Pandera  |  scikit-learn  |  MLflow v2 (@testing → @production)  |  ONNX Runtime  |  Flask  |  Evidently + Prometheus  |  Docker  |  Kustomize (testing &amp; production)  |  ArgoCD  |  3-Node KinD
   </text>
 
   <!-- 5 Bottom Layer Pills -->

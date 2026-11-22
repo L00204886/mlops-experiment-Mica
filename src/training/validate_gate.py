@@ -1,4 +1,4 @@
-"""Stage 3C: Pre-Production `testing` Namespace Gate & MLflow Promotion (`src/validate_testing_env.py`).
+"""Stage 3C: Pre-Production `testing` Namespace Gate & MLflow Promotion (`src/training/validate_gate.py`).
 
 Pipeline Role:
 - Validates the candidate Model-Baked ONNX container deployed in the Kubernetes
@@ -195,7 +195,7 @@ def promote_model_in_mlflow(
     metadata_path: Path = DEFAULT_METADATA_PATH,
     report_path: Path = DEFAULT_REPORT_PATH,
 ) -> dict[str, Any]:
-    """Log testing namespace validation metrics/report to MLflow and promote @candidate -> @production."""
+    """Log testing namespace validation metrics/report to MLflow and promote @testing -> @production."""
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
     mlflow.set_tracking_uri(tracking_uri)
     client = MlflowClient(tracking_uri=tracking_uri)
@@ -263,7 +263,7 @@ def promote_model_in_mlflow(
             if report_path.exists():
                 mlflow.log_artifact(str(report_path), artifact_path="validation")
 
-    # Resolve model version in MLflow Model Registry and promote aliases to @production & @champion
+    # Resolve model version in MLflow Model Registry and promote alias @testing -> @production
     try:
         versions = client.search_model_versions(f"name='{model_name}'")
         if versions and not model_version:
@@ -281,9 +281,6 @@ def promote_model_in_mlflow(
             unified_semver = f"{major_minor}.{model_version}"
             for legacy_alias in (
                 "testing",
-                "candidate",
-                "staging",
-                "champion",
                 "previous_production",
                 f"v{unified_semver.replace('.', '_')}",
                 f"v{unified_semver.replace('.', '-')}",
@@ -295,7 +292,7 @@ def promote_model_in_mlflow(
 
             client.set_registered_model_alias(model_name, "production", str(model_version))
     except Exception as exc:
-        print(f"[validate_testing_env] Note: MLflow Registry alias promotion skipped ({exc})")
+        print(f"[validate_gate] Note: MLflow Registry alias promotion skipped ({exc})")
 
     return {
         "tracking_uri": tracking_uri,
@@ -317,14 +314,14 @@ def run_testing_validation(
     report_path: Path = DEFAULT_REPORT_PATH,
     promote_mlflow: bool = True,
 ) -> dict[str, Any]:
-    """Execute all 4 testing environment validation checks and promote in MLflow on success."""
+    """Execute all 5 testing environment validation checks and promote in MLflow on success."""
     start_time = time.perf_counter()
     req_fn, target_label = resolve_testing_requester(
         target_url=target_url,
         host_header=host_header,
         model_path=model_path,
     )
-    print(f"[validate_testing_env] Running 4-Gate Testing Validation against: {target_label}")
+    print(f"[validate_gate] Running 5-Check Testing Validation against: {target_label}")
 
     # -------------------------------------------------------------------------
     # Check 1: Liveness (/health) & Deep Canary Readiness (/health/deep)
@@ -481,7 +478,7 @@ def run_testing_validation(
         )
 
     print(
-        f"[validate_testing_env] ALL 4 TESTING VALIDATION CHECKS PASSED in {total_duration_ms} ms. "
+        f"[validate_gate] ALL 5 TESTING VALIDATION CHECKS PASSED in {total_duration_ms} ms. "
         f"Model unlocked for PRODUCTION promotion!"
     )
     return validation_report

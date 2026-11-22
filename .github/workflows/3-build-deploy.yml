@@ -70,7 +70,7 @@ jobs:
       - name: Stage 3B - Deploy Candidate Build to Testing Namespace
         run: make deploy-testing
 
-      - name: Stage 3C - Execute 4-Gate Testing Validation & Promote MLflow (@testing -> @production)
+      - name: Stage 3C - Execute 5-Check Testing Validation & Promote MLflow (@testing -> @production)
         run: make validate-testing
 
       - name: Upload Testing Namespace Validation Report

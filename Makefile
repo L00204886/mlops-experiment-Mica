@@ -93,7 +93,7 @@ docker-build-push: ## Stage 3A: Build Model-Baked ONNX Docker image and push v1.
 deploy-testing: ## Stage 3B: Update k8s/overlays/testing image tag & deploy candidate build to 'testing' namespace
 	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh deploy-testing
 
-validate-testing: ## Stage 3C: Run 4-gate validation against 'testing' namespace, log to MLflow & promote -> @production
+validate-testing: ## Stage 3C: Run 5-check validation against 'testing' namespace, log to MLflow & promote -> @production
 	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh validate-testing
 
 promote-production: ## Stage 3D: Promote validated build to 'production' Kustomize overlay & commit [skip ci] to main

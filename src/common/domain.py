@@ -61,7 +61,7 @@ CANARY_PAYLOAD: dict[str, float] = {
     "crack_severity": 8.0,
 }
 
-# Historical Donegal property archetypes enforced by Stage 3C (`validate_testing_env.py`)
+# Historical Donegal property archetypes enforced by Stage 3C (`src/training/validate_gate.py`)
 # before any candidate container is promoted from `testing` to `production`.
 VALIDATION_SCENARIOS: list[dict[str, Any]] = [
     {

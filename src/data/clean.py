@@ -1,4 +1,4 @@
-"""Stage 1B: Data Cleaning, Target-Leakage Removal & Pandera Validation (`src/clean_preprocess.py`).
+"""Stage 1B: Data Cleaning, Target-Leakage Removal & Pandera Validation (`src/data/clean.py`).
 
 Pipeline Role:
 - Consumes dirty raw survey records (`data/raw/mica_houses.csv`) from Stage 1A.
@@ -96,7 +96,7 @@ def run_cleaning_pipeline(
     """Execute Stage 1B end-to-end: read raw CSV -> clean & validate -> write processed CSV."""
     if not raw_path.exists():
         raise FileNotFoundError(
-            f"Raw dataset not found at {raw_path}. Run src/generate_data.py first."
+            f"Raw dataset not found at {raw_path}. Run src/data/generate.py first."
         )
 
     raw_df = pd.read_csv(raw_path)
@@ -106,9 +106,9 @@ def run_cleaning_pipeline(
     cleaned_df.to_csv(clean_path, index=False)
 
     dataset_sha = compute_dataset_sha256(cleaned_df)
-    print(f"[clean_preprocess] Cleaned {len(raw_df)} raw rows -> {len(cleaned_df)} validated rows.")
-    print(f"[clean_preprocess] Saved processed dataset to {clean_path}")
-    print(f"[clean_preprocess] Dataset SHA-256 lineage hash: {dataset_sha}")
+    print(f"[data.clean] Cleaned {len(raw_df)} raw rows -> {len(cleaned_df)} validated rows.")
+    print(f"[data.clean] Saved processed dataset to {clean_path}")
+    print(f"[data.clean] Dataset SHA-256 lineage hash: {dataset_sha}")
     return cleaned_df, dataset_sha
 
 

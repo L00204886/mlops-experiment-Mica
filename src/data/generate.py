@@ -1,11 +1,11 @@
-"""Stage 1A: Synthetic Donegal Mica Housing Dataset Generator (`src/generate_data.py`).
+"""Stage 1A: Synthetic Donegal Mica Housing Dataset Generator (`src/data/generate.py`).
 
 Pipeline Role:
 - Synthesizes realistic Donegal property records across the 1970-2024 construction
   timeline (modelling the 1998-2008 defective block boom peaking around ~2004).
 - Includes an unobservable `latent_exposure` variable (representing laboratory core
   mica mineralogy) to generate realistic ground-truth `mica_risk_score` targets;
-  Stage 1B (`clean_preprocess.py`) must strip `latent_exposure` to prevent leakage.
+  Stage 1B (`src/data/clean.py`) must strip `latent_exposure` to prevent leakage.
 - Deliberately injects missing values (`NaN`), invalid sensor readings (`-1.0`),
   and duplicate `house_id` rows so Stage 1B's data-cleaning pipeline is exercised.
 """
@@ -99,7 +99,7 @@ def generate_mica_dataset(
 
     # Unobservable laboratory mineralogical mica content (0-1).
     # NOTE: Kept in raw CSV to simulate a real upstream export, then explicitly dropped
-    # in `clean_preprocess.py` so the model never trains on target-leaking features.
+    # in `src/data/clean.py` so the model never trains on target-leaking features.
     latent_exposure = np.clip(
         0.48 * era_factor
         + 0.32 * supplier_risk
@@ -189,7 +189,7 @@ def main() -> None:
     df.to_csv(args.output, index=False)
 
     print(
-        f"[generate_data] Wrote {len(df)} total rows "
+        f"[data.generate] Wrote {len(df)} total rows "
         f"({df['house_id'].nunique()} unique houses, "
         f"{df['rainfall_index'].isna().sum()} missing rainfall_index, "
         f"{(df['crack_severity'] < 0).sum()} negative crack_severity) "

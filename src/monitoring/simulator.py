@@ -700,7 +700,7 @@ def create_simulator_controller(
             app.config["PIPELINE_STATE"] = {
                 "state": "RUNNING",
                 "step": 3,
-                "label": f"Step 3/4 — 4-Gate Validation PASSED on 'testing' ({val_res['candidate_version']}, Canary {val_res['canary_score']})",
+                "label": f"Step 3/4 — 5-Check Validation PASSED on 'testing' ({val_res['candidate_version']}, Canary {val_res['canary_score']})",
                 "last_completed_utc": None,
             }
             return {"stage": "validate_testing", "validation": val_res, "mlflow_registry": fetch_mlflow_registry_state()}
@@ -729,7 +729,7 @@ def create_simulator_controller(
             }
             msg = (
                 f"MLflow {promoted_v} Registered as @testing -> "
-                f"4-Gate 'testing' Validation PASSED (Canary {val_res.get('canary_score', 8.61)} HIGH) -> "
+                f"5-Check 'testing' Validation PASSED (Canary {val_res.get('canary_score', 8.61)} HIGH) -> "
                 f"Promoted to @production + ArgoCD GitOps Synced ({prod_commit}) + Docker Hub Build Dispatched -> "
                 f"Baseline Adapted ({int(round(effective_pre_drift*100))}% -> 0% STABLE)."
             )
