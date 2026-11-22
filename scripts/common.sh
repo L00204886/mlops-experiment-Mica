@@ -82,12 +82,6 @@ load_project_env() {
   if [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
     export IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
   fi
-
-  if [[ -f "certs/rootCA.pem" ]]; then
-    export SSL_CERT_FILE="${PWD}/certs/rootCA.pem"
-    export REQUESTS_CA_BUNDLE="${PWD}/certs/rootCA.pem"
-    export CURL_CA_BUNDLE="${PWD}/certs/rootCA.pem"
-  fi
 }
 
 resolve_python() {

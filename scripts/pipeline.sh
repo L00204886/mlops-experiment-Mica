@@ -62,8 +62,10 @@ run_train() {
   fi
 
   tracking_uri=$(resolve_mlflow_uri)
+  local ca_env=""
+  [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
   echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2})..."
-  MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/train.py \
+  REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/train.py \
     --input "${CLEAN_CSV}" \
     --onnx-out "${ONNX_OUT}" \
     --reference-out "${REFERENCE_OUT}" \
@@ -140,11 +142,12 @@ run_deploy_testing() {
 
 run_validate_testing() {
   ensure_venv_if_needed
-  local py tracking_uri
+  local py tracking_uri ca_env=""
   py=$(resolve_python)
   tracking_uri=$(resolve_mlflow_uri)
+  [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
   echo "[pipeline:validate-testing] Running 4-Gate Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
-  MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/validate_testing_env.py \
+  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/validate_testing_env.py \
     --model-path "${ONNX_OUT}" \
     --metadata-path "${METADATA_OUT}" \
     --report-out "${VALIDATION_REPORT_OUT}"
