@@ -131,11 +131,18 @@ deploy_cluster() {
     fi
   fi
 
-  KUSTOMIZE_TAG=$(grep -E 'newTag:' k8s/overlays/kind/kustomization.yaml | head -n 1 | awk '{print $2}' | tr -d '"' || true)
-  if [[ -n "${KUSTOMIZE_TAG}" ]] && [[ "${KUSTOMIZE_TAG}" != "${IMAGE_TAG}" ]]; then
-    docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${KUSTOMIZE_TAG}"
-    kind load docker-image "${IMAGE_NAME}:${KUSTOMIZE_TAG}" --name "${CLUSTER_NAME}"
-  fi
+  for kfile in \
+    k8s/overlays/testing/kustomization.yaml \
+    k8s/overlays/production/kustomization.yaml \
+    k8s/overlays/kind/kustomization.yaml; do
+    if [[ -f "${kfile}" ]]; then
+      KUSTOMIZE_TAG=$(grep -E 'newTag:' "${kfile}" | head -n 1 | awk '{print $2}' | tr -d '"' || true)
+      if [[ -n "${KUSTOMIZE_TAG}" ]] && [[ "${KUSTOMIZE_TAG}" != "${IMAGE_TAG}" ]]; then
+        docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${KUSTOMIZE_TAG}"
+        kind load docker-image "${IMAGE_NAME}:${KUSTOMIZE_TAG}" --name "${CLUSTER_NAME}"
+      fi
+    fi
+  done
 
   kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
   if [[ "${IMAGE_TAG}" != "latest" ]]; then
@@ -150,9 +157,10 @@ deploy_cluster() {
   kubectl delete service donegal-mica-api -n default --ignore-not-found >/dev/null 2>&1 || true
   kubectl delete ingress donegal-mica-api-ingress -n default --ignore-not-found >/dev/null 2>&1 || true
 
-  echo "[kind_cluster] Creating '${TESTING_NAMESPACE}' and '${PRODUCTION_NAMESPACE}' namespaces..."
-  kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  echo "[kind_cluster] Creating 'mlops-infra', 'argocd', '${TESTING_NAMESPACE}', and '${PRODUCTION_NAMESPACE}' namespaces..."
+  for ns in mlops-infra argocd "${TESTING_NAMESPACE}" "${PRODUCTION_NAMESPACE}"; do
+    kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  done
 
   echo "[kind_cluster] Applying Kustomize infrastructure (standalone MLflow --serve-artifacts) and testing overlay..."
   kubectl apply -k k8s/infra
