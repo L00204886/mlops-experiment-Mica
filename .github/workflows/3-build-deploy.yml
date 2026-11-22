@@ -48,6 +48,7 @@ jobs:
 
       - name: Stage 3A - Build & Push Model-Baked Container
         env:
+          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
           IMAGE_TAG: ${{ github.sha }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -55,5 +56,6 @@ jobs:
 
       - name: Stage 3B - Update Kustomize Tag & Commit GitOps Promotion
         env:
+          IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
           IMAGE_TAG: ${{ github.sha }}
         run: make gitops-promote

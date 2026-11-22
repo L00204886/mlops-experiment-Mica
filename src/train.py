@@ -46,8 +46,8 @@ DEFAULT_CLEAN_PATH = Path("data/processed/clean_mica.csv")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
 
-EXPERIMENT_NAME = "donegal-mica-risk-prediction"
-REGISTERED_MODEL_NAME = "donegal-mica-rf-onnx"
+EXPERIMENT_NAME = os.environ.get("MLFLOW_EXPERIMENT_NAME", "donegal-mica-risk-prediction")
+REGISTERED_MODEL_NAME = os.environ.get("MLFLOW_MODEL_NAME", "donegal-mica-rf-onnx")
 
 FEATURE_COLUMNS = [
     "year_built",
@@ -58,7 +58,7 @@ FEATURE_COLUMNS = [
     "crack_severity",
 ]
 TARGET_COLUMN = "mica_risk_score"
-MIN_R2_QUALITY_GATE = 0.80
+MIN_R2_QUALITY_GATE = float(os.environ.get("MIN_R2", "0.80"))
 
 PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {
     "contract_engine": "pandera.pandas.DataFrameSchema",

@@ -11,6 +11,26 @@
 
 set -euo pipefail
 
+# Load defaults from .env.example and local overrides from .env (preserving caller env vars)
+if [[ -f ".env.example" ]]; then
+  while IFS='=' read -r key val; do
+    [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
+    key="$(echo "${key}" | xargs)"
+    if [[ -z "${!key+x}" ]]; then
+      export "${key}=${val}"
+    fi
+  done < ".env.example"
+fi
+if [[ -f ".env" ]]; then
+  while IFS='=' read -r key val; do
+    [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
+    key="$(echo "${key}" | xargs)"
+    if [[ -z "${!key+x}" || -z "${!key}" ]]; then
+      export "${key}=${val}"
+    fi
+  done < ".env"
+fi
+
 ACTION="${1:-help}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 CLEAN_CSV="${CLEAN_CSV:-data/processed/clean_mica.csv}"
@@ -18,9 +38,21 @@ RAW_CSV="${RAW_CSV:-data/raw/mica_houses.csv}"
 ONNX_OUT="${ONNX_OUT:-artifacts/model.onnx}"
 REFERENCE_OUT="${REFERENCE_OUT:-artifacts/reference_data.csv}"
 REPORT_HTML="${REPORT_HTML:-artifacts/drift_report.html}"
+DATA_ROWS="${DATA_ROWS:-500}"
+RANDOM_SEED="${RANDOM_SEED:-42}"
 MIN_R2="${MIN_R2:-0.80}"
-IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
+DRIFT_THRESHOLD="${DRIFT_THRESHOLD:-0.30}"
+GITHUB_USER="${GITHUB_USER:-L00204886}"
+REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
+GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
+GIT_BRANCH="${GIT_BRANCH:-main}"
+DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-l00204886}"
+IMAGE_REPO="${IMAGE_REPO:-donegal-mica-api}"
+DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')"
+IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
+MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
+INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
 
 resolve_python() {
   if [[ -x ".venv/bin/python" ]]; then
@@ -61,8 +93,8 @@ resolve_mlflow_uri() {
     echo "${MLFLOW_TRACKING_URI}"
   elif curl -fsS --max-time 2 http://mlflow-tracking.mlops-infra.svc.cluster.local:5000/health >/dev/null 2>&1; then
     echo "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
-  elif curl -fsS --max-time 2 http://mlflow.localtest.me:8080/health >/dev/null 2>&1; then
-    echo "http://mlflow.localtest.me:8080"
+  elif curl -fsS --max-time 2 "http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}/health" >/dev/null 2>&1; then
+    echo "http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}"
   else
     echo "./mlruns"
   fi
@@ -75,7 +107,7 @@ run_train() {
 
   if [[ ! -f "${CLEAN_CSV}" ]]; then
     echo "[pipeline:train] Cleaned dataset not found at ${CLEAN_CSV}. Generating and cleaning raw dataset..."
-    "${py}" src/generate_data.py --output "${RAW_CSV}" --rows 500 --seed 42
+    "${py}" src/generate_data.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}"
     "${py}" src/clean_preprocess.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
   fi
 
@@ -127,9 +159,10 @@ run_gitops_promote() {
 
   for kfile in k8s/base/kustomization.yaml k8s/overlays/kind/kustomization.yaml; do
     if [[ -f "${kfile}" ]]; then
-      sed -i.bak "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" "${kfile}"
+      sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" "${kfile}"
+      sed -i.bak -E "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" "${kfile}"
       rm -f "${kfile}.bak"
-      echo "[pipeline:gitops] Updated ${kfile} -> newTag: \"${IMAGE_TAG}\""
+      echo "[pipeline:gitops] Updated ${kfile} -> newName: ${IMAGE_NAME}, newTag: \"${IMAGE_TAG}\""
     fi
   done
 
@@ -166,12 +199,13 @@ run_drift_retrain() {
     sim_flag="--simulate-drift"
   fi
 
-  echo "[pipeline:drift] Running Evidently drift detection (SIMULATE_DRIFT=${simulate_drift})..."
+  echo "[pipeline:drift] Running Evidently drift detection (SIMULATE_DRIFT=${simulate_drift}, threshold=${DRIFT_THRESHOLD})..."
   local summary_json
   summary_json=$(
     "${py}" src/drift_monitor.py \
       --reference-csv "${REFERENCE_OUT}" \
       --report-html "${REPORT_HTML}" \
+      --threshold "${DRIFT_THRESHOLD}" \
       ${sim_flag} \
       --no-exit-code
   )

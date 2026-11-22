@@ -18,11 +18,40 @@
 
 set -euo pipefail
 
+# Load defaults from .env.example and local overrides from .env (preserving caller env vars)
+if [[ -f ".env.example" ]]; then
+  while IFS='=' read -r key val; do
+    [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
+    key="$(echo "${key}" | xargs)"
+    if [[ -z "${!key+x}" ]]; then
+      export "${key}=${val}"
+    fi
+  done < ".env.example"
+fi
+if [[ -f ".env" ]]; then
+  while IFS='=' read -r key val; do
+    [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
+    key="$(echo "${key}" | xargs)"
+    if [[ -z "${!key+x}" || -z "${!key}" ]]; then
+      export "${key}=${val}"
+    fi
+  done < ".env"
+fi
+
 ACTION="${1:-help}"
-CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
-IMAGE_NAME="${IMAGE_NAME:-l00204886/donegal-mica-api}"
+GITHUB_USER="${GITHUB_USER:-L00204886}"
+REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
+GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
+GIT_BRANCH="${GIT_BRANCH:-main}"
+DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-l00204886}"
+IMAGE_REPO="${IMAGE_REPO:-donegal-mica-api}"
+DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')"
+IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse HEAD 2>/dev/null || echo latest)}"
-GITHUB_REPO="${GITHUB_REPO:-L00204886/mlops-experiment-Mica}"
+CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
+INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
+MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
+ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
 INSTALL_ARGOCD="${INSTALL_ARGOCD:-true}"
 INSTALL_RUNNER="${INSTALL_RUNNER:-true}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
@@ -55,6 +84,11 @@ register_in_cluster_runner() {
 }
 
 deploy_cluster() {
+  # Ensure manifests match active .env settings before applying
+  if [[ -f "scripts/configure_env.sh" ]]; then
+    bash scripts/configure_env.sh configure >/dev/null
+  fi
+
   # Ensure a 3-node (1 control-plane + 2 workers) KinD cluster exists
   if kind get clusters | grep -qx "${CLUSTER_NAME}"; then
     NODE_COUNT=$(kind get nodes --name "${CLUSTER_NAME}" 2>/dev/null | wc -l | tr -d ' ')
@@ -133,14 +167,14 @@ deploy_cluster() {
 
   echo "[kind_cluster] Waiting for NGINX Ingress route to pass /health/deep canary check..."
   for i in {1..15}; do
-    if curl -fsS http://localhost:8080/health/deep >/dev/null 2>&1; then
+    if curl -fsS "http://localhost:${INGRESS_HTTP_PORT}/health/deep" >/dev/null 2>&1; then
       break
     fi
     sleep 2
   done
 
-  echo "[kind_cluster] Logging current model run directly into in-cluster MLflow (http://mlflow.localtest.me:8080)..."
-  MLFLOW_TRACKING_URI="http://mlflow.localtest.me:8080" PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh train || true
+  echo "[kind_cluster] Logging current model run directly into in-cluster MLflow (http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT})..."
+  MLFLOW_TRACKING_URI="http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}" PYTHON_BIN="${PYTHON_BIN}" bash scripts/pipeline.sh train || true
 }
 
 stop_cluster() {

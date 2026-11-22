@@ -269,12 +269,25 @@ def test_kustomize_manifests_and_scripts_exist() -> None:
     assert (repo_root / "Makefile").exists()
 
     expected_scripts = [
+        "scripts/configure_env.sh",
         "scripts/pipeline.sh",
         "scripts/kind_cluster.sh",
         "scripts/k8s_status.sh",
     ]
     for rel_script in expected_scripts:
         assert (repo_root / rel_script).exists(), f"Missing script {rel_script}"
+
+    assert (repo_root / ".env.example").exists(), "Missing .env.example template"
+    env_example_text = (repo_root / ".env.example").read_text(encoding="utf-8")
+    for required_var in (
+        "GITHUB_USER=",
+        "REPO_NAME=",
+        "DOCKERHUB_USERNAME=",
+        "DOCKERHUB_TOKEN=",
+        "IMAGE_NAME=",
+        "CLUSTER_NAME=",
+    ):
+        assert required_var in env_example_text, f"Missing {required_var} in .env.example"
 
     expected_kustomize = [
         "k8s/base/kustomization.yaml",

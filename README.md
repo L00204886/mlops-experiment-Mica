@@ -40,8 +40,10 @@ flowchart LR
 │   ├── 2-train-register.yml     # Stage 2 CT/CI (In-Cluster KinD Runner or fallback): `make train` -> live MLflow
 │   ├── 3-build-deploy.yml       # Stage 3 CD (ubuntu-latest): `make docker-build-push` & `make gitops-promote`
 │   └── 4-drift-retrain.yml      # Stage 4 CM/CT (In-Cluster KinD Runner or fallback): `make drift-retrain`
-├── Makefile                     # Unified entrypoint for local dev, KinD lifecycle, and GitHub Actions
+├── .env.example                 # Portable environment template (GitHub, Docker Hub, KinD, MLflow)
+├── Makefile                     # Unified entrypoint (auto-loads .env / .env.example)
 ├── scripts/
+│   ├── configure_env.sh         # Initializes .env, validates settings, syncs K8s YAMLs & GitHub Secrets
 │   ├── pipeline.sh              # Consolidated MLOps pipeline executor (train, ensure-artifacts, docker, gitops, drift)
 │   ├── kind_cluster.sh          # 3-Node KinD lifecycle manager (bootstrap, start, stop, restart, delete, runner)
 │   └── k8s_status.sh            # Live Kubernetes node/pod/ingress status + URLs & credentials inspector
@@ -85,7 +87,23 @@ flowchart LR
 
 ---
 
-## 3. Quickstart: Local Execution & Testing (via `Makefile`)
+## 3. Portable `.env` Configuration & Quickstart (via `Makefile`)
+
+All project identity, GitHub repository, Docker Hub registry, KinD cluster name, Ingress hostnames, and MLOps thresholds are centralized in **`.env`** (initialized from [`.env.example`](.env.example)). To move this platform to another GitHub account, Docker Hub namespace, or reuse it for a new project:
+
+```bash
+# 1. Create local .env from .env.example (git-ignored so tokens stay private)
+make env-init
+
+# 2. Edit .env (GITHUB_USER, REPO_NAME, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, IMAGE_NAME, CLUSTER_NAME)
+#    Then synchronize all Kubernetes, Kustomize, KinD, and ArgoCD YAML manifests with one command:
+make configure
+
+# 3. (Optional) Push your .env variables and Docker Hub secrets directly to GitHub Actions via gh CLI:
+make github-secrets
+```
+
+### Run the MLOps Pipeline Locally
 
 All pipeline actions are exposed as single `make` targets (and every GitHub Actions workflow invokes these exact `make` targets):
 

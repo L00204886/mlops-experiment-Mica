@@ -6,7 +6,30 @@
 
 set -euo pipefail
 
+# Load defaults from .env.example and local overrides from .env
+if [[ -f ".env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source ".env.example"
+  set +a
+fi
+if [[ -f ".env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source ".env"
+  set +a
+fi
+
 MODE="${1:-all}"
+GITHUB_USER="${GITHUB_USER:-L00204886}"
+REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
+GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
+INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-8080}"
+INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-8443}"
+APP_HOST="${APP_HOST:-mica.localtest.me}"
+MLFLOW_HOST="${MLFLOW_HOST:-mlflow.localtest.me}"
+ARGOCD_HOST="${ARGOCD_HOST:-argocd.localtest.me}"
+RUNNER_LABELS="${RUNNER_LABELS:-kind-cluster,mlops-kind}"
 
 print_header() {
   echo ""
@@ -38,10 +61,10 @@ print_cluster_status() {
   fi
 
   print_header "6. LIVE CANARY HEALTH PROBE VIA NGINX INGRESS (GET /health/deep)"
-  if HEALTH_JSON=$(curl -fsS http://localhost:8080/health/deep 2>/dev/null); then
+  if HEALTH_JSON=$(curl -fsS "http://localhost:${INGRESS_HTTP_PORT}/health/deep" 2>/dev/null); then
     echo "${HEALTH_JSON}"
   else
-    echo "WARNING: http://localhost:8080/health/deep did not respond."
+    echo "WARNING: http://localhost:${INGRESS_HTTP_PORT}/health/deep did not respond."
   fi
 }
 
@@ -58,32 +81,32 @@ print_urls_and_credentials() {
   print_header "SERVICE URLS & CREDENTIALS SUMMARY (ALL EXPOSED VIA NGINX INGRESS)"
   cat <<EOF
   [1] Donegal Mica Structural Risk Flask App & UI (via NGINX Ingress)
-      - Dashboard UI (Localhost):    http://localhost:8080
-      - Dashboard UI (Ingress Host): http://mica.localtest.me:8080
-      - Prediction Endpoint (POST):  http://mica.localtest.me:8080/predict
-      - Basic Liveness Probe:        http://mica.localtest.me:8080/health
-      - Deep Canary Health Probe:    http://mica.localtest.me:8080/health/deep
-      - Prometheus Metrics:          http://mica.localtest.me:8080/metrics
+      - Dashboard UI (Localhost):    http://localhost:${INGRESS_HTTP_PORT}
+      - Dashboard UI (Ingress Host): http://${APP_HOST}:${INGRESS_HTTP_PORT}
+      - Prediction Endpoint (POST):  http://${APP_HOST}:${INGRESS_HTTP_PORT}/predict
+      - Basic Liveness Probe:        http://${APP_HOST}:${INGRESS_HTTP_PORT}/health
+      - Deep Canary Health Probe:    http://${APP_HOST}:${INGRESS_HTTP_PORT}/health/deep
+      - Prometheus Metrics:          http://${APP_HOST}:${INGRESS_HTTP_PORT}/metrics
       - Authentication:              None required (Public Assessment UI & API)
 
   [2] ArgoCD GitOps Dashboard & API (via NGINX Ingress)
-      - Web UI URL (HTTP Ingress):   http://argocd.localtest.me:8080
-      - Web UI URL (HTTPS Ingress):  https://argocd.localtest.me:8443
+      - Web UI URL (HTTP Ingress):   http://${ARGOCD_HOST}:${INGRESS_HTTP_PORT}
+      - Web UI URL (HTTPS Ingress):  https://${ARGOCD_HOST}:${INGRESS_HTTPS_PORT}
       - Username:                    admin
       - Password:                    ${ARGOCD_PASSWORD}
-      - Watched Git Repo:            https://github.com/L00204886/mlops-experiment-Mica.git
+      - Watched Git Repo:            https://github.com/${GITHUB_REPO}.git
       - Watched Kustomize Path:      k8s/overlays/kind
 
   [3] Standalone MLflow Experiment Tracking & Artifact Registry (via NGINX Ingress)
-      - MLflow Tracking UI (HTTP):   http://mlflow.localtest.me:8080
-      - MLflow Tracking UI (HTTPS):  https://mlflow.localtest.me:8443
+      - MLflow Tracking UI (HTTP):   http://${MLFLOW_HOST}:${INGRESS_HTTP_PORT}
+      - MLflow Tracking UI (HTTPS):  https://${MLFLOW_HOST}:${INGRESS_HTTPS_PORT}
       - In-Cluster Tracking URI:     http://mlflow-tracking.mlops-infra.svc.cluster.local:5000
       - Storage Architecture:        SQLite Metadata + HTTP Artifact Proxy (--serve-artifacts on PVC)
       - Authentication:              None required
 
   [4] In-Cluster GitHub Actions Runner Pod (Hybrid Stage 2 & Stage 4 Execution)
       - Runner Pod Status:           ${RUNNER_POD_STATUS:-not deployed}
-      - Runner Labels:               [self-hosted, kind-cluster, mlops-kind]
+      - Runner Labels:               [self-hosted, ${RUNNER_LABELS}]
       - Fallback Mode:               Automatically falls back to ubuntu-latest when KinD is stopped
 EOF
   echo "=============================================================================="

@@ -1,28 +1,61 @@
 # ==============================================================================
 # Donegal Mica Structural Risk MLOps Platform - Unified Makefile
 # ==============================================================================
+# Loads configuration from `.env` (falling back to `.env.example` in CI).
 # Used identically for local development, 3-node KinD cluster lifecycle control,
 # in-cluster GitHub Actions runner management, and all 4 CI/CD/CT workflows.
 
 SHELL := /bin/bash
+
+# Load defaults from .env.example first, then override with local .env if present
+-include .env.example
+-include .env
+export
+
 PYTHON ?= $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi)
 PIP ?= $(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; fi)
 PYTEST ?= $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
 GUNICORN ?= $(shell if [ -x .venv/bin/gunicorn ]; then echo .venv/bin/gunicorn; else echo gunicorn; fi)
 
-CLUSTER_NAME ?= donegal-mica-mlops
-IMAGE_NAME ?= l00204886/donegal-mica-api
-IMAGE_TAG ?= $(shell git rev-parse HEAD 2>/dev/null || echo latest)
-PORT ?= 5050
+GITHUB_USER ?= L00204886
+REPO_NAME ?= mlops-experiment-Mica
+GITHUB_REPO ?= $(GITHUB_USER)/$(REPO_NAME)
+GIT_BRANCH ?= main
 
-.PHONY: help install generate-data clean-data ingest-clean test train ensure-artifacts \
+DOCKERHUB_USERNAME ?= l00204886
+IMAGE_REPO ?= donegal-mica-api
+IMAGE_NAME ?= $(shell echo "$(DOCKERHUB_USERNAME)" | tr '[:upper:]' '[:lower:]')/$(IMAGE_REPO)
+IMAGE_TAG ?= $(shell git rev-parse HEAD 2>/dev/null || echo latest)
+
+CLUSTER_NAME ?= donegal-mica-mlops
+LOCAL_SERVE_PORT ?= 5050
+PORT ?= $(LOCAL_SERVE_PORT)
+DATA_ROWS ?= 500
+RANDOM_SEED ?= 42
+MIN_R2 ?= 0.80
+DRIFT_THRESHOLD ?= 0.30
+
+.PHONY: help env-init env-check configure github-secrets \
+        install generate-data clean-data ingest-clean test train ensure-artifacts \
         drift-check drift-retrain docker-build-push gitops-promote kustomize-build \
         kind-bootstrap kind-start kind-stop kind-restart kind-delete kind-recreate \
         kind-deploy kind-runner k8s-status k8s-info argocd-info serve all
 
-##@ 1. Help & End-to-End Workflows
-help: ## Show available MLOps pipeline and KinD cluster lifecycle targets
+##@ 1. Help, Environment Configuration (.env) & Portability
+help: ## Show available MLOps pipeline, .env configuration, and KinD cluster targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+
+env-init: ## Initialize local .env file from .env.example if not already present
+	bash scripts/configure_env.sh init
+
+env-check: ## Validate and display active configuration loaded from .env
+	bash scripts/configure_env.sh check
+
+configure: ## Sync .env settings (GITHUB_USER, REPO_NAME, IMAGE_NAME, CLUSTER_NAME, hosts) into all K8s/KinD/ArgoCD YAML files
+	bash scripts/configure_env.sh configure
+
+github-secrets: ## Push .env secrets & variables (DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, IMAGE_NAME, etc.) to GitHub Actions via gh CLI
+	bash scripts/configure_env.sh github-secrets
 
 all: ingest-clean train test drift-check ## Run complete local MLOps pipeline + pytest suite + Evidently drift check
 
@@ -32,15 +65,15 @@ install: ## Install Python dependencies from requirements.txt
 	$(PIP) install -r requirements.txt
 
 generate-data: ## Stage 1A: Generate synthetic Donegal Mica raw dataset with quality defects
-	$(PYTHON) src/generate_data.py --output data/raw/mica_houses.csv --rows 500 --seed 42
+	$(PYTHON) src/generate_data.py --output data/raw/mica_houses.csv --rows $(DATA_ROWS) --seed $(RANDOM_SEED)
 
 clean-data: ## Stage 1B: Deduplicate, impute medians, drop leakage columns & validate Pandera schema
 	$(PYTHON) src/clean_preprocess.py --input data/raw/mica_houses.csv --output data/processed/clean_mica.csv
 
 ingest-clean: generate-data clean-data ## Stage 1: Execute full data ingestion, cleaning & Pandera validation
 
-train: ## Stage 2: Train RandomForestRegressor, log to MLflow (--serve-artifacts), enforce R2 >= 0.80 gate & export ONNX
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh train
+train: ## Stage 2: Train RandomForestRegressor, log to MLflow (--serve-artifacts), enforce R2 gate & export ONNX
+	PYTHON_BIN="$(PYTHON)" MIN_R2="$(MIN_R2)" bash scripts/pipeline.sh train
 
 ensure-artifacts: ## Ensure model.onnx and reference_data.csv exist before container build or drift monitoring
 	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh ensure-artifacts

@@ -193,7 +193,7 @@ def main() -> None:
     parser.add_argument(
         "--threshold",
         type=float,
-        default=0.30,
+        default=float(os.environ.get("DRIFT_THRESHOLD", "0.30")),
         help="Share of drifted features required to flag dataset drift (default: 0.30)",
     )
     parser.add_argument(
