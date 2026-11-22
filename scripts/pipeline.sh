@@ -39,8 +39,8 @@ resolve_python() {
 ensure_venv_if_needed() {
   local py
   py=$(resolve_python)
-  if ! "${py}" -c "import pandera, mlflow, skl2onnx, onnxruntime, evidently" >/dev/null 2>&1; then
-    echo "[pipeline] Bootstrapping Python 3.11 virtual environment (.venv) for runner..."
+  if ! "${py}" -c "import pandera, mlflow, skl2onnx, onnxruntime, evidently; assert mlflow.__version__.startswith('2.')" >/dev/null 2>&1; then
+    echo "[pipeline] Bootstrapping Python 3.11 virtual environment (.venv) with MLflow v2..."
     if command -v python3.11 >/dev/null 2>&1; then
       python3.11 -m venv .venv
       .venv/bin/pip install --upgrade pip -q

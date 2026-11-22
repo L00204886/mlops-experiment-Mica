@@ -83,6 +83,9 @@ metadata:
   namespace: mlops-infra
   labels:
     app: mlflow-tracking
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
 spec:
   ingressClassName: nginx
   rules:
