@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MLOps Health, Drift Simulator &amp; Closed-Loop Retraining | Donegal Mica</title>
+  <title>MLOps Health, Drift &amp; Retraining Control Center | Donegal Mica</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
-  <!-- Top Header -->
+  <!-- Header -->
   <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-20">
     <div class="max-w-7xl mx-auto px-6 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
       <div>
@@ -18,7 +18,7 @@
           </h1>
         </div>
         <p class="text-xs text-slate-400 mt-0.5">
-          Guided 3-Scenario Traffic Simulator &bull; Single-Flight Unified Retraining Pipeline &bull; Automatic Baseline Adaptation (Drift &rarr; 0%)
+          Guided 3-Scenario Traffic Simulator &bull; Real-Time MLflow Registry (<code>@candidate</code> &rarr; <code>@production</code>) &bull; ArgoCD GitOps Sync
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
@@ -28,7 +28,7 @@
         </a>
         <a href="https://grafana.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 font-medium transition">
-          Grafana (:443) &nearr;
+          Grafana Dashboard (:443) &nearr;
         </a>
         <a href="https://prometheus.localtest.me/alerts" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/40 font-medium transition">
@@ -36,17 +36,17 @@
         </a>
         <a href="https://mlflow.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 font-medium transition">
-          MLflow (:443) &nearr;
+          MLflow Registry (:443) &nearr;
         </a>
         <a href="https://argocd.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-medium transition">
-          ArgoCD (:443) &nearr;
+          ArgoCD GitOps (:443) &nearr;
         </a>
       </div>
     </div>
   </header>
 
-  <main class="max-w-7xl mx-auto px-6 py-7 space-y-6">
+  <main class="max-w-7xl mx-auto px-6 py-8 space-y-6">
     <!-- Section 1: Guided 3-Scenario Traffic Simulator -->
     <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-5">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-800 pb-4">
@@ -58,7 +58,7 @@
             Guided Donegal Property Traffic &amp; Drift Simulator
           </h2>
           <p class="text-xs text-slate-400">
-            Click any scenario card below to send 35 property requests through the live ONNX model and observe how the Drift Gate (&ge;30%) responds.
+            Click any scenario card below to send 35 property requests through the live ONNX model and watch MLflow &amp; ArgoCD respond when drift &ge; 30%.
           </p>
         </div>
 
@@ -78,7 +78,6 @@
 
       <!-- 3 Scenario Cards -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <!-- Scenario 1: Normal Baseline -->
         <button id="cardNormal" onclick="runScenario('normal')"
                 class="text-left p-4 rounded-xl bg-emerald-950/30 hover:bg-emerald-900/40 border border-emerald-800/60 transition group flex flex-col justify-between">
           <div>
@@ -99,7 +98,6 @@
           </div>
         </button>
 
-        <!-- Scenario 2: Mild Shift -->
         <button id="cardMild" onclick="runScenario('mild')"
                 class="text-left p-4 rounded-xl bg-amber-950/30 hover:bg-amber-900/40 border border-amber-800/60 transition group flex flex-col justify-between">
           <div>
@@ -120,7 +118,6 @@
           </div>
         </button>
 
-        <!-- Scenario 3: Severe Coastal Surge -->
         <button id="cardSevere" onclick="runScenario('severe')"
                 class="text-left p-4 rounded-xl bg-rose-950/40 hover:bg-rose-900/50 border border-rose-700/70 transition group flex flex-col justify-between">
           <div>
@@ -132,11 +129,11 @@
               3. Severe Coastal Surge &amp; Auto-Heal
             </p>
             <p class="text-xs text-slate-400 mt-1">
-              Sends 35 high-risk 1999&ndash;2006 Buncrana coastal properties. Trips <code>MicaDataDriftDetected</code> (&ge;30%) and launches the 4-Step Auto-Heal Retraining Pipeline.
+              Sends 35 high-risk 1999&ndash;2006 Buncrana coastal properties. Trips <code>MicaDataDriftDetected</code>, registers a new MLflow Model Version (<code>@candidate</code> &rarr; <code>@production</code>), commits to GitHub for ArgoCD, and heals drift &rarr; 0%.
             </p>
           </div>
           <div class="mt-3 pt-2 border-t border-rose-900/50 flex items-center justify-between text-[11px] text-rose-300 font-semibold">
-            <span>Expected Gate: FIRING &rarr; AUTO-HEAL</span>
+            <span>Expected Gate: FIRING &rarr; MLFLOW + ARGOCD AUTO-HEAL</span>
             <span>Run Scenario &rarr;</span>
           </div>
         </button>
@@ -164,22 +161,51 @@
             <div id="stepSub1" class="text-[11px] text-slate-500 mt-0.5">Monitors KS statistic D across 6 features</div>
           </div>
           <div id="stepBox2" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
-            <div class="font-bold text-slate-300">2. Train <code>@candidate</code></div>
-            <div id="stepSub2" class="text-[11px] text-slate-500 mt-0.5">Stage 2 RandomForest (R&sup2; &ge; 0.80) + ONNX</div>
+            <div class="font-bold text-slate-300">2. MLflow <code>@candidate</code></div>
+            <div id="stepSub2" class="text-[11px] text-slate-500 mt-0.5">Creates MLflow Run &amp; bumps vN+1 + testing GitOps</div>
           </div>
           <div id="stepBox3" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
             <div class="font-bold text-slate-300">3. Validate <code>testing</code></div>
-            <div id="stepSub3" class="text-[11px] text-slate-500 mt-0.5">Stage 3C 4-Gate Canary &amp; Donegal Scenarios</div>
+            <div id="stepSub3" class="text-[11px] text-slate-500 mt-0.5">4-Gate Canary &amp; Donegal Scenarios logged to MLflow</div>
           </div>
           <div id="stepBox4" class="p-3 rounded-lg border border-slate-800 bg-slate-900/60">
-            <div class="font-bold text-slate-300">4. Promote &amp; Adapt Baseline</div>
-            <div id="stepSub4" class="text-[11px] text-slate-500 mt-0.5">Promotes <code>@production</code> &amp; heals drift &rarr; 0%</div>
+            <div class="font-bold text-slate-300">4. Promote <code>@production</code></div>
+            <div id="stepSub4" class="text-[11px] text-slate-500 mt-0.5">MLflow <code>@production</code> + ArgoCD Sync + Drift &rarr; 0%</div>
           </div>
+        </div>
+      </div>
+
+      <!-- Live MLflow Model Registry & ArgoCD GitOps Lineage Bar -->
+      <div class="bg-indigo-950/25 border border-indigo-800/50 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="font-bold uppercase tracking-wider text-indigo-300">
+            Live MLflow Registry &amp; GitOps Lineage:
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700/70 text-emerald-300 font-mono font-semibold">
+            @production: <strong id="mlflowProdVer">v1</strong>
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-amber-950/80 border border-amber-700/70 text-amber-300 font-mono font-semibold">
+            @candidate: <strong id="mlflowCandVer">v1</strong>
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 font-mono">
+            Run: <strong id="mlflowRunId" class="text-white">--</strong>
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 font-mono">
+            Holdout R&sup2;: <strong id="mlflowR2" class="text-indigo-300">0.9454</strong> &bull; 5-Fold CV R&sup2;: <strong id="mlflowCvR2" class="text-indigo-300">0.9697</strong>
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <span id="gitopsTestingBadge" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-sky-300">
+            ArgoCD testing: v1
+          </span>
+          <span id="gitopsProdBadge" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-emerald-300">
+            ArgoCD production: v1
+          </span>
         </div>
       </div>
     </section>
 
-    <!-- Live Status Toast -->
+    <!-- Status Feedback Toast -->
     <div id="actionBanner" class="hidden rounded-xl p-4 border text-xs font-medium"></div>
 
     <!-- Top 4 KPI Cards -->
@@ -191,7 +217,7 @@
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Dataset Drift Share (Gate &ge; 30%)</div>
+        <div class="text-xs text-slate-400 uppercase font-semibold">Dataset Drift Share (Threshold 30%)</div>
         <div id="kpiDriftShare" class="text-2xl font-bold text-emerald-400 mt-2">0% (0/6)</div>
         <div id="kpiDriftSub" class="text-xs text-slate-400 mt-1">Gate Status: STABLE</div>
       </div>
@@ -203,7 +229,7 @@
       </div>
 
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Active Window Traffic Mix</div>
+        <div class="text-xs text-slate-400 uppercase font-semibold">Logged Predictions &amp; Risk Mix</div>
         <div id="kpiTrafficCount" class="text-2xl font-bold text-sky-400 mt-2">0</div>
         <div id="kpiTrafficSub" class="text-xs text-slate-400 mt-1">HIGH: 0 &bull; MOD: 0 &bull; LOW: 0</div>
       </div>
@@ -211,7 +237,7 @@
 
     <!-- Main Grid: 4 Alert Rules + Per-Feature Drift Bars -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- Left: 4 Prometheus Alert Rules & Closed-Loop Retraining Audit Log -->
+      <!-- Left: 4 Prometheus Alert Rules & Retraining History -->
       <section class="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <h3 class="text-sm font-bold uppercase tracking-wider text-slate-300">
@@ -221,11 +247,11 @@
         </div>
         <div id="alertsList" class="space-y-3"></div>
 
-        <!-- Closed-Loop Retraining Audit Log -->
+        <!-- Retraining Dispatch Audit Log -->
         <div class="pt-3 border-t border-slate-800">
           <div class="flex items-center justify-between mb-2">
             <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-400">
-              Closed-Loop Retraining &amp; Auto-Heal Audit Log
+              Retraining Pipeline Trigger Log (Stage 2 &rarr; Testing &rarr; Production)
             </h4>
           </div>
           <div id="retrainHistoryList" class="space-y-2 text-xs text-slate-400">
@@ -242,7 +268,7 @@
               Per-Feature Drift Breakdown (Two-Sample KS Statistic D)
             </h3>
             <p class="text-[11px] text-slate-400">
-              Compares active sliding window (35 properties) against training baseline (<code>artifacts/reference_data.csv</code>)
+              Compares active sliding window (<code>data/inference_logs.csv</code>) against training baseline (<code>artifacts/reference_data.csv</code>)
             </p>
           </div>
           <a href="/monitor/drift-report" target="_blank"
@@ -262,7 +288,7 @@
             Embedded Feature Distribution &amp; Drift Report (<code>/monitor/drift-report</code>)
           </h3>
           <p class="text-xs text-slate-400">
-            Updates automatically after each traffic scenario and after closed-loop baseline adaptation.
+            Automatically refreshes whenever new predictions or drift simulations are injected.
           </p>
         </div>
         <button onclick="refreshDriftIframe()"
@@ -284,7 +310,7 @@
 
     function showBanner(msg, tone = "info") {
       const el = document.getElementById("actionBanner");
-      if (tone === "critical") {
+      if (tone === "critical" || tone === true) {
         el.className = "rounded-xl p-4 border text-xs font-semibold bg-rose-950/80 border-rose-600 text-rose-100";
       } else if (tone === "warning") {
         el.className = "rounded-xl p-4 border text-xs font-semibold bg-amber-950/80 border-amber-600 text-amber-100";
@@ -295,6 +321,22 @@
       }
       el.textContent = msg;
       el.classList.remove("hidden");
+    }
+
+    function renderMlflowBar(mf) {
+      if (!mf) return;
+      document.getElementById("mlflowProdVer").textContent = mf.production_version || "v1";
+      document.getElementById("mlflowCandVer").textContent = mf.candidate_version || "v1";
+      document.getElementById("mlflowRunId").textContent = mf.latest_run_id || "--";
+      document.getElementById("mlflowR2").textContent = mf.r2 || "0.9454";
+      document.getElementById("mlflowCvR2").textContent = mf.cv_r2 || "0.9697";
+      const gitops = mf.gitops || {};
+      const testCommit = gitops.testing_commit ? ` (${gitops.testing_commit})` : "";
+      const prodCommit = gitops.production_commit ? ` (${gitops.production_commit})` : "";
+      document.getElementById("gitopsTestingBadge").textContent =
+        `ArgoCD testing: ${gitops.testing_version || mf.candidate_version || "v1"}${testCommit}`;
+      document.getElementById("gitopsProdBadge").textContent =
+        `ArgoCD production: ${gitops.production_version || mf.production_version || "v1"}${prodCommit}`;
     }
 
     function setStepperVisual(activeStep, stateText, labelText) {
@@ -352,8 +394,8 @@
       const history = data.retrain_history || [];
 
       document.getElementById("autoRetrainToggle").checked = Boolean(data.auto_retrain_enabled);
+      renderMlflowBar(data.mlflow_registry);
 
-      // Show manual heal button if drift is currently firing
       const manualBtn = document.getElementById("manualHealBtn");
       if (drift.drift_detected) {
         manualBtn.classList.remove("hidden");
@@ -361,7 +403,6 @@
         manualBtn.classList.add("hidden");
       }
 
-      // 1. Canary Health Card
       const canaryHealthy = canary.status === "healthy";
       const canaryEl = document.getElementById("kpiCanaryStatus");
       canaryEl.textContent = canaryHealthy ? "HEALTHY (200 OK)" : "UNHEALTHY (503)";
@@ -371,7 +412,6 @@
       document.getElementById("kpiCanarySub").textContent =
         `Canary: ${canary.canary_score ?? "--"} ${canary.canary_risk_tier ?? ""} • Latency: ${canary.canary_latency_ms ?? "--"} ms`;
 
-      // 2. Drift Share Card
       const pct = Math.round((drift.drift_share || 0) * 100);
       const driftEl = document.getElementById("kpiDriftShare");
       driftEl.textContent = `${pct}% (${drift.drifted_count || 0}/${drift.total_features || 6} Features)`;
@@ -386,7 +426,6 @@
         document.getElementById("kpiDriftSub").textContent = "Gate Status: STABLE (0% Drift)";
       }
 
-      // 3. Alerts Card
       const firingCount = data.firing_alerts_count || 0;
       const alertsEl = document.getElementById("kpiAlertsCount");
       alertsEl.textContent = `${firingCount} FIRING / ${alerts.length}`;
@@ -401,13 +440,11 @@
         ? "inline-block w-3 h-3 rounded-full bg-rose-500 animate-ping"
         : "inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse";
 
-      // 4. Traffic Mix Card
       const tiers = drift.tier_counts || { HIGH: 0, MODERATE: 0, LOW: 0 };
       document.getElementById("kpiTrafficCount").textContent = `${drift.current_rows || 0} Properties`;
       document.getElementById("kpiTrafficSub").textContent =
         `HIGH: ${tiers.HIGH || 0} • MOD: ${tiers.MODERATE || 0} • LOW: ${tiers.LOW || 0}`;
 
-      // Render 4 Alert Rules
       document.getElementById("alertsList").innerHTML = alerts.map(a => {
         const isFiring = a.state === "FIRING";
         const boxCls = isFiring
@@ -434,7 +471,6 @@
         `;
       }).join("");
 
-      // Render Per-Feature Drift Bars
       const features = drift.features || {};
       document.getElementById("featureDriftList").innerHTML = Object.entries(features).map(([col, info]) => {
         const drifted = info.drifted;
@@ -463,17 +499,16 @@
         `;
       }).join("");
 
-      // Render Closed-Loop Retraining Audit Log
       if (history.length > 0) {
         document.getElementById("retrainHistoryList").innerHTML = history.map(h => `
           <div class="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-800/60 space-y-1.5">
             <div class="flex items-center justify-between">
-              <span class="font-bold text-emerald-300">${h.status || "RESOLVED"} &bull; ${h.workflow}</span>
+              <span class="font-bold text-emerald-300">${h.status || "PROMOTED"} &bull; Run <code>${h.mlflow_run_id || "--"}</code></span>
               <span class="text-[11px] font-mono text-slate-400">${h.timestamp_utc}</span>
             </div>
             <p class="text-[11px] text-slate-200">${h.message}</p>
             <div class="text-[10px] text-slate-400 font-mono">
-              Trigger: ${h.trigger_source} &bull; Drift Before: ${Math.round((h.pre_drift_share || 0) * 100)}% &rarr; After: ${Math.round((h.post_drift_share || 0) * 100)}%
+              Trigger: ${h.trigger_source} &bull; Drift: ${Math.round((h.pre_drift_share || 0) * 100)}% &rarr; ${Math.round((h.post_drift_share || 0) * 100)}%
             </div>
           </div>
         `).join("");
@@ -525,24 +560,45 @@
       try {
         setStepperVisual(1, "RUNNING", "Step 1/4 — Critical Drift Alert Tripped (100% >= 30% Gate)...");
         showBanner("Step 1/4: MicaDataDriftDetected FIRING (6/6 features drifted). Single-Flight Retraining Lock acquired...", "critical");
-        await sleep(1600);
+        await sleep(1400);
 
-        setStepperVisual(2, "RUNNING", "Step 2/4 — Stage 2: Training @candidate RandomForest (R² >= 0.80) & Exporting ONNX...");
-        showBanner("Step 2/4: Training new RandomForestRegressor on updated Donegal property distribution & exporting model.onnx...", "warning");
-        await sleep(1800);
-
-        setStepperVisual(3, "RUNNING", "Step 3/4 — Stage 3C: Running 4-Gate Pre-Production Validation on 'testing' Namespace...");
-        showBanner("Step 3/4: Validating @candidate on https://mica-test.localtest.me (Canary /health/deep + 4 Donegal Golden Scenarios)...", "info");
-        await sleep(1800);
-
-        const res = await fetch("/api/monitor/retrain", {
+        setStepperVisual(2, "RUNNING", "Step 2/4 — Registering New Model Version (@candidate) in MLflow & Syncing 'testing' GitOps Overlay...");
+        showBanner("Step 2/4: Creating new MLflow Experiment Run, registering Model Version vN+1 (@candidate), and updating k8s/overlays/testing...", "warning");
+        const candRes = await fetch("/api/monitor/retrain", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source: source, trigger_now: true, resolve_drift: true })
+          body: JSON.stringify({ source: source, stage: "candidate", resolve_drift: false })
         });
-        const retrainData = await res.json();
+        const candData = await candRes.json();
+        if (candData.mlflow_registry) {
+          renderMlflowBar(candData.mlflow_registry);
+        }
+        await sleep(1600);
 
-        setStepperVisual(4, "RESOLVED", "Step 4/4 Complete — Promoted to @production & Baseline Adapted (Drift Healed: 100% -> 0% STABLE)");
+        setStepperVisual(3, "RUNNING", "Step 3/4 — Running 4-Gate Pre-Production Validation on 'testing' Namespace & Logging to MLflow...");
+        showBanner("Step 3/4: Validating @candidate on https://mica-test.localtest.me (Canary /health/deep + 4 Donegal Golden Scenarios) & logging metrics to MLflow...", "info");
+        const valRes = await fetch("/api/monitor/retrain", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: source, stage: "validate_testing", resolve_drift: false })
+        });
+        const valData = await valRes.json();
+        if (valData.mlflow_registry) {
+          renderMlflowBar(valData.mlflow_registry);
+        }
+        await sleep(1600);
+
+        const promRes = await fetch("/api/monitor/retrain", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: source, stage: "promote_production", resolve_drift: true })
+        });
+        const retrainData = await promRes.json();
+        if (retrainData.mlflow_registry) {
+          renderMlflowBar(retrainData.mlflow_registry);
+        }
+
+        setStepperVisual(4, "RESOLVED", retrainData.pipeline_state?.label || "Step 4/4 Complete — Promoted to @production & Baseline Adapted (0% Drift)");
         showBanner(retrainData.retrain_event?.message || "Closed-loop retraining complete! Drift resolved back to 0% STABLE.", "success");
 
         pipelineAnimating = false;

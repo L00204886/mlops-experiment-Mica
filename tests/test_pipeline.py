@@ -345,7 +345,7 @@ def test_testing_namespace_validation_and_mlflow_promotion(
 def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     pipeline_artifacts: dict[str, Path],
 ) -> None:
-    """Verify Guided 3-Scenario simulator ('normal', 'mild', 'severe') and closed-loop retraining auto-heal."""
+    """Verify Guided 3-Scenario simulator ('normal', 'mild', 'severe') and multi-stage MLflow/GitOps auto-heal."""
     log_csv = pipeline_artifacts["base_dir"] / "monitor_inference_logs.csv"
     drift_html = pipeline_artifacts["base_dir"] / "monitor_drift_report.html"
     app = create_app(
@@ -359,7 +359,7 @@ def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     # 1. Monitor UI & Embedded Drift Report
     ui_res = client.get("/monitor")
     assert ui_res.status_code == 200
-    assert b"Guided Donegal Property Traffic" in ui_res.data
+    assert b"Donegal Mica MLOps Drift Simulator" in ui_res.data
 
     rep_res = client.get("/monitor/drift-report")
     assert rep_res.status_code == 200
@@ -385,7 +385,7 @@ def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     assert mild_json["drift"]["drifted_count"] == 1
     assert mild_json["drift"]["drift_detected"] is False
 
-    # 4. Scenario 3 ('severe') -> 100% drift (>= 30% threshold), triggers alert
+    # 4. Scenario 3 ('severe') -> 100% drift (>= 30% threshold)
     sev_res = client.post(
         "/api/monitor/inject-drift",
         json={"scenario": "severe", "samples": 35, "auto_retrain": True, "auto_resolve": False},
@@ -396,18 +396,30 @@ def test_monitor_dashboard_drift_injection_and_retrain_trigger(
     assert sev_json["drift"]["drift_share"] >= 0.30
     assert sev_json["auto_retrain_triggered"] is True
 
-    # 5. Closed-loop retraining & baseline adaptation resolves drift back to 0% STABLE
-    ret_res = client.post(
+    # 5. Stepped MLflow & GitOps Closed-Loop Retraining (candidate -> validate_testing -> promote_production)
+    cand_res = client.post(
         "/api/monitor/retrain",
-        json={"source": "closed_loop_auto_heal", "resolve_drift": True},
+        json={"source": "closed_loop_auto_heal", "stage": "candidate", "resolve_drift": False},
     )
-    assert ret_res.status_code == 200
-    ret_json = ret_res.get_json()
-    assert ret_json["drift"]["drift_detected"] is False
-    assert ret_json["drift"]["drift_share"] == 0.0
-    assert ret_json["retrain_event"]["drift_resolved"] is True
+    assert cand_res.status_code == 200
 
-    # 6. Verify Prometheus /metrics exposes drift and retrain metrics
+    val_res = client.post(
+        "/api/monitor/retrain",
+        json={"source": "closed_loop_auto_heal", "stage": "validate_testing", "resolve_drift": False},
+    )
+    assert val_res.status_code == 200
+
+    prom_res = client.post(
+        "/api/monitor/retrain",
+        json={"source": "closed_loop_auto_heal", "stage": "promote_production", "resolve_drift": True},
+    )
+    assert prom_res.status_code == 200
+    prom_json = prom_res.get_json()
+    assert prom_json["drift"]["drift_detected"] is False
+    assert prom_json["drift"]["drift_share"] == 0.0
+    assert prom_json["retrain_event"]["drift_resolved"] is True
+
+    # 6. Verify Prometheus /metrics exposes drift, retrain, and MLflow version metrics
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
     assert b"mica_drift_share" in metrics_res.data

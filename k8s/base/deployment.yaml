@@ -55,6 +55,18 @@ spec:
               value: "/app/artifacts/model.onnx"
             - name: INFERENCE_LOG_PATH
               value: "/app/data/inference_logs.csv"
+            - name: MLFLOW_TRACKING_URI
+              value: "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
+            - name: TESTING_SERVICE_URL
+              value: "http://donegal-mica-api.testing.svc.cluster.local:5000"
+            - name: GITHUB_REPO
+              value: "L00204886/mlops-experiment-Mica"
+            - name: GITHUB_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: github-ops-secret
+                  key: GITHUB_PAT
+                  optional: true
           livenessProbe:
             httpGet:
               path: /health

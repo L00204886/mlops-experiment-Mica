@@ -183,6 +183,12 @@ stringData:
   username: ${GITHUB_USER}
   password: ${gh_pat}
 EOF
+    for ns in "${TESTING_NAMESPACE}" "${PRODUCTION_NAMESPACE}"; do
+      kubectl create secret generic github-ops-secret \
+        -n "${ns}" \
+        --from-literal=GITHUB_PAT="${gh_pat}" \
+        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    done
   else
     echo "[kind_cluster:argocd] Note: No GITHUB_TOKEN or gh auth token found; ArgoCD will use anonymous Git access."
   fi
