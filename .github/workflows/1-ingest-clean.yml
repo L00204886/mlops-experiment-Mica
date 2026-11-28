@@ -1,5 +1,19 @@
+# ==============================================================================
+# Stage 1 (CI Gatekeeper): Data Ingestion, Cleaning, Pandera Contract & Pytest
+# ==============================================================================
+# Pipeline Story:
+#   - Trigger : Runs on every push (`main`, `feature/**`) and Pull Request to `main`.
+#   - Action  : Calls `Makefile` targets to synthesize raw Donegal Mica data
+#               (`src/data/generate.py`), strip target-leakage columns & validate
+#               the Pandera schema (`src/data/clean.py`), and run `pytest` (`tests/`).
+#   - Handoff : Uploads `cleaned-mica-dataset` artifact; when `main` passes,
+#               GitHub Actions automatically triggers Workflow 2 (`workflow_run`).
+# ==============================================================================
+
 name: "1 - Data Ingestion, Cleaning & Pandera Validation"
 
+# CI entry point: gates feature branches/PRs before merge and kicks off the
+# full Stage 1 -> Stage 2 -> Stage 3 chain whenever code lands on `main`.
 on:
   push:
     branches:
@@ -19,6 +33,8 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # Hash both requirements/serving.txt and requirements/pipeline.txt so pip
+      # wheels are restored from cache in ~5s across runs.
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -26,15 +42,23 @@ jobs:
           cache: "pip"
           cache-dependency-path: "requirements/*.txt"
 
+      # Installs `requirements/pipeline.txt` via the shared Makefile entrypoint.
       - name: Install Dependencies
         run: make install
 
+      # Runs `src/data/generate.py` (500 houses + injected NaN/-1.0/duplicate defects)
+      # followed by `src/data/clean.py` (deduplicates, imputes medians, drops
+      # `house_id` & `latent_exposure` to prevent target leakage, validates Pandera).
       - name: Stage 1 - Generate Raw CSV, Clean Leakage & Validate Pandera Contract
         run: make ingest-clean
 
+      # Executes the 4 isolated stage tests in `tests/test_pipeline.py` covering
+      # data contracts, model/ONNX parity, Flask API bounds/canary, and drift logic.
       - name: Run End-to-End Pytest Verification Suite
         run: make test
 
+      # Runners are ephemeral VMs: upload the validated CSV so Stage 2 (`2-train-register.yml`)
+      # can download the exact SHA-256-consistent dataset from this workflow run.
       - name: Publish Cleaned Dataset Artifact
         uses: actions/upload-artifact@v4
         with:

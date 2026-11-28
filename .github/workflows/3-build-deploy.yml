@@ -1,6 +1,26 @@
+# ==============================================================================
+# Stage 3 (CD & GitOps Promotion): Bake Container, Gate `testing` & Promote `prod`
+# ==============================================================================
+# End-to-End State Changes Across This Workflow:
+#   - Stage 3A (Docker Hub) : Builds slim 5-package `docker/Dockerfile` (baking
+#                             `model.onnx`) and pushes `v1.2.<N>-g<sha7>`, `v1.2.<N>`,
+#                             and `latest` to Docker Hub.
+#   - Stage 3B (`testing`)  : Mutates `k8s/overlays/testing/kustomization.yaml`
+#                             (`newTag` + SemVer labels) and pushes a `[skip ci]`
+#                             commit so ArgoCD rolls out ONLY the `testing` pod.
+#   - Stage 3C (Gate + MLflow): Runs 5 checks (`validate_gate.py`). On pass, writes
+#                             `testing_validation_report.json`, logs gate metrics to
+#                             MLflow, and transitions alias `@testing` -> `@production`.
+#                             On failure, aborts BEFORE `production` is ever touched.
+#   - Stage 3D (`production`): Copies the exact validated `newTag` from `testing` into
+#                             `k8s/overlays/production/kustomization.yaml` and pushes
+#                             a `[skip ci]` commit so ArgoCD updates the 2 `prod` pods.
+# ==============================================================================
+
 name: "3 - Build Model-Baked Container, Validate in Testing & Promote to Production"
 
 on:
+  # Triggered automatically when Workflow 2 (`2-train-register.yml`) finishes on `main`.
   workflow_run:
     workflows:
       - "2 - Model Training, MLflow Lineage & ONNX Export"
@@ -8,6 +28,7 @@ on:
       - completed
     branches:
       - main
+  # Also triggered on-demand (or by `/monitor` drift auto-healing) with explicit version/tag.
   workflow_dispatch:
     inputs:
       model_version:
@@ -21,6 +42,8 @@ on:
         default: ""
         type: string
 
+# `contents: write` is required because Stages 3B and 3D `git commit` and `git push`
+# updated Kustomize image tags (`k8s/overlays/*`) directly back to `main` for ArgoCD.
 permissions:
   contents: write
   actions: read
@@ -29,19 +52,26 @@ jobs:
   build-validate-and-promote:
     name: "Build ONNX Container -> Deploy Testing -> Validate & Promote MLflow -> Promote Production"
     runs-on: ubuntu-latest
+    # Guard: `workflow_run` fires even if Stage 2 failed; only proceed when Stage 2's
+    # `R2 >= 0.80` gate passed (`conclusion == 'success'`) or on explicit `workflow_dispatch`.
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Resolves target Docker image repo and optional SemVer overrides passed via dispatch.
     env:
       IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
       MODEL_VER: ${{ inputs.model_version || '' }}
       IMAGE_TAG: ${{ inputs.release_tag || '' }}
 
     steps:
+      # Checks out mutable `ref: main` (not detached HEAD) with full history (`fetch-depth: 0`)
+      # so `git rev-parse --short=7 HEAD` works and Stages 3B/3D can push GitOps commits to `main`.
       - name: Checkout Repository (main)
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
+      # Hashes `requirements/serving.txt` + `requirements/pipeline.txt` so GitHub's pip
+      # cache restores pre-built wheels in ~5s instead of rebuilding from scratch.
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -49,9 +79,16 @@ jobs:
           cache: "pip"
           cache-dependency-path: "requirements/*.txt"
 
+      # Installs `requirements/pipeline.txt` on the CI runner VM so Stage 3C (`validate_gate.py`)
+      # has `mlflow`, `onnxruntime`, and `flask` to run gate checks and promote MLflow aliases
+      # (note: the Docker image itself stays slim and installs ONLY `requirements/serving.txt`).
       - name: Install Python Dependencies
         run: make install
 
+      # Downloads the 3 Stage 2 artifacts (`2-train-register.yml`) into `./artifacts/`:
+      # - `model.onnx`          -> baked into `docker/Dockerfile` in Stage 3A
+      # - `reference_data.csv`  -> baked into container & committed for drift baseline alignment
+      # - `model_metadata.json` -> provides `run_id`, `model_version`, SemVer & `onnx_sha256`
       - name: Download ONNX Model, Reference Baseline & Metadata from Stage 2
         if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/download-artifact@v4
@@ -61,18 +98,41 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
+      # Stage 3A (`scripts/pipeline.sh docker-build-push`) — WHAT CHANGES:
+      # - Builds single-stage `docker/Dockerfile` (`requirements/serving.txt` + `model.onnx`).
+      # - Publishes 3 tags to Docker Hub (`l00204886/donegal-mica-api`):
+      #     1) `v1.2.<N>-g<sha7>` (immutable SemVer + Git SHA release tag)
+      #     2) `v1.2.<N>`         (clean SemVer tag)
+      #     3) `latest`
       - name: Stage 3A - Build & Push Model-Baked Container (v1.2.N-gSHA, v1.2.N, latest)
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: make docker-build-push
 
+      # Stage 3B (`scripts/pipeline.sh deploy-testing`) — WHAT CHANGES:
+      # - Updates `k8s/overlays/testing/kustomization.yaml` (`newTag: "v1.2.<N>-g<sha7>"`,
+      #   `app.kubernetes.io/version`, and `mlops.atu.ie/semver`).
+      # - Commits & pushes to `main` with `[skip ci]` (prevents recursive CI loops and updates
+      #   Git BEFORE rollout so ArgoCD `selfHeal` reconciles the `testing` pod instead of reverting).
+      # - `production` overlay is NOT modified yet.
       - name: Stage 3B - Deploy Candidate Build to Testing Namespace
         run: make deploy-testing
 
+      # Stage 3C (`src/training/validate_gate.py`) — GATE 2 (`testing` -> `production`):
+      # Runs 5 checks against `testing` (/health + canary /health/deep, 4 Donegal golden
+      # scenarios + monotonic ordering, HTTP 400 negative contract, Prometheus /metrics,
+      # and ONNX SHA-256 cryptographic provenance).
+      # - IF ANY CHECK FAILS : Exits non-zero -> MLflow stays `@testing` and workflow halts
+      #                        here; `k8s/overlays/production` & live `prod` pods stay untouched.
+      # - IF ALL 5 PASS      : Writes `artifacts/testing_validation_report.json`, injects gate
+      #                        metrics/report into MLflow `run_id`, deletes `@testing`, and sets
+      #                        MLflow Registry alias `@production` on version `N`.
       - name: Stage 3C - Execute 5-Check Testing Validation & Promote MLflow (@testing -> @production)
         run: make validate-testing
 
+      # Archives `testing_validation_report.json` (canary score/latency, scenario scores,
+      # SHA-256 status, and MLflow promotion metadata) as a 30-day CI audit artifact.
       - name: Upload Testing Namespace Validation Report
         uses: actions/upload-artifact@v4
         with:
@@ -80,5 +140,11 @@ jobs:
           path: artifacts/testing_validation_report.json
           retention-days: 30
 
+      # Stage 3D (`scripts/pipeline.sh promote-production`) — WHAT CHANGES:
+      # - Reads the exact `newTag` (`v1.2.<N>-g<sha7>`) directly from `k8s/overlays/testing/kustomization.yaml`
+      #   (ensuring `production` gets the exact image validated in 3C even after 3B's commit advanced `HEAD`).
+      # - Updates `k8s/overlays/production/kustomization.yaml` (`newTag`, `semver`, `version`) + `reference_data.csv`.
+      # - Commits & pushes to `main` with `[skip ci]`, triggering ArgoCD (`donegal-mica-production`)
+      #   to roll out the 2 anti-affinity replicas across `worker` and `worker2` in `production`.
       - name: Stage 3D - Gated Promotion to Production Namespace
         run: make promote-production
