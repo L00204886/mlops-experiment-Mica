@@ -21,7 +21,8 @@ artifacts/drift_report.html
 artifacts/model_metadata.json
 artifacts/testing_validation_report.json
 
-# OS / Editor
+# OS / Editor / Local Presentation Notes
 .DS_Store
 .vscode/
 .idea/
+assignment/video_presentation_guide.md
