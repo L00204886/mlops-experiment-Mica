@@ -11,9 +11,9 @@ labels:
     includeTemplates: true
     pairs:
       app.kubernetes.io/environment: production
-      app.kubernetes.io/version: "v1.2.2-geb82001"
-      mlops.atu.ie/semver: "v1.2.2"
-      mlops.atu.ie/model-version: "v1.2.2"
+      app.kubernetes.io/version: "v1.2.1-g856ae74"
+      mlops.atu.ie/semver: "v1.2.1"
+      mlops.atu.ie/model-version: "v1.2.1"
       mlops.atu.ie/mlflow-alias: "production"
 
 resources:
@@ -22,4 +22,4 @@ resources:
 images:
   - name: l00204886/donegal-mica-api
     newName: l00204886/donegal-mica-api
-    newTag: "v1.2.2-geb82001"
+    newTag: "v1.2.1-g856ae74"
