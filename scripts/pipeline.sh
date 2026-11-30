@@ -7,6 +7,7 @@
 # ==============================================================================
 # Shared execution layer invoked identically by `Makefile` and GitHub Actions.
 # Subcommands:
+#   - ingest-clean       : Stage 1 raw synthesis (`generate.py`) + Pandera cleaning (`clean.py`)
 #   - select-runner      : Output JSON runner array for GitHub Actions (KinD vs ubuntu-latest)
 #   - train              : Stage 2 training, MLflow @testing registration, R2 >= 0.80 gate & ONNX export
 #   - ensure-artifacts   : Ensure model.onnx and reference_data.csv exist before container build or drift check
@@ -61,8 +62,16 @@ gitops_commit_and_push() {
 }
 
 # ==============================================================================
-# 2. Stage 2 Helpers: Hybrid Runner Routing & Training
+# 2. Stages 1 & 2: Ingestion/Cleaning, Hybrid Runner Routing & Training
 # ==============================================================================
+run_ingest_clean() {
+  ensure_venv_if_needed
+  local py
+  py=$(resolve_python)
+  "${py}" src/data/generate.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}"
+  "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
+}
+
 run_select_runner() {
   local mode="${REQUESTED_MODE:-auto}"
   local repo="${GITHUB_REPOSITORY:-${GITHUB_REPO}}"
@@ -100,8 +109,7 @@ run_train() {
 
   if [[ ! -f "${CLEAN_CSV}" ]]; then
     echo "[pipeline:train] Cleaned dataset missing at ${CLEAN_CSV}. Running ingestion & cleaning..."
-    "${py}" src/data/generate.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}"
-    "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
+    run_ingest_clean
   fi
 
   # Scope `certs/rootCA.pem` strictly to local HTTPS MLflow calls so public API SSL stays intact.
@@ -269,6 +277,7 @@ run_drift_retrain() {
 # 5. CLI Mode Dispatcher
 # ==============================================================================
 case "${ACTION}" in
+  ingest-clean)       run_ingest_clean ;;
   select-runner)      run_select_runner ;;
   train)              run_train ;;
   ensure-artifacts)   run_ensure_artifacts ;;
@@ -278,7 +287,7 @@ case "${ACTION}" in
   promote-production) run_promote_production ;;
   drift-retrain)      run_drift_retrain ;;
   *)
-    echo "Usage: bash scripts/pipeline.sh {select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|drift-retrain}"
+    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|drift-retrain}"
     exit 1
     ;;
 esac

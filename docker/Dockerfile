@@ -28,6 +28,7 @@ COPY src/__init__.py ./src/__init__.py
 COPY src/common/ ./src/common/
 COPY src/inference/ ./src/inference/
 COPY src/monitoring/metrics.py ./src/monitoring/metrics.py
+COPY src/monitoring/retrain_ops.py ./src/monitoring/retrain_ops.py
 COPY src/monitoring/simulator.py ./src/monitoring/simulator.py
 COPY src/monitoring/__init__.py ./src/monitoring/__init__.py
 COPY src/monitoring/templates/ ./src/monitoring/templates/

@@ -145,9 +145,7 @@ def resolve_testing_requester(
     app_name = os.environ.get("APP_NAME", "donegal-mica-api")
     app_test_host = host_header or os.environ.get("APP_TEST_HOST", "mica-test.localtest.me")
     ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
-    ingress_http_port = os.environ.get("INGRESS_HTTP_PORT", "80")
     https_suffix = "" if ingress_https_port == "443" else f":{ingress_https_port}"
-    http_suffix = "" if ingress_http_port == "80" else f":{ingress_http_port}"
 
     candidates: list[tuple[str, str | None, str]] = []
     if target_url:
@@ -169,11 +167,6 @@ def resolve_testing_requester(
                     f"https://localhost{https_suffix}",
                     app_test_host,
                     f"k8s-https-host-header:https://localhost{https_suffix} (Host: {app_test_host})",
-                ),
-                (
-                    f"http://{app_test_host}{http_suffix}",
-                    None,
-                    f"k8s-http-ingress:http://{app_test_host}{http_suffix}",
                 ),
             ]
         )
@@ -275,24 +268,10 @@ def promote_model_in_mlflow(
             model_version = str(max(int(v.version) for v in versions))
 
         if model_version:
-            raw_semver = (
-                Path("VERSION").read_text(encoding="utf-8").strip()
-                if Path("VERSION").exists()
-                else "1.2.0"
-            )
-            major_minor = ".".join(raw_semver.split(".")[:2]) if "." in raw_semver else "1.2"
-            unified_semver = f"{major_minor}.{model_version}"
-            for legacy_alias in (
-                "testing",
-                "previous_production",
-                f"v{unified_semver.replace('.', '_')}",
-                f"v{unified_semver.replace('.', '-')}",
-            ):
-                try:
-                    client.delete_registered_model_alias(model_name, legacy_alias)
-                except Exception:
-                    pass
-
+            try:
+                client.delete_registered_model_alias(model_name, "testing")
+            except Exception:
+                pass
             client.set_registered_model_alias(model_name, "production", str(model_version))
     except Exception as exc:
         print(f"[validate_gate] Note: MLflow Registry alias promotion skipped ({exc})")

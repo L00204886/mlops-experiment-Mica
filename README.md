@@ -62,6 +62,7 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   │   └── clean.py             # Stage 1B: Deduplication, median imputation, leakage drop & Pandera validation
 │   ├── training/
 │   │   ├── train.py             # Stage 2: 80/20 split, RandomForest, 5-fold CV, MLflow `@testing`, ONNX export
+│   │   ├── reporting.py         # MLflow diagnostic Matplotlib charts, run summary card & governance docs
 │   │   └── validate_gate.py     # Stage 3C: 5-check `testing` namespace gate & MLflow `@production` promoter
 │   ├── inference/
 │   │   ├── app.py               # WSGI Application Factory (`src.inference.app:app`)
@@ -70,7 +71,8 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   │   └── templates/index.html # Predictor Web UI template
 │   └── monitoring/
 │       ├── metrics.py           # Prometheus telemetry counters/gauges, NumPy KS drift math & `GET /metrics`
-│       ├── simulator.py         # Drift Simulator & Closed-Loop Retraining Blueprint (`/monitor`, `/api/monitor/*`)
+│       ├── simulator.py         # Drift Simulator & Retraining Control Center Blueprint (`/monitor`, `/api/monitor/*`)
+│       ├── retrain_ops.py       # MLflow/GitHub REST clients, HTML drift report renderer & `RetrainCoordinator`
 │       ├── drift_cli.py         # Stage 4 CLI: Evidently `DataDriftPreset` batch drift monitor
 │       └── templates/monitor.html # Drift & Retrain Simulator UI template
 ├── tests/

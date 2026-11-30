@@ -4,147 +4,92 @@
 # ==============================================================================
 # Donegal Mica Structural Risk MLOps Platform — Unified Makefile
 # ==============================================================================
+# Thin, declarative entrypoint invoked identically on developer laptops and in
+# GitHub Actions. All environment & SemVer logic lives in `scripts/common.sh`.
+# ==============================================================================
 
 SHELL := /bin/bash
 
--include .env
-
 PYTHON := $(or $(PYTHON),$(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python; fi))
-PIP := $(or $(PIP),$(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; fi))
+PIP    := $(or $(PIP),$(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; fi))
 PYTEST := $(or $(PYTEST),$(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi))
-GUNICORN := $(or $(GUNICORN),$(shell if [ -x .venv/bin/gunicorn ]; then echo .venv/bin/gunicorn; else echo gunicorn; fi))
 
-GITHUB_USER ?= L00204886
-REPO_NAME ?= mlops-experiment-Mica
-GITHUB_REPO ?= $(GITHUB_USER)/$(REPO_NAME)
-GIT_BRANCH ?= main
+export PYTHON_BIN := $(PYTHON)
 
-DOCKERHUB_USERNAME ?= l00204886
-IMAGE_REPO ?= donegal-mica-api
-IMAGE_NAME := $(or $(IMAGE_NAME),$(shell echo "$(DOCKERHUB_USERNAME)" | tr '[:upper:]' '[:lower:]')/$(IMAGE_REPO))
-MAJOR_MINOR := $(or $(MAJOR_MINOR),$(shell if [ -f VERSION ]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi))
-MODEL_VER := $(or $(MODEL_VER),$(shell python3 -c 'import json; d=json.load(open("artifacts/model_metadata.json")); print(d.get("registered_model_version") or d.get("model_version") or "1")' 2>/dev/null || echo 1))
-SEMVER := $(or $(SEMVER),$(MAJOR_MINOR).$(MODEL_VER))
-SHORT_SHA := $(or $(SHORT_SHA),$(shell git rev-parse --short=7 HEAD 2>/dev/null || echo local))
-IMAGE_TAG := $(or $(IMAGE_TAG),v$(SEMVER)-g$(SHORT_SHA))
-
-CLUSTER_NAME ?= donegal-mica-mlops
-TESTING_NAMESPACE ?= testing
-PRODUCTION_NAMESPACE ?= production
-LOCAL_SERVE_PORT ?= 5050
-PORT ?= $(LOCAL_SERVE_PORT)
-DATA_ROWS ?= 500
-RANDOM_SEED ?= 42
-MIN_R2 ?= 0.80
-DRIFT_THRESHOLD ?= 0.30
-
-export GITHUB_USER REPO_NAME GITHUB_REPO GIT_BRANCH DOCKERHUB_USERNAME DOCKERHUB_TOKEN \
-       IMAGE_REPO IMAGE_NAME MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA IMAGE_TAG \
-       CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE LOCAL_SERVE_PORT PORT \
-       DATA_ROWS RANDOM_SEED MIN_R2 DRIFT_THRESHOLD
-
-.PHONY: help env-init env-check configure github-secrets version \
-        install generate-data clean-data ingest-clean train ensure-artifacts test \
+.PHONY: help env-init env-check configure github-secrets \
+        install ingest-clean train test \
         docker-build-push deploy-testing validate-testing promote-production \
         drift-check drift-retrain all \
-        kind-up kind-recreate kind-start kind-stop kind-delete kind-tls kind-runner \
-        kustomize-build k8s-status k8s-info dockerhub-status serve
+        kind-up kind-recreate kind-start kind-stop kind-delete \
+        k8s-status dockerhub-status
 
-##@ 1. Configuration (.env) & Versioning
-help: ## Show available MLOps pipeline, .env configuration, and KinD cluster targets
+##@ 1. Configuration (.env)
+help: ## Show available .env configuration, MLOps pipeline, and KinD cluster targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
-env-init: ## Initialize local .env file from .env.example if not already present
+env-init: ## Initialize local .env from .env.example if not already present
 	bash scripts/configure_env.sh init
 
-env-check: ## Validate and display active configuration loaded from .env
+env-check: ## Display active .env configuration and unified SemVer tag
 	bash scripts/configure_env.sh check
 
-configure: ## Sync .env settings into all K8s/Kustomize (testing & production)/KinD/ArgoCD YAML files
+configure: ## Sync .env settings into all K8s, Kustomize, KinD & ArgoCD YAML manifests
 	bash scripts/configure_env.sh configure
 
 github-secrets: ## Push .env secrets & variables to GitHub Actions via gh CLI
 	bash scripts/configure_env.sh github-secrets
 
-version: ## Print current unified Semantic Version (MAJOR.MINOR.MLFLOW_VER) + Git SHA release tag
-	@echo "SEMVER=v$(SEMVER) (MLflow Model v$(MODEL_VER)) | SHORT_SHA=g$(SHORT_SHA) | IMAGE_TAG=$(IMAGE_TAG)"
-
-##@ 2. MLOps Pipeline Stages & Gated Promotion
+##@ 2. MLOps Pipeline (Stages 1-4)
 install: ## Install Python dependencies from requirements/pipeline.txt
 	$(PYTHON) -m pip install --upgrade pip && $(PIP) install -r requirements/pipeline.txt
 
-generate-data: ## Stage 1A: Generate synthetic Donegal Mica raw dataset with quality defects
-	$(PYTHON) src/data/generate.py --output data/raw/mica_houses.csv --rows $(DATA_ROWS) --seed $(RANDOM_SEED)
+ingest-clean: ## Stage 1: Generate raw Donegal Mica CSV, drop leakage & validate Pandera contract
+	bash scripts/pipeline.sh ingest-clean
 
-clean-data: ## Stage 1B: Deduplicate, impute medians, drop leakage columns & validate Pandera schema
-	$(PYTHON) src/data/clean.py --input data/raw/mica_houses.csv --output data/processed/clean_mica.csv
+train: ## Stage 2: Train RandomForest, enforce R2 >= 0.80 gate, register @testing & export ONNX
+	bash scripts/pipeline.sh train
 
-ingest-clean: generate-data clean-data ## Stage 1: Execute full data ingestion, cleaning & Pandera validation
-
-train: ## Stage 2: Train RandomForestRegressor, register @testing in MLflow, enforce R2 >= 0.80 gate & export ONNX
-	PYTHON_BIN="$(PYTHON)" MIN_R2="$(MIN_R2)" bash scripts/pipeline.sh train
-
-ensure-artifacts: ## Ensure model.onnx and reference_data.csv exist before container build or drift monitoring
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh ensure-artifacts
-
-test: ## Run end-to-end pytest verification suite
+test: ## Run 4-stage pytest verification suite
 	$(PYTEST) -v
 
-docker-build-push: ## Stage 3A: Build Model-Baked ONNX Docker image and push v1.2.N-gSHA, v1.2.N, latest to Docker Hub
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh docker-build-push
+docker-build-push: ## Stage 3A: Build slim ONNX container and push SemVer + SHA tags to Docker Hub
+	bash scripts/pipeline.sh docker-build-push
 
-deploy-testing: ## Stage 3B: Update k8s/overlays/testing image tag & deploy candidate build to 'testing' namespace
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh deploy-testing
+deploy-testing: ## Stage 3B: Update k8s/overlays/testing newTag & deploy candidate to 'testing'
+	bash scripts/pipeline.sh deploy-testing
 
-validate-testing: ## Stage 3C: Run 5-check validation against 'testing' namespace, log to MLflow & promote -> @production
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh validate-testing
+validate-testing: ## Stage 3C: Run 5-check validation gate on 'testing' & promote MLflow -> @production
+	bash scripts/pipeline.sh validate-testing
 
-promote-production: ## Stage 3D: Promote validated build to 'production' Kustomize overlay & commit [skip ci] to main
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh promote-production
+promote-production: ## Stage 3D: Promote validated newTag to k8s/overlays/production ([skip ci])
+	bash scripts/pipeline.sh promote-production
 
-drift-check: ## Stage 4A: Run Evidently drift monitor locally (with simulated distribution shift)
-	PYTHON_BIN="$(PYTHON)" SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/pipeline.sh drift-retrain
+drift-check: ## Stage 4A: Run Evidently drift check locally (simulated shift, no CI dispatch)
+	SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/pipeline.sh drift-retrain
 
-drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 retraining if drift detected
-	PYTHON_BIN="$(PYTHON)" bash scripts/pipeline.sh drift-retrain
+drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 if drift >= 30%
+	bash scripts/pipeline.sh drift-retrain
 
-all: ingest-clean train test validate-testing drift-check ## Run complete local MLOps pipeline + pytest + validation + drift check
+all: ingest-clean train test validate-testing drift-check ## Run full local MLOps pipeline + pytest + gate + drift check
 
-##@ 3. KinD Multi-Node Cluster Lifecycle
-kind-up: ## Create/update 3-node KinD cluster, HTTPS TLS (:443), MLflow, ArgoCD, Runner, Testing Gate & Production
-	PYTHON_BIN="$(PYTHON)" bash scripts/kind_cluster.sh up
+##@ 3. KinD Cluster & Live Status
+kind-up: ## Provision/verify 3-node KinD cluster, mkcert HTTPS (:443), MLflow, ArgoCD & workloads
+	bash scripts/kind_cluster.sh up
 
-kind-recreate: ## Delete existing KinD cluster and provision a fresh 3-node cluster from scratch
-	PYTHON_BIN="$(PYTHON)" bash scripts/kind_cluster.sh recreate
+kind-recreate: ## Delete existing KinD cluster and rebuild from scratch
+	bash scripts/kind_cluster.sh recreate
 
-kind-start: ## Start stopped 3-node KinD cluster containers and wait until pods are healthy
-	PYTHON_BIN="$(PYTHON)" bash scripts/kind_cluster.sh start
+kind-start: ## Resume stopped KinD containers and wait until pods are healthy
+	bash scripts/kind_cluster.sh start
 
-kind-stop: ## Gracefully stop 3-node KinD cluster containers without losing state
+kind-stop: ## Stop KinD containers without losing cluster state
 	bash scripts/kind_cluster.sh stop
 
-kind-delete: ## Delete and tear down the 3-node KinD cluster completely
+kind-delete: ## Destroy the 3-node KinD cluster completely
 	bash scripts/kind_cluster.sh delete
 
-kind-tls: ## Generate/install trusted mkcert TLS certificates for https://*.localtest.me and sync K8s TLS secrets
-	bash scripts/kind_cluster.sh tls
-
-kind-runner: ## Register/refresh the in-cluster GitHub Actions self-hosted runner pod inside KinD
-	bash scripts/kind_cluster.sh register-runner
-
-##@ 4. Observability, Docker Hub & Local Serving
-kustomize-build: ## Render and validate both 'testing' and 'production' Kustomize overlays
-	kubectl kustomize k8s/overlays/testing >/dev/null
-	kubectl kustomize k8s/overlays/production
-
-k8s-status: ## Compact 5-section dashboard: Nodes, Pods, ArgoCD Apps, HTTPS Health/Creds & Docker Hub Tags
+k8s-status: ## 5-section dashboard: Nodes, Pods, ArgoCD, HTTPS (:443) Health/Creds & Docker Hub
 	bash scripts/k8s_status.sh all
 
-k8s-info: ## Show HTTPS (:443) URLs, live health badges, and ArgoCD credentials
-	bash scripts/k8s_status.sh info
-
-dockerhub-status: ## Query live Docker Hub OCI Registry tags & SHA-256 digests for l00204886/donegal-mica-api
+dockerhub-status: ## Query live Docker Hub OCI Registry tags & SHA-256 digests
 	bash scripts/k8s_status.sh dockerhub
-
-serve: ## Run the Flask + ONNX Runtime API & UI standalone via Gunicorn (outside Kubernetes)
-	$(GUNICORN) --bind 0.0.0.0:$(PORT) --workers 2 src.inference.app:app
