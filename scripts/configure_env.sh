@@ -2,7 +2,11 @@
 # ==============================================================================
 # Portable Environment & Manifest Configurator (scripts/configure_env.sh)
 # ==============================================================================
+# Keeps `.env` as the single source of truth across local dev, Kubernetes/KinD,
+# Kustomize, ArgoCD, and GitHub Actions variables/secrets.
+#
 # Subcommands: {init|check|configure|github-secrets}
+# ==============================================================================
 
 set -euo pipefail
 
@@ -13,6 +17,21 @@ source "${SCRIPT_DIR}/common.sh"
 
 ACTION="${1:-check}"
 
+# Cross-platform (macOS + Linux) in-place `sed -E` helper that cleans up `.bak` files.
+sed_inplace() {
+  local file="$1"
+  shift
+  [[ -f "${file}" ]] || return 0
+  local expr
+  for expr in "$@"; do
+    sed -i.bak -E "${expr}" "${file}"
+  done
+  rm -f "${file}.bak"
+}
+
+# ==============================================================================
+# 1. Initialize & Inspect `.env`
+# ==============================================================================
 init_env() {
   if [[ ! -f ".env" ]]; then
     cp ".env.example" ".env"
@@ -57,61 +76,41 @@ check_env() {
 EOF
 }
 
+# ==============================================================================
+# 2. Propagate `.env` Values into Kubernetes, Kustomize & KinD Manifests
+# ==============================================================================
 sync_manifests() {
   load_project_env
   echo "[configure_env] Synchronizing Kubernetes, Kustomize & KinD manifests from .env..."
 
-  if [[ -f "kind-config.yaml" ]]; then
-    sed -i.bak -E "s|^name: .*|name: ${CLUSTER_NAME}|g" kind-config.yaml
-    rm -f kind-config.yaml.bak
-  fi
+  sed_inplace "kind-config.yaml" "s|^name: .*|name: ${CLUSTER_NAME}|g"
+  sed_inplace "k8s/argocd-app.yaml" \
+    "s|repoURL: .*|repoURL: https://github.com/${GITHUB_REPO}.git|g" \
+    "s|targetRevision: .*|targetRevision: ${GIT_BRANCH}|g"
+  sed_inplace "k8s/infra/github-runner.yaml" \
+    "/name: REPO_URL/{n;s|value: .*|value: \"https://github.com/${GITHUB_REPO}\"|;}" \
+    "/name: RUNNER_NAME/{n;s|value: .*|value: \"${RUNNER_NAME}\"|;}" \
+    "/name: LABELS/{n;s|value: .*|value: \"${RUNNER_LABELS}\"|;}"
 
-  if [[ -f "k8s/argocd-app.yaml" ]]; then
-    sed -i.bak -E "s|repoURL: .*|repoURL: https://github.com/${GITHUB_REPO}.git|g" k8s/argocd-app.yaml
-    sed -i.bak -E "s|targetRevision: .*|targetRevision: ${GIT_BRANCH}|g" k8s/argocd-app.yaml
-    rm -f k8s/argocd-app.yaml.bak
-  fi
-
-  if [[ -f "k8s/infra/github-runner.yaml" ]]; then
-    sed -i.bak -E "/name: REPO_URL/{n;s|value: .*|value: \"https://github.com/${GITHUB_REPO}\"|;}" k8s/infra/github-runner.yaml
-    sed -i.bak -E "/name: RUNNER_NAME/{n;s|value: .*|value: \"${RUNNER_NAME}\"|;}" k8s/infra/github-runner.yaml
-    sed -i.bak -E "/name: LABELS/{n;s|value: .*|value: \"${RUNNER_LABELS}\"|;}" k8s/infra/github-runner.yaml
-    rm -f k8s/infra/github-runner.yaml.bak
-  fi
-
-  for kfile in \
-    k8s/base/kustomization.yaml \
-    k8s/overlays/testing/kustomization.yaml \
-    k8s/overlays/production/kustomization.yaml; do
-    if [[ -f "${kfile}" ]]; then
-      sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" "${kfile}"
-      rm -f "${kfile}.bak"
-    fi
+  # Keep image repository name synchronized across base and both Kustomize overlays.
+  local kfile
+  for kfile in k8s/base/kustomization.yaml k8s/overlays/testing/kustomization.yaml k8s/overlays/production/kustomization.yaml; do
+    sed_inplace "${kfile}" "s|newName: .*|newName: ${IMAGE_NAME}|g"
   done
 
-  if [[ -f "k8s/base/ingress.yaml" ]]; then
-    sed -i.bak -E "s|- mica-prod\.localtest\.me|- ${APP_HOST}|g" k8s/base/ingress.yaml
-    sed -i.bak -E "s|host: .*|host: ${APP_HOST}|g" k8s/base/ingress.yaml
-    rm -f k8s/base/ingress.yaml.bak
-  fi
-  if [[ -f "k8s/overlays/testing/kustomization.yaml" ]]; then
-    sed -i.bak -E "s|^namespace: .*|namespace: ${TESTING_NAMESPACE}|g" k8s/overlays/testing/kustomization.yaml
-    sed -i.bak -E "s|- host: .*|- host: ${APP_TEST_HOST}|g" k8s/overlays/testing/kustomization.yaml
-    rm -f k8s/overlays/testing/kustomization.yaml.bak
-  fi
-  if [[ -f "k8s/overlays/production/kustomization.yaml" ]]; then
-    sed -i.bak -E "s|^namespace: .*|namespace: ${PRODUCTION_NAMESPACE}|g" k8s/overlays/production/kustomization.yaml
-    rm -f k8s/overlays/production/kustomization.yaml.bak
-  fi
-  if [[ -f "k8s/infra/mlflow.yaml" ]]; then
-    sed -i.bak -E "s|- host: .*|- host: ${MLFLOW_HOST}|g" k8s/infra/mlflow.yaml
-    rm -f k8s/infra/mlflow.yaml.bak
-  fi
-  if [[ -f "k8s/infra/argocd-ingress.yaml" ]]; then
-    sed -i.bak -E "s|- host: .*|- host: ${ARGOCD_HOST}|g" k8s/infra/argocd-ingress.yaml
-    rm -f k8s/infra/argocd-ingress.yaml.bak
-  fi
+  # Sync Ingress hostnames and overlay namespaces.
+  sed_inplace "k8s/base/ingress.yaml" \
+    "s|- mica-prod\.localtest\.me|- ${APP_HOST}|g" \
+    "s|host: .*|host: ${APP_HOST}|g"
+  sed_inplace "k8s/overlays/testing/kustomization.yaml" \
+    "s|^namespace: .*|namespace: ${TESTING_NAMESPACE}|g" \
+    "s|- host: .*|- host: ${APP_TEST_HOST}|g"
+  sed_inplace "k8s/overlays/production/kustomization.yaml" \
+    "s|^namespace: .*|namespace: ${PRODUCTION_NAMESPACE}|g"
+  sed_inplace "k8s/infra/mlflow.yaml" "s|- host: .*|- host: ${MLFLOW_HOST}|g"
+  sed_inplace "k8s/infra/argocd-ingress.yaml" "s|- host: .*|- host: ${ARGOCD_HOST}|g"
 
+  # Dry-run Kustomize rendering to catch any YAML syntax issues immediately.
   if command -v kubectl >/dev/null 2>&1; then
     kubectl kustomize k8s/overlays/testing >/dev/null
     kubectl kustomize k8s/overlays/production >/dev/null
@@ -119,6 +118,9 @@ sync_manifests() {
   fi
 }
 
+# ==============================================================================
+# 3. Push Variables & Secrets to GitHub Actions (`gh` CLI)
+# ==============================================================================
 sync_github_secrets() {
   load_project_env
   if ! command -v gh >/dev/null 2>&1; then
@@ -127,6 +129,7 @@ sync_github_secrets() {
   fi
 
   echo "[configure_env] Syncing variables and secrets to GitHub repository ${GITHUB_REPO}..."
+  local var_name
   for var_name in IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
     gh variable set "${var_name}" --body "${!var_name}" --repo "${GITHUB_REPO}"
   done
@@ -142,22 +145,14 @@ sync_github_secrets() {
   fi
 }
 
+# ==============================================================================
+# 4. CLI Mode Dispatcher
+# ==============================================================================
 case "${ACTION}" in
-  init)
-    init_env
-    check_env
-    ;;
-  check|status)
-    check_env
-    ;;
-  sync|configure)
-    init_env
-    sync_manifests
-    check_env
-    ;;
-  github-secrets|secrets)
-    sync_github_secrets
-    ;;
+  init)                   init_env; check_env ;;
+  check|status)           check_env ;;
+  sync|configure)         init_env; sync_manifests; check_env ;;
+  github-secrets|secrets) sync_github_secrets ;;
   *)
     echo "Usage: bash scripts/configure_env.sh {init|check|configure|github-secrets}"
     exit 1

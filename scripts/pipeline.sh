@@ -2,6 +2,7 @@
 # ==============================================================================
 # Consolidated MLOps Pipeline Executor (scripts/pipeline.sh)
 # ==============================================================================
+# Shared execution layer invoked identically by `Makefile` and GitHub Actions.
 # Subcommands:
 #   - select-runner      : Output JSON runner array for GitHub Actions (KinD vs ubuntu-latest)
 #   - train              : Stage 2 training, MLflow @testing registration, R2 >= 0.80 gate & ONNX export
@@ -11,6 +12,7 @@
 #   - validate-testing   : Stage 3C run 5-check validation on testing namespace & promote MLflow -> @production
 #   - promote-production : Stage 3D update k8s/overlays/production image tag & commit [skip ci] to main
 #   - drift-retrain      : Stage 4 Evidently drift monitor and automated Stage 2 dispatch
+# ==============================================================================
 
 set -euo pipefail
 
@@ -22,11 +24,49 @@ load_project_env
 
 ACTION="${1:-help}"
 
+# ==============================================================================
+# 1. Shared Kustomize & GitOps Helpers
+# ==============================================================================
+update_kustomize_version_fields() {
+  local kfile="$1"
+  [[ -f "${kfile}" ]] || return 0
+  sed -i.bak -E \
+    -e "s|newName: .*|newName: ${IMAGE_NAME}|g" \
+    -e "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" \
+    -e "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${IMAGE_TAG}\"|g" \
+    -e "s|mlops\.atu\.ie/semver: .*|mlops.atu.ie/semver: \"v${SEMVER}\"|g" \
+    -e "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${SEMVER}\"|g" \
+    "${kfile}"
+  rm -f "${kfile}.bak"
+}
+
+# Commits & pushes GitOps changes with `[skip ci]` so ArgoCD selfHeal aligns
+# without triggering an infinite GitHub Actions CI loop.
+gitops_commit_and_push() {
+  local commit_msg="$1"
+  shift
+  [[ "${COMMIT_AND_PUSH:-true}" == "true" ]] || return 0
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+
+  git config user.name "${GIT_AUTHOR_NAME:-github-actions[bot]}"
+  git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
+  if ! git diff --quiet "$@" 2>/dev/null; then
+    git add "$@"
+    git commit -m "${commit_msg}" || true
+    git push origin "HEAD:${GIT_BRANCH}" || true
+  fi
+}
+
+# ==============================================================================
+# 2. Stage 2 Helpers: Hybrid Runner Routing & Training
+# ==============================================================================
 run_select_runner() {
   local mode="${REQUESTED_MODE:-auto}"
   local repo="${GITHUB_REPOSITORY:-${GITHUB_REPO}}"
   local out_val='["ubuntu-latest"]'
 
+  # Prefer the in-cluster KinD runner pod when online so MLflow calls stay local;
+  # otherwise fall back cleanly to `ubuntu-latest`.
   if [[ "${mode}" == "kind-cluster" ]]; then
     out_val='["self-hosted","kind-cluster"]'
   elif [[ "${mode}" == "auto" ]] && command -v gh >/dev/null 2>&1; then
@@ -52,7 +92,7 @@ run_select_runner() {
 
 run_train() {
   ensure_venv_if_needed
-  local py tracking_uri
+  local py tracking_uri ca_env=""
   py=$(resolve_python)
 
   if [[ ! -f "${CLEAN_CSV}" ]]; then
@@ -61,8 +101,8 @@ run_train() {
     "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
   fi
 
+  # Scope `certs/rootCA.pem` strictly to local HTTPS MLflow calls so public API SSL stays intact.
   tracking_uri=$(resolve_mlflow_uri)
-  local ca_env=""
   [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
   echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2})..."
   REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
@@ -82,6 +122,9 @@ run_ensure_artifacts() {
   sync_mlflow_metadata
 }
 
+# ==============================================================================
+# 3. Stage 3: Slim Container Build, `testing` Gate & `production` Promotion
+# ==============================================================================
 run_docker_build_push() {
   run_ensure_artifacts
   local semver_tag="v${SEMVER}"
@@ -111,37 +154,16 @@ run_docker_build_push() {
   fi
 }
 
-update_kustomize_version_fields() {
-  local kfile="$1"
-  [[ -f "${kfile}" ]] || return 0
-  sed -i.bak -E "s|newName: .*|newName: ${IMAGE_NAME}|g" "${kfile}"
-  sed -i.bak -E "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" "${kfile}"
-  sed -i.bak -E "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${IMAGE_TAG}\"|g" "${kfile}"
-  sed -i.bak -E "s|mlops\.atu\.ie/semver: .*|mlops.atu.ie/semver: \"v${SEMVER}\"|g" "${kfile}"
-  sed -i.bak -E "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${SEMVER}\"|g" "${kfile}"
-  rm -f "${kfile}.bak"
-}
-
 run_deploy_testing() {
   sync_mlflow_metadata
-  local commit_and_push="${COMMIT_AND_PUSH:-true}"
   echo "[pipeline:deploy-testing] Updating k8s/overlays/testing/kustomization.yaml -> ${IMAGE_NAME}:${IMAGE_TAG}..."
   update_kustomize_version_fields "k8s/overlays/testing/kustomization.yaml"
+  command -v kubectl >/dev/null 2>&1 && kubectl kustomize k8s/overlays/testing >/dev/null
 
-  if command -v kubectl >/dev/null 2>&1; then
-    kubectl kustomize k8s/overlays/testing >/dev/null
-  fi
-
-  # Commit & push testing overlay first so ArgoCD selfHeal aligns with the candidate rollout
-  if [[ "${commit_and_push}" == "true" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git config user.name "${GIT_AUTHOR_NAME:-github-actions[bot]}"
-    git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
-    if ! git diff --quiet k8s/overlays/testing/kustomization.yaml 2>/dev/null; then
-      git add k8s/overlays/testing/kustomization.yaml
-      git commit -m "chore(gitops): deploy candidate ${IMAGE_NAME}:${IMAGE_TAG} to testing [skip ci]" || true
-      git push origin "HEAD:${GIT_BRANCH}" || true
-    fi
-  fi
+  # Commit & push to Git BEFORE applying to cluster so ArgoCD `selfHeal` matches the rollout.
+  gitops_commit_and_push \
+    "chore(gitops): deploy candidate ${IMAGE_NAME}:${IMAGE_TAG} to testing [skip ci]" \
+    k8s/overlays/testing/kustomization.yaml
 
   if is_k8s_cluster_reachable; then
     kubectl annotate application "${ARGOCD_TEST_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
@@ -170,34 +192,21 @@ run_validate_testing() {
 
 run_promote_production() {
   sync_mlflow_metadata
-  local commit_and_push="${COMMIT_AND_PUSH:-true}"
+  # Read the exact `newTag` validated in `testing` so `production` never drifts even if `HEAD` changed.
   local testing_tag
   testing_tag=$(grep -E 'newTag:' k8s/overlays/testing/kustomization.yaml 2>/dev/null | head -n 1 | awk '{print $2}' | tr -d '"' || true)
-  if [[ -n "${testing_tag}" ]]; then
-    IMAGE_TAG="${testing_tag}"
-  fi
+  [[ -n "${testing_tag}" ]] && IMAGE_TAG="${testing_tag}"
 
   echo "[pipeline:promote-production] Promoting validated testing tag ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlay..."
   update_kustomize_version_fields "k8s/overlays/production/kustomization.yaml"
+  command -v kubectl >/dev/null 2>&1 && kubectl kustomize k8s/overlays/production >/dev/null
 
-  if command -v kubectl >/dev/null 2>&1; then
-    kubectl kustomize k8s/overlays/production >/dev/null
-  fi
-
-  if [[ "${commit_and_push}" == "true" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git config user.name "${GIT_AUTHOR_NAME:-github-actions[bot]}"
-    git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
-
-    if ! git diff --quiet k8s/ artifacts/reference_data.csv 2>/dev/null; then
-      git add \
-        k8s/base/kustomization.yaml \
-        k8s/overlays/testing/kustomization.yaml \
-        k8s/overlays/production/kustomization.yaml \
-        artifacts/reference_data.csv
-      git commit -m "chore(gitops): promote validated ${IMAGE_NAME}:${IMAGE_TAG} from testing to production [skip ci]" || true
-      git push origin "HEAD:${GIT_BRANCH}" || true
-    fi
-  fi
+  gitops_commit_and_push \
+    "chore(gitops): promote validated ${IMAGE_NAME}:${IMAGE_TAG} from testing to production [skip ci]" \
+    k8s/base/kustomization.yaml \
+    k8s/overlays/testing/kustomization.yaml \
+    k8s/overlays/production/kustomization.yaml \
+    artifacts/reference_data.csv
 
   if is_k8s_cluster_reachable; then
     kubectl annotate application "${ARGOCD_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
@@ -209,6 +218,9 @@ run_promote_production() {
   fi
 }
 
+# ==============================================================================
+# 4. Stage 4: Evidently Drift Check & Automated Retrain Dispatch
+# ==============================================================================
 run_drift_retrain() {
   ensure_venv_if_needed
   local py simulate_drift trigger_workflow sim_flag summary_json drift_detected drifted_share
@@ -221,6 +233,7 @@ run_drift_retrain() {
   [[ "${simulate_drift}" == "true" ]] && sim_flag="--simulate-drift"
 
   echo "[pipeline:drift] Running Evidently drift detection (SIMULATE_DRIFT=${simulate_drift}, threshold=${DRIFT_THRESHOLD})..."
+  # `--no-exit-code` ensures `artifacts/drift_report.html` is saved & uploaded even when drift trips.
   summary_json=$(
     "${py}" src/monitoring/drift_cli.py \
       --reference-csv "${REFERENCE_OUT}" \
@@ -249,6 +262,9 @@ run_drift_retrain() {
   fi
 }
 
+# ==============================================================================
+# 5. CLI Mode Dispatcher
+# ==============================================================================
 case "${ACTION}" in
   select-runner)      run_select_runner ;;
   train)              run_train ;;

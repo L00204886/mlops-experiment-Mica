@@ -4,22 +4,38 @@
 # ==============================================================================
 # Sourced by configure_env.sh, pipeline.sh, kind_cluster.sh, and k8s_status.sh.
 # Preserves caller-provided CI environment variables (e.g. DOCKERHUB_TOKEN).
+# ==============================================================================
+
+# ==============================================================================
+# 1. Environment Loading & Unified Semantic Versioning (`v1.2.<N>-g<sha7>`)
+# ==============================================================================
+read_metadata_version() {
+  local meta_file="${1:-artifacts/model_metadata.json}"
+  [[ -f "${meta_file}" ]] || return 0
+  python3 -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    v = d.get("registered_model_version") or d.get("model_version") or ""
+    if v:
+        print(v)
+except Exception:
+    pass
+' "${meta_file}" 2>/dev/null || true
+}
 
 load_project_env() {
   local env_file key val
+  # Load `.env.example` then `.env`, never overwriting non-empty CI secrets (like DOCKERHUB_TOKEN).
   for env_file in ".env.example" ".env"; do
     [[ -f "${env_file}" ]] || continue
     while IFS='=' read -r key val; do
       [[ -z "${key}" || "${key}" =~ ^[[:space:]]*# ]] && continue
       key="$(echo "${key}" | xargs)"
       if [[ "${env_file}" == ".env.example" ]]; then
-        if [[ -z "${!key+x}" ]]; then
-          export "${key}=${val}"
-        fi
+        [[ -z "${!key+x}" ]] && export "${key}=${val}"
       else
-        if [[ -z "${!key+x}" || -z "${!key}" ]]; then
-          export "${key}=${val}"
-        fi
+        [[ -z "${!key+x}" || -z "${!key}" ]] && export "${key}=${val}"
       fi
     done < "${env_file}"
   done
@@ -74,8 +90,11 @@ load_project_env() {
   export VALIDATION_REPORT_OUT="${VALIDATION_REPORT_OUT:-artifacts/testing_validation_report.json}"
   export REPORT_HTML="${REPORT_HTML:-artifacts/drift_report.html}"
 
+  # Build unified SemVer (`1.2.<MLFLOW_VER>`) and `v1.2.<N>-g<sha7>` image tag;
+  # normalize raw 40-char Git SHAs into the SemVer tag format.
   MAJOR_MINOR="${MAJOR_MINOR:-$(if [[ -f VERSION ]]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi)}"
-  MODEL_VER="${MODEL_VER:-$(python3 -c 'import json; d=json.load(open("artifacts/model_metadata.json")); print(d.get("registered_model_version") or d.get("model_version") or "1")' 2>/dev/null || echo 1)}"
+  MODEL_VER="${MODEL_VER:-$(read_metadata_version "${METADATA_OUT}")}"
+  MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${SEMVER:-${MAJOR_MINOR}.${MODEL_VER}}"
   SHORT_SHA="${SHORT_SHA:-$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}"
   export MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA
@@ -84,6 +103,9 @@ load_project_env() {
   fi
 }
 
+# ==============================================================================
+# 2. Python Runtime & Kubernetes Reachability Helpers
+# ==============================================================================
 resolve_python() {
   if [[ -x ".venv/bin/python" ]]; then
     echo ".venv/bin/python"
@@ -98,6 +120,7 @@ resolve_python() {
   fi
 }
 
+# Ensures a Python 3.11 `.venv` with `requirements/pipeline.txt` exists (used by self-hosted KinD pods).
 ensure_venv_if_needed() {
   local py
   py=$(resolve_python)
@@ -109,9 +132,7 @@ ensure_venv_if_needed() {
       .venv/bin/pip install -r requirements/pipeline.txt -q
     else
       export PATH="${HOME}/.local/bin:${PATH}"
-      if ! command -v uv >/dev/null 2>&1; then
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-      fi
+      command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh
       uv venv --python 3.11 .venv
       uv pip install -r requirements/pipeline.txt --python .venv/bin/python
     fi
@@ -122,6 +143,14 @@ is_k8s_cluster_reachable() {
   command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1
 }
 
+# ==============================================================================
+# 3. MLflow URI Auto-Detection & Metadata Synchronization
+# ==============================================================================
+# Auto-detects the active MLflow tracking endpoint:
+#   1) Explicit MLFLOW_TRACKING_URI env override
+#   2) In-cluster Kubernetes DNS (when running on the KinD runner pod)
+#   3) Local mkcert HTTPS Ingress (`https://mlflow.localtest.me`)
+#   4) Ephemeral `./mlruns` file store (cloud CI fallback when KinD is offline)
 resolve_mlflow_uri() {
   if [[ -n "${MLFLOW_TRACKING_URI:-}" ]]; then
     echo "${MLFLOW_TRACKING_URI}"
@@ -134,16 +163,13 @@ resolve_mlflow_uri() {
   fi
 }
 
+# Queries live MLflow (if reachable) for the `@testing` / `@production` version,
+# then updates `artifacts/model_metadata.json` and exports SemVer variables.
 sync_mlflow_metadata() {
-  local live_ver=""
-  local mlflow_base=""
-  if curl -fsS --max-time 2 "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000/health" >/dev/null 2>&1; then
-    mlflow_base="http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
-  elif curl -kfsS --max-time 2 "https://${MLFLOW_HOST}/health" >/dev/null 2>&1; then
-    mlflow_base="https://${MLFLOW_HOST}"
-  fi
+  local live_ver="" mlflow_base
+  mlflow_base=$(resolve_mlflow_uri)
 
-  if [[ -n "${mlflow_base}" ]]; then
+  if [[ "${mlflow_base}" == http* ]]; then
     live_ver=$(curl -kfsS --max-time 2 "${mlflow_base}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME}" 2>/dev/null | python3 -c '
 import json, sys
 try:
@@ -157,13 +183,8 @@ except Exception:
 ' 2>/dev/null || echo "")
   fi
 
-  if [[ -z "${live_ver}" ]] && [[ -f "${METADATA_OUT}" ]]; then
-    live_ver=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("registered_model_version") or d.get("model_version") or "")' "${METADATA_OUT}" 2>/dev/null || echo "")
-  fi
-
-  if [[ -n "${live_ver}" ]]; then
-    MODEL_VER="${live_ver}"
-  fi
+  [[ -z "${live_ver}" ]] && live_ver=$(read_metadata_version "${METADATA_OUT}")
+  [[ -n "${live_ver}" ]] && MODEL_VER="${live_ver}"
   MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
   if [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -185,7 +206,7 @@ meta.update({
     "model_version": ver,
     "semver": semver,
     "release_tag": tag,
-    "container_image": "{}:{}".format(img, tag),
+    "container_image": f"{img}:{tag}",
     "onnx_sha256": sha,
 })
 meta_p.parent.mkdir(parents=True, exist_ok=True)
