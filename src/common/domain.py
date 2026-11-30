@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """Shared Donegal Mica Domain Constants, Feature Contracts, Scenarios & Risk Tiers.
 
 Pipeline Role:

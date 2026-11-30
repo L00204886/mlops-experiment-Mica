@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """Drift Traffic Simulator & Closed-Loop Retraining Control Plane (`src/monitoring/simulator.py`).
 
 Isolated Flask Blueprint (`monitoring_simulator`) serving:

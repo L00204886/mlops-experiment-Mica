@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 # ==============================================================================
 # Compact Kubernetes Status, HTTPS (:443) Subdomains & Docker Hub Inspector
 # (scripts/k8s_status.sh)

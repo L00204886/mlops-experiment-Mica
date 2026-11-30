@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """WSGI Application Factory (`src/inference/app.py`).
 
 Composes the four single-responsibility Flask Blueprints into one Gunicorn app:

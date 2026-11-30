@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """Core MLOps Pipeline Test Suite (`tests/test_pipeline.py`).
 
 Design Principles:

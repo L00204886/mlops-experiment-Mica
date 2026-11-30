@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """Stage 2: Model Training, MLflow Registry Lineage, Quality Gate & ONNX Export (`src/training/train.py`).
 
 Pipeline Role:

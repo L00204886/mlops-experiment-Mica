@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """Stage 4: Continuous Data Drift Monitoring with Evidently (`src/monitoring/drift_cli.py`).
 
 Pipeline Role:

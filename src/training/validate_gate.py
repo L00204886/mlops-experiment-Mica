@@ -1,3 +1,6 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
 """Stage 3C: Pre-Production `testing` Namespace Gate & MLflow Promotion (`src/training/validate_gate.py`).
 
 Pipeline Role:
