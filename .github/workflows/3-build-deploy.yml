@@ -8,16 +8,17 @@
 #   - Stage 3A (Docker Hub) : Builds slim 5-package `docker/Dockerfile` (baking
 #                             `model.onnx`) and pushes `v1.2.<N>-g<sha7>`, `v1.2.<N>`,
 #                             and `latest` to Docker Hub.
-#   - Stage 3B (`testing`)  : Mutates `k8s/overlays/testing/kustomization.yaml`
-#                             (`newTag` + SemVer labels) and pushes a `[skip ci]`
-#                             commit so ArgoCD rolls out ONLY the `testing` pod.
+#   - Stage 3B (`testing`)  : Syncs `k8s/overlays/testing/kustomization.yaml`
+#                             (`newTag` + SemVer labels) onto the dedicated `gitops`
+#                             branch via an isolated `git worktree` so ArgoCD rolls
+#                             out ONLY the `testing` pod (`main` stays 100% clean).
 #   - Stage 3C (Gate + MLflow): Runs 5 checks (`validate_gate.py`). On pass, writes
 #                             `testing_validation_report.json`, logs gate metrics to
 #                             MLflow, and transitions alias `@testing` -> `@production`.
 #                             On failure, aborts BEFORE `production` is ever touched.
 #   - Stage 3D (`production`): Copies the exact validated `newTag` from `testing` into
-#                             `k8s/overlays/production/kustomization.yaml` and pushes
-#                             a `[skip ci]` commit so ArgoCD updates the 2 `prod` pods.
+#                             `k8s/overlays/production/kustomization.yaml` on `gitops`,
+#                             so ArgoCD updates the 2 `production` pods.
 # ==============================================================================
 
 name: "3 - Build Model-Baked Container, Validate in Testing & Promote to Production"
@@ -45,11 +46,16 @@ on:
         default: ""
         type: string
 
-# `contents: write` is required because Stages 3B and 3D `git commit` and `git push`
-# updated Kustomize image tags (`k8s/overlays/*`) directly back to `main` for ArgoCD.
+# `contents: write` is required because Stages 3B and 3D push updated Kustomize
+# image tags (`k8s/overlays/*`) to the dedicated `gitops` state branch for ArgoCD.
 permissions:
   contents: write
   actions: read
+
+# Queue back-to-back CD runs in order so pushes to `origin/gitops` never race.
+concurrency:
+  group: stage3-cd-gitops
+  cancel-in-progress: false
 
 jobs:
   build-validate-and-promote:
@@ -58,15 +64,16 @@ jobs:
     # Guard: `workflow_run` fires even if Stage 2 failed; only proceed when Stage 2's
     # `R2 >= 0.80` gate passed (`conclusion == 'success'`) or on explicit `workflow_dispatch`.
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
-    # Resolves target Docker image repo and optional SemVer overrides passed via dispatch.
+    # Resolves target Docker image repo, `gitops` state branch, and optional SemVer overrides.
     env:
+      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'gitops' }}
       IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
       MODEL_VER: ${{ inputs.model_version || '' }}
       IMAGE_TAG: ${{ inputs.release_tag || '' }}
 
     steps:
-      # Checks out mutable `ref: main` (not detached HEAD) with full history (`fetch-depth: 0`)
-      # so `git rev-parse --short=7 HEAD` works and Stages 3B/3D can push GitOps commits to `main`.
+      # Checks out `ref: main` with full history (`fetch-depth: 0`) so `git rev-parse --short=7 HEAD`
+      # computes the exact `main` commit SHA while Stages 3B/3D push overlays to `origin/gitops`.
       - name: Checkout Repository (main)
         uses: actions/checkout@v4
         with:
@@ -115,9 +122,9 @@ jobs:
 
       # Stage 3B (`scripts/pipeline.sh deploy-testing`) — WHAT CHANGES:
       # - Updates `k8s/overlays/testing/kustomization.yaml` (`newTag: "v1.2.<N>-g<sha7>"`,
-      #   `app.kubernetes.io/version`, and `mlops.atu.ie/semver`).
-      # - Commits & pushes to `main` with `[skip ci]` (prevents recursive CI loops and updates
-      #   Git BEFORE rollout so ArgoCD `selfHeal` reconciles the `testing` pod instead of reverting).
+      #   `app.kubernetes.io/version`, and `mlops.atu.ie/semver`) inside an isolated `git worktree`.
+      # - Commits & pushes to `origin/gitops` (keeping `main` clean and updating ArgoCD's
+      #   watched `gitops` branch BEFORE rollout so `selfHeal` reconciles `testing`).
       # - `production` overlay is NOT modified yet.
       - name: Stage 3B - Deploy Candidate Build to Testing Namespace
         run: make deploy-testing
@@ -144,10 +151,10 @@ jobs:
           retention-days: 30
 
       # Stage 3D (`scripts/pipeline.sh promote-production`) — WHAT CHANGES:
-      # - Reads the exact `newTag` (`v1.2.<N>-g<sha7>`) directly from `k8s/overlays/testing/kustomization.yaml`
-      #   (ensuring `production` gets the exact image validated in 3C even after 3B's commit advanced `HEAD`).
-      # - Updates `k8s/overlays/production/kustomization.yaml` (`newTag`, `semver`, `version`) + `reference_data.csv`.
-      # - Commits & pushes to `main` with `[skip ci]`, triggering ArgoCD (`donegal-mica-production`)
-      #   to roll out the 2 anti-affinity replicas across `worker` and `worker2` in `production`.
+      # - Reads the exact `newTag` (`v1.2.<N>-g<sha7>`) from `k8s/overlays/testing/kustomization.yaml`
+      #   on the `gitops` branch, guaranteeing `production` receives the exact image validated in 3C.
+      # - Updates `k8s/overlays/production/kustomization.yaml` (`newTag`, `semver`, `version`) and
+      #   pushes to `origin/gitops`, triggering ArgoCD (`donegal-mica-production`) to roll out
+      #   the 2 anti-affinity replicas across `worker` and `worker2` in `production`.
       - name: Stage 3D - Gated Promotion to Production Namespace
         run: make promote-production

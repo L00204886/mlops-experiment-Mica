@@ -12,9 +12,9 @@
 #   - train              : Stage 2 training, MLflow @testing registration, R2 >= 0.80 gate & ONNX export
 #   - ensure-artifacts   : Ensure model.onnx and reference_data.csv exist before container build or drift check
 #   - docker-build-push  : Stage 3A slim Docker build and Docker Hub push (v1.2.N-gSHA, v1.2.N, latest)
-#   - deploy-testing     : Stage 3B update k8s/overlays/testing image tag & deploy to testing namespace
+#   - deploy-testing     : Stage 3B push candidate newTag to `gitops` branch (`k8s/overlays/testing`) & deploy to testing
 #   - validate-testing   : Stage 3C run 5-check validation on testing namespace & promote MLflow -> @production
-#   - promote-production : Stage 3D update k8s/overlays/production image tag & commit [skip ci] to main
+#   - promote-production : Stage 3D promote validated testing newTag to `gitops` branch (`k8s/overlays/production`)
 #   - drift-retrain      : Stage 4 Evidently drift monitor and automated Stage 2 dispatch
 # ==============================================================================
 
@@ -31,6 +31,7 @@ ACTION="${1:-help}"
 # ==============================================================================
 # 1. Shared Kustomize & GitOps Helpers
 # ==============================================================================
+# Stamps unified `IMAGE_NAME`, `IMAGE_TAG` (`v1.2.N-gSHA`), and `mlops.atu.ie/*` SemVer labels into an overlay.
 update_kustomize_version_fields() {
   local kfile="$1"
   [[ -f "${kfile}" ]] || return 0
@@ -44,26 +45,58 @@ update_kustomize_version_fields() {
   rm -f "${kfile}.bak"
 }
 
-# Commits & pushes GitOps changes with `[skip ci]` so ArgoCD selfHeal aligns
-# without triggering an infinite GitHub Actions CI loop.
-gitops_commit_and_push() {
-  local commit_msg="$1"
-  shift
-  [[ "${COMMIT_AND_PUSH:-true}" == "true" ]] || return 0
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+# Syncs `k8s/base` + target overlay (`testing` or `production`) into a temporary `git worktree`
+# tracking `origin/${GITOPS_BRANCH}` (keeping `main` clean), then rolls out to KinD if reachable.
+sync_gitops_overlay() {
+  local env="$1" root_dir="." wt_dir=""
+  local app_name="${ARGOCD_APP_NAME}" ns="${PRODUCTION_NAMESPACE}" host="${APP_HOST}"
+  [[ "${env}" == "testing" ]] && { app_name="${ARGOCD_TEST_APP_NAME}"; ns="${TESTING_NAMESPACE}"; host="${APP_TEST_HOST}"; }
 
-  git config user.name "${GIT_AUTHOR_NAME:-github-actions[bot]}"
-  git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
-  if ! git diff --quiet "$@" 2>/dev/null; then
-    git add "$@"
-    git commit -m "${commit_msg}" || true
-    git push origin "HEAD:${GIT_BRANCH}" || true
+  if [[ "${COMMIT_AND_PUSH:-true}" == "true" ]] && git fetch origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
+    wt_dir=$(mktemp -d "${TMPDIR:-/tmp}/mica-gitops-XXXXXX")
+    trap '[[ -n "${wt_dir:-}" ]] && { git worktree remove --force "${wt_dir}" >/dev/null 2>&1 || rm -rf "${wt_dir}"; }; trap - RETURN' RETURN
+    git worktree add --detach "${wt_dir}" FETCH_HEAD >/dev/null 2>&1
+    cp -R k8s/base/. "${wt_dir}/k8s/base/"
+    root_dir="${wt_dir}"
+  fi
+
+  # Pin `production` to the exact `newTag` validated in `testing`.
+  if [[ "${env}" == "production" ]]; then
+    local testing_tag
+    testing_tag=$(awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' "${root_dir}/k8s/overlays/testing/kustomization.yaml" 2>/dev/null || true)
+    [[ -n "${testing_tag}" ]] && IMAGE_TAG="${testing_tag}"
+  fi
+
+  update_kustomize_version_fields "${root_dir}/k8s/overlays/${env}/kustomization.yaml"
+  command -v kubectl >/dev/null 2>&1 && kubectl kustomize "${root_dir}/k8s/overlays/${env}" >/dev/null
+
+  if [[ -n "${wt_dir}" ]]; then
+    git -C "${wt_dir}" add -A
+    git -C "${wt_dir}" diff --cached --quiet || {
+      git -C "${wt_dir}" \
+        -c user.name="${GIT_AUTHOR_NAME:-github-actions[bot]}" \
+        -c user.email="${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}" \
+        commit -m "chore(gitops): deploy ${IMAGE_NAME}:${IMAGE_TAG} to ${env}" >/dev/null
+      git -C "${wt_dir}" push origin "HEAD:refs/heads/${GITOPS_BRANCH}" || true
+    }
+  fi
+
+  if is_k8s_cluster_reachable; then
+    # Force ArgoCD hard-refresh before applying so `selfHeal` matches the rollout immediately.
+    kubectl annotate application "${app_name}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
+    kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl apply -k "${root_dir}/k8s/overlays/${env}"
+    kubectl rollout status deployment/donegal-mica-api -n "${ns}" --timeout=120s
+    echo "[pipeline:${env}] Ready in '${ns}' (https://${host}) -> ${IMAGE_NAME}:${IMAGE_TAG}"
+  else
+    echo "[pipeline:${env}] Synced k8s/overlays/${env} (${IMAGE_NAME}:${IMAGE_TAG}) to '${GITOPS_BRANCH}'."
   fi
 }
 
 # ==============================================================================
 # 2. Stages 1 & 2: Ingestion/Cleaning, Hybrid Runner Routing & Training
 # ==============================================================================
+# Stage 1: Synthesizes raw Donegal Mica records (`generate.py`) and enforces leakage drop + Pandera contract (`clean.py`).
 run_ingest_clean() {
   ensure_venv_if_needed
   local py
@@ -72,6 +105,7 @@ run_ingest_clean() {
   "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
 }
 
+# Resolves GitHub Actions `runs-on` JSON array (`kind-cluster` vs `ubuntu-latest`) and exports `runs_on` to `GITHUB_OUTPUT`.
 run_select_runner() {
   local mode="${REQUESTED_MODE:-auto}"
   local repo="${GITHUB_REPOSITORY:-${GITHUB_REPO}}"
@@ -102,6 +136,7 @@ run_select_runner() {
   fi
 }
 
+# Stage 2: Trains RandomForest, enforces Gate 1 (`R2 >= MIN_R2`), registers `@testing` in MLflow, and exports `model.onnx` + `reference_data.csv`.
 run_train() {
   ensure_venv_if_needed
   local py tracking_uri ca_env=""
@@ -123,6 +158,7 @@ run_train() {
     --min-r2 "${MIN_R2}"
 }
 
+# Lazily runs Stage 2 training if `model.onnx` or `reference_data.csv` is absent, then syncs `model_metadata.json`.
 run_ensure_artifacts() {
   if [[ ! -f "${ONNX_OUT}" ]] || [[ ! -f "${REFERENCE_OUT}" ]]; then
     echo "[pipeline:ensure-artifacts] Missing ${ONNX_OUT} or ${REFERENCE_OUT}. Running training pipeline..."
@@ -136,6 +172,7 @@ run_ensure_artifacts() {
 # ==============================================================================
 # 3. Stage 3: Slim Container Build, `testing` Gate & `production` Promotion
 # ==============================================================================
+# Stage 3A: Builds slim 5-package ONNX container (`v1.2.N-gSHA`, `v1.2.N`, `latest`), loads KinD if local, and pushes to Docker Hub.
 run_docker_build_push() {
   run_ensure_artifacts
   local semver_tag="v${SEMVER}"
@@ -148,6 +185,7 @@ run_docker_build_push() {
     -t "${IMAGE_NAME}:latest" \
     .
 
+  # Pre-load KinD nodes directly when running locally so pods start without pulling from Docker Hub.
   if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
     echo "[pipeline:docker] Loading images into KinD cluster '${CLUSTER_NAME}'..."
     kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${semver_tag}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
@@ -165,29 +203,13 @@ run_docker_build_push() {
   fi
 }
 
+# Stage 3B: Pushes candidate `newTag` to `gitops` (`k8s/overlays/testing`) and rolls out candidate pod in `testing`.
 run_deploy_testing() {
   sync_mlflow_metadata
-  echo "[pipeline:deploy-testing] Updating k8s/overlays/testing/kustomization.yaml -> ${IMAGE_NAME}:${IMAGE_TAG}..."
-  update_kustomize_version_fields "k8s/overlays/testing/kustomization.yaml"
-  command -v kubectl >/dev/null 2>&1 && kubectl kustomize k8s/overlays/testing >/dev/null
-
-  # Commit & push to Git BEFORE applying to cluster so ArgoCD `selfHeal` matches the rollout.
-  gitops_commit_and_push \
-    "chore(gitops): deploy candidate ${IMAGE_NAME}:${IMAGE_TAG} to testing [skip ci]" \
-    k8s/overlays/testing/kustomization.yaml
-
-  if is_k8s_cluster_reachable; then
-    kubectl annotate application "${ARGOCD_TEST_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
-    sleep 2
-    kubectl create namespace "${TESTING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-    kubectl apply -k k8s/overlays/testing
-    kubectl rollout status deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" --timeout=120s
-    echo "[pipeline:deploy-testing] Candidate pod ready in namespace '${TESTING_NAMESPACE}' (https://${APP_TEST_HOST})."
-  else
-    echo "[pipeline:deploy-testing] Updated k8s/overlays/testing/kustomization.yaml for ArgoCD."
-  fi
+  sync_gitops_overlay "testing"
 }
 
+# Stage 3C: Executes 5-check validation gate against `testing` (`validate_gate.py`) and promotes `@testing` -> `@production` in MLflow.
 run_validate_testing() {
   ensure_venv_if_needed
   local py tracking_uri ca_env=""
@@ -195,43 +217,23 @@ run_validate_testing() {
   tracking_uri=$(resolve_mlflow_uri)
   [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
   echo "[pipeline:validate-testing] Running 5-Check Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
+  # Pass local CA to both Python `urllib` (`SSL_CERT_FILE`) and `requests`/MLflow (`REQUESTS_CA_BUNDLE`).
   SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
     --model-path "${ONNX_OUT}" \
     --metadata-path "${METADATA_OUT}" \
     --report-out "${VALIDATION_REPORT_OUT}"
 }
 
+# Stage 3D: Promotes the exact validated `testing` `newTag` to `gitops` (`k8s/overlays/production`) and rolls out 2 replicas.
 run_promote_production() {
   sync_mlflow_metadata
-  # Read the exact `newTag` validated in `testing` so `production` never drifts even if `HEAD` changed.
-  local testing_tag
-  testing_tag=$(grep -E 'newTag:' k8s/overlays/testing/kustomization.yaml 2>/dev/null | head -n 1 | awk '{print $2}' | tr -d '"' || true)
-  [[ -n "${testing_tag}" ]] && IMAGE_TAG="${testing_tag}"
-
-  echo "[pipeline:promote-production] Promoting validated testing tag ${IMAGE_NAME}:${IMAGE_TAG} to PRODUCTION overlay..."
-  update_kustomize_version_fields "k8s/overlays/production/kustomization.yaml"
-  command -v kubectl >/dev/null 2>&1 && kubectl kustomize k8s/overlays/production >/dev/null
-
-  gitops_commit_and_push \
-    "chore(gitops): promote validated ${IMAGE_NAME}:${IMAGE_TAG} from testing to production [skip ci]" \
-    k8s/base/kustomization.yaml \
-    k8s/overlays/testing/kustomization.yaml \
-    k8s/overlays/production/kustomization.yaml \
-    artifacts/reference_data.csv
-
-  if is_k8s_cluster_reachable; then
-    kubectl annotate application "${ARGOCD_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
-    sleep 2
-    kubectl create namespace "${PRODUCTION_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-    kubectl apply -k k8s/overlays/production
-    kubectl rollout status deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" --timeout=120s
-    echo "[pipeline:promote-production] Production rollout complete in namespace '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})."
-  fi
+  sync_gitops_overlay "production"
 }
 
 # ==============================================================================
 # 4. Stage 4: Evidently Drift Check & Automated Retrain Dispatch
 # ==============================================================================
+# Stage 4: Runs Evidently `DataDriftPreset` monitor (`drift_cli.py`) and dispatches `2-train-register.yml` when drift >= threshold.
 run_drift_retrain() {
   ensure_venv_if_needed
   local py simulate_drift trigger_workflow sim_flag summary_json drift_detected drifted_share
@@ -259,6 +261,7 @@ run_drift_retrain() {
   drifted_share=$("${py}" -c "import json, sys; print(json.loads(sys.stdin.read()).get('drifted_columns_share', 0.0))" <<< "${summary_json}")
   echo "[pipeline:drift] drift_detected=${drift_detected} | drifted_columns_share=${drifted_share}"
 
+  # Dispatch Stage 2 retraining via `gh` CLI when installed, falling back to GitHub REST API on minimal runners.
   if [[ "${drift_detected}" == "true" ]] && [[ "${trigger_workflow}" == "true" ]]; then
     local repo="${GITHUB_REPOSITORY:-${GITHUB_REPO}}"
     if command -v gh >/dev/null 2>&1 && [[ -n "${GH_TOKEN:-}" ]]; then

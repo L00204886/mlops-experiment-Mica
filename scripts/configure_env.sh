@@ -35,6 +35,7 @@ sed_inplace() {
 # ==============================================================================
 # 1. Initialize & Inspect `.env`
 # ==============================================================================
+# Copies `.env.example` -> `.env` on first setup without overwriting an existing `.env`.
 init_env() {
   if [[ ! -f ".env" ]]; then
     cp ".env.example" ".env"
@@ -44,6 +45,7 @@ init_env() {
   fi
 }
 
+# Prints active GitHub, Docker Hub (token redacted), KinD HTTPS (:443), and MLOps gate settings.
 check_env() {
   load_project_env
   local token_status="NOT SET (local-only image builds)"
@@ -56,7 +58,7 @@ check_env() {
   ACTIVE MLOPS ENVIRONMENT CONFIGURATION (.env)
 ==============================================================================
   [GitHub & GitOps]
-    GITHUB_REPO            = ${GITHUB_REPO} (branch: ${GIT_BRANCH})
+    GITHUB_REPO            = ${GITHUB_REPO} (code: ${GIT_BRANCH} | gitops: ${GITOPS_BRANCH})
     ARGOCD_APPS            = ${ARGOCD_TEST_APP_NAME}, ${ARGOCD_APP_NAME}
 
   [Docker Hub & Unified SemVer Image]
@@ -82,6 +84,7 @@ EOF
 # ==============================================================================
 # 2. Propagate `.env` Values into Kubernetes, Kustomize & KinD Manifests
 # ==============================================================================
+# Propagates `.env` repo URLs, image names, namespaces, and `*.localtest.me` hosts into K8s/Kustomize YAMLs.
 sync_manifests() {
   load_project_env
   echo "[configure_env] Synchronizing Kubernetes, Kustomize & KinD manifests from .env..."
@@ -89,7 +92,11 @@ sync_manifests() {
   sed_inplace "kind-config.yaml" "s|^name: .*|name: ${CLUSTER_NAME}|g"
   sed_inplace "k8s/argocd-app.yaml" \
     "s|repoURL: .*|repoURL: https://github.com/${GITHUB_REPO}.git|g" \
-    "s|targetRevision: .*|targetRevision: ${GIT_BRANCH}|g"
+    "s|targetRevision: .*|targetRevision: ${GITOPS_BRANCH}|g"
+  sed_inplace "k8s/base/deployment.yaml" \
+    "/name: GITHUB_REPO/{n;s|value: .*|value: \"${GITHUB_REPO}\"|;}" \
+    "/name: GIT_BRANCH/{n;s|value: .*|value: \"${GIT_BRANCH}\"|;}" \
+    "/name: GITOPS_BRANCH/{n;s|value: .*|value: \"${GITOPS_BRANCH}\"|;}"
   sed_inplace "k8s/infra/github-runner.yaml" \
     "/name: REPO_URL/{n;s|value: .*|value: \"https://github.com/${GITHUB_REPO}\"|;}" \
     "/name: RUNNER_NAME/{n;s|value: .*|value: \"${RUNNER_NAME}\"|;}" \
@@ -124,6 +131,7 @@ sync_manifests() {
 # ==============================================================================
 # 3. Push Variables & Secrets to GitHub Actions (`gh` CLI)
 # ==============================================================================
+# Pushes the 8 MLOps repository variables and Docker Hub credentials to GitHub Actions via `gh`.
 sync_github_secrets() {
   load_project_env
   if ! command -v gh >/dev/null 2>&1; then
@@ -133,7 +141,7 @@ sync_github_secrets() {
 
   echo "[configure_env] Syncing variables and secrets to GitHub repository ${GITHUB_REPO}..."
   local var_name
-  for var_name in IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
+  for var_name in GITOPS_BRANCH IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
     gh variable set "${var_name}" --body "${!var_name}" --repo "${GITHUB_REPO}"
   done
 

@@ -5,7 +5,8 @@
 # Stage 1 (CI Gatekeeper): Data Ingestion, Cleaning, Pandera Contract & Pytest
 # ==============================================================================
 # Pipeline Story:
-#   - Trigger : Runs on every push (`main`, `feature/**`) and Pull Request to `main`.
+#   - Trigger : Runs on Pull Requests to `main` (any branch name) and code pushes to `main`
+#               (ignoring docs-only edits; dedicated `gitops` commits never trigger CI).
 #   - Action  : Calls `Makefile` targets to synthesize raw Donegal Mica data
 #               (`src/data/generate.py`), strip target-leakage columns & validate
 #               the Pandera schema (`src/data/clean.py`), and run `pytest` (`tests/`).
@@ -15,17 +16,25 @@
 
 name: "1 - Data Ingestion, Cleaning & Pandera Validation"
 
-# CI entry point: gates feature branches/PRs before merge and kicks off the
-# full Stage 1 -> Stage 2 -> Stage 3 chain whenever code lands on `main`.
+# CI entry point: gates PRs to `main` once per push (no duplicate `feature/**` run),
+# skips docs-only commits, and kicks off Stage 1 -> Stage 2 -> Stage 3 on `main` merges.
 on:
   push:
     branches:
       - main
-      - "feature/**"
+    paths-ignore:
+      - "docs/**"
+      - "assignment/**"
+      - "*.md"
   pull_request:
     branches:
       - main
   workflow_dispatch:
+
+# Cancel superseded runs on open PRs while letting `main` merges run to completion.
+concurrency:
+  group: stage1-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ingest-and-clean:

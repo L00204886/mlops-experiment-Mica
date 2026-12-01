@@ -12,7 +12,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/L00204886/mlops-experiment-Mica.git
-    targetRevision: main
+    targetRevision: gitops
     path: k8s/overlays/testing
   destination:
     server: https://kubernetes.default.svc
@@ -35,7 +35,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/L00204886/mlops-experiment-Mica.git
-    targetRevision: main
+    targetRevision: gitops
     path: k8s/overlays/production
   destination:
     server: https://kubernetes.default.svc

@@ -40,11 +40,12 @@ We therefore pair MLflow lineage (`@testing` → `@production`) with a model-bak
 
 ---
 
-## 3. Branching Strategy (GitHub Flow with Dual-Overlay GitOps Promotion)
+## 3. Branching Strategy (Trunk-Based `main` + Dedicated `gitops` State Branch)
 
-The repository pairs **GitHub Flow** with staged Kustomize promotion on `main`:
-- **`feature/*` Branches:** Used for feature changes, tuning, and API updates. Pushing to `feature/**` or opening a PR to `main` runs **Workflow 1 (`1-ingest-clean.yml`)** (data generation, Pandera validation, and `tests/test_pipeline.py`). Merges require passing CI.
-- **`main` Branch (Trunk & GitOps Source of Truth):** Merges run **Workflow 1 → Workflow 2 → Workflow 3**. Candidate tags (`v1.2.<N>-g<sha7>`) are committed first to `k8s/overlays/testing/kustomization.yaml` (`[skip ci]`), validated in `testing`, and only after all 5 checks pass committed to `k8s/overlays/production/kustomization.yaml` (`[skip ci]`) for **ArgoCD** sync.
+The repository separates human application commits from machine-written Kubernetes state across three tiers:
+- **Short-Lived PR Branches (`feat/*`, `fix/*`):** Opening a Pull Request to `main` triggers **Workflow 1 (`1-ingest-clean.yml`)** once per push with concurrency cancellation, gating merges on Pandera validation and `tests/test_pipeline.py`.
+- **`main` Branch (Code Trunk):** Protected human-only commit history (`paths-ignore` skips docs-only pushes). Code merges chain **Workflow 1 → Workflow 2 → Workflow 3**.
+- **`gitops` Branch (ArgoCD Deployment State):** Isolated manifest-only branch watched by **ArgoCD** (`targetRevision: gitops`). Stage 3 updates `k8s/overlays/testing/kustomization.yaml` (`v1.2.<N>-g<sha7>`) via an ephemeral `git worktree` and promotes that tag to `k8s/overlays/production/kustomization.yaml` only after all 5 `testing` checks pass, keeping `main` free of bot commits.
 
 ---
 

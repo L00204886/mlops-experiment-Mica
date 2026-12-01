@@ -171,7 +171,7 @@
     <rect x="290" y="136" width="210" height="58" rx="8" fill="#0e7490"/>
     <text x="395" y="154" text-anchor="middle" fill="#ffffff" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">1. k8s/overlays/testing (1st)</text>
     <text x="395" y="170" text-anchor="middle" fill="#fde047" font-size="10.2" font-weight="700" font-family="ui-monospace, monospace">2. k8s/overlays/production (Gated)</text>
-    <text x="395" y="185" text-anchor="middle" fill="#cffafe" font-size="9.5" font-weight="600">Commits exact newTag [skip ci]</text>
+    <text x="395" y="185" text-anchor="middle" fill="#cffafe" font-size="9.5" font-weight="600">Pushes exact newTag -&gt; gitops</text>
   </g>
 
   <!-- ===================================================================== -->

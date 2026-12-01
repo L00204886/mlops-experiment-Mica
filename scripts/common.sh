@@ -12,6 +12,7 @@
 # ==============================================================================
 # 1. Environment Loading & Unified Semantic Versioning (`v1.2.<N>-g<sha7>`)
 # ==============================================================================
+# Reads the registered MLflow model version from `artifacts/model_metadata.json` when MLflow HTTP is offline.
 read_metadata_version() {
   local meta_file="${1:-artifacts/model_metadata.json}"
   [[ -f "${meta_file}" ]] || return 0
@@ -27,6 +28,7 @@ except Exception:
 ' "${meta_file}" 2>/dev/null || true
 }
 
+# Loads defaults from `.env.example` then `.env` without clobbering CI secrets, and exports `SEMVER` + `IMAGE_TAG`.
 load_project_env() {
   local env_file key val
   # Load `.env.example` then `.env`, never overwriting non-empty CI secrets (like DOCKERHUB_TOKEN).
@@ -47,6 +49,7 @@ load_project_env() {
   export REPO_NAME="${REPO_NAME:-mlops-experiment-Mica}"
   export GITHUB_REPO="${GITHUB_REPO:-${GITHUB_USER}/${REPO_NAME}}"
   export GIT_BRANCH="${GIT_BRANCH:-main}"
+  export GITOPS_BRANCH="${GITOPS_BRANCH:-gitops}"
 
   export DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-l00204886}"
   DOCKERHUB_USER_LOWER="$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')"
@@ -109,6 +112,7 @@ load_project_env() {
 # ==============================================================================
 # 2. Python Runtime & Kubernetes Reachability Helpers
 # ==============================================================================
+# Selects Python in priority order: `.venv/bin/python` -> `PYTHON_BIN` -> `python3.11` -> `python3`.
 resolve_python() {
   if [[ -x ".venv/bin/python" ]]; then
     echo ".venv/bin/python"
@@ -142,6 +146,7 @@ ensure_venv_if_needed() {
   fi
 }
 
+# Non-failing cluster probe allowing scripts to run identically in cloud CI (GitOps-only) and local KinD.
 is_k8s_cluster_reachable() {
   command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1
 }
@@ -195,6 +200,7 @@ except Exception:
   fi
   export MODEL_VER SEMVER IMAGE_TAG
 
+  # Stamp deterministic `onnx_sha256`, `semver`, and `release_tag` into `model_metadata.json` before image build.
   python3 -c '
 import hashlib, json, sys
 from pathlib import Path

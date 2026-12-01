@@ -78,9 +78,10 @@ def http_json(
         return 0, {"error": str(exc)}
 
 
-def _github_auth() -> tuple[str, str, str, dict[str, str]]:
+def _github_auth() -> tuple[str, str, str, str, dict[str, str]]:
     repo = os.environ.get("GITHUB_REPO", "L00204886/mlops-experiment-Mica")
-    branch = os.environ.get("GIT_BRANCH", "main")
+    git_branch = os.environ.get("GIT_BRANCH", "main")
+    gitops_branch = os.environ.get("GITOPS_BRANCH", "gitops")
     token = (
         os.environ.get("GITHUB_PAT")
         or os.environ.get("GH_TOKEN")
@@ -93,7 +94,7 @@ def _github_auth() -> tuple[str, str, str, dict[str, str]]:
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "donegal-mica-mlops-gitops",
     }
-    return repo, branch, token, headers
+    return repo, git_branch, gitops_branch, token, headers
 
 
 def update_github_kustomize_overlay(
@@ -102,14 +103,14 @@ def update_github_kustomize_overlay(
     mlflow_alias: str,
     run_id: str,
 ) -> dict[str, Any]:
-    """Commit updated MLflow version & alias labels to `k8s/overlays/<env>/kustomization.yaml`."""
-    github_repo, git_branch, github_token, gh_headers = _github_auth()
+    """Commit updated MLflow version & alias labels to `k8s/overlays/<env>/kustomization.yaml` on `gitops`."""
+    github_repo, _, gitops_branch, github_token, gh_headers = _github_auth()
     file_path = f"k8s/overlays/{overlay_env}/kustomization.yaml"
     if not github_token:
         return {"updated": False, "overlay": file_path, "reason": "No GITHUB_PAT mounted"}
 
     api_url = f"https://api.github.com/repos/{github_repo}/contents/{file_path}"
-    status_code, file_info = http_json(f"{api_url}?ref={git_branch}", headers=gh_headers, timeout=4.0)
+    status_code, file_info = http_json(f"{api_url}?ref={gitops_branch}", headers=gh_headers, timeout=4.0)
     if status_code != 200 or "content" not in file_info:
         return {"updated": False, "overlay": file_path, "reason": f"GitHub GET HTTP {status_code}"}
 
@@ -129,7 +130,7 @@ def update_github_kustomize_overlay(
     ):
         content = re.sub(pattern, repl, content)
 
-    commit_msg = f"chore(gitops): promote {overlay_env} to {release_tag} (@{mlflow_alias}, run {short_run}) [skip ci]"
+    commit_msg = f"chore(gitops): promote {overlay_env} to {release_tag} (@{mlflow_alias}, run {short_run})"
     put_code, put_resp = http_json(
         api_url,
         method="PUT",
@@ -137,7 +138,7 @@ def update_github_kustomize_overlay(
             "message": commit_msg,
             "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
             "sha": file_info["sha"],
-            "branch": git_branch,
+            "branch": gitops_branch,
         },
         headers=gh_headers,
         timeout=5.0,
@@ -147,6 +148,7 @@ def update_github_kustomize_overlay(
         return {
             "updated": True,
             "overlay": file_path,
+            "branch": gitops_branch,
             "commit_sha": commit_sha,
             "short_sha": commit_sha[:7] if commit_sha else "",
             "message": commit_msg,
@@ -155,8 +157,8 @@ def update_github_kustomize_overlay(
 
 
 def dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict[str, Any]:
-    """Trigger `3-build-deploy.yml` so Docker Hub receives `v1.2.N-gSHA`, `v1.2.N`, and `latest`."""
-    github_repo, git_branch, github_token, gh_headers = _github_auth()
+    """Trigger `3-build-deploy.yml` on `main` so Docker Hub receives `v1.2.N-gSHA`, `v1.2.N`, and `latest`."""
+    github_repo, git_branch, _, github_token, gh_headers = _github_auth()
     if not github_token:
         return {"dispatched": False, "reason": "No GITHUB_PAT mounted"}
 

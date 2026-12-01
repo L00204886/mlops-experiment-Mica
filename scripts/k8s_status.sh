@@ -30,6 +30,7 @@ MODE="${1:-all}"
 # ==============================================================================
 # 1. Formatting & HTTPS/Canary Probe Helpers
 # ==============================================================================
+# Prints a full-width section banner for the 5-part status dashboard.
 print_header() {
   echo ""
   echo "=============================================================================================================="
@@ -77,6 +78,7 @@ probe_http_status() {
 # ==============================================================================
 # 2. Sections [1/5]–[3/5]: Cluster Nodes, Workload Pods & ArgoCD GitOps
 # ==============================================================================
+# Prints Sections [1/5]–[3/5]: KinD node roles, MLOps workload pods, and ArgoCD Application sync state.
 print_cluster_status() {
   print_header "[1/5] KIND CLUSTER NODES (1 Control-Plane + 2 Serving Workers)"
   kubectl get nodes -L mlops.atu.ie/role,ingress-ready
@@ -97,6 +99,7 @@ print_cluster_status() {
 # ==============================================================================
 # 3. Section [4/5]: Live HTTPS (:443) Endpoints & Credentials
 # ==============================================================================
+# Prints Section [4/5]: live `*.localtest.me` HTTPS canary probes and decoded ArgoCD admin password.
 print_urls_and_credentials() {
   local argocd_pass test_status prod_status argocd_status mlflow_status
   argocd_pass=$(

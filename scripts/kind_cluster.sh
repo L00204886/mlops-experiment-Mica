@@ -41,6 +41,7 @@ CLUSTER_NAMESPACES=("ingress-nginx" "mlops-infra" "argocd" "${TESTING_NAMESPACE}
 # ==============================================================================
 # 1. Small Reusable Helpers
 # ==============================================================================
+# Lists Docker container names belonging to `CLUSTER_NAME` (empty when cluster is absent).
 get_cluster_nodes() {
   kind get nodes --name "${CLUSTER_NAME}" 2>/dev/null || true
 }
@@ -53,6 +54,7 @@ ensure_namespaces() {
   done
 }
 
+# Blocks until a Deployment's pods pass Kubernetes readiness probes within `timeout`.
 wait_rollout() {
   local ns="$1" deploy="$2" timeout="${3:-120s}"
   kubectl rollout status "deployment/${deploy}" -n "${ns}" --timeout="${timeout}"
@@ -70,6 +72,7 @@ wait_https_health() {
 # ==============================================================================
 # 2. Trusted Local HTTPS (:443) Certificates (`mkcert`)
 # ==============================================================================
+# Mints `*.localtest.me` certificates via `mkcert`, trusts the local CA, and syncs `localtest-tls` across namespaces.
 setup_tls_certificates() {
   echo "[kind_cluster:tls] Setting up trusted TLS certificates for https://*.localtest.me (port 443)..."
   mkdir -p certs
@@ -172,6 +175,7 @@ register_in_cluster_runner() {
 # ==============================================================================
 # 4. Focused Bootstrap Steps for `up_cluster`
 # ==============================================================================
+# Creates (or upgrades) the 3-node KinD cluster with host ports 80/443 mapped to `control-plane`.
 ensure_cluster_topology() {
   # Recreate an older cluster if it lacks 3 nodes or host port 443 mapping.
   if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
@@ -191,6 +195,7 @@ ensure_cluster_topology() {
   ensure_namespaces "${CLUSTER_NAMESPACES[@]}"
 }
 
+# Builds the local serving image if missing and pre-loads active + overlay tags into KinD nodes.
 preload_cluster_images() {
   if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
     docker build -f docker/Dockerfile -t "${IMAGE_NAME}:${IMAGE_TAG}" -t "${IMAGE_NAME}:latest" .
@@ -209,6 +214,7 @@ preload_cluster_images() {
   kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
 }
 
+# Installs NGINX Ingress on `control-plane` and configures ArgoCD GitOps Applications (`testing` & `production`).
 install_ingress_and_argocd() {
   # Pin NGINX Ingress Controller to `control-plane` (`ingress-ready=true`), where host ports 80/443 live.
   echo "[kind_cluster] Installing/verifying NGINX Ingress Controller on control-plane..."
@@ -230,6 +236,7 @@ install_ingress_and_argocd() {
   fi
 }
 
+# Deploys `mlops-infra` + `testing`, seeds MLflow (`@testing` -> `@production`), and promotes `production`.
 bootstrap_and_promote() {
   echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana) and testing overlay..."
   kubectl apply -k k8s/infra
@@ -251,6 +258,7 @@ bootstrap_and_promote() {
   bash scripts/k8s_status.sh all
 }
 
+# End-to-end `make kind-up` orchestrator: manifests -> artifacts -> cluster -> TLS -> GitOps -> rollout.
 up_cluster() {
   bash scripts/configure_env.sh configure >/dev/null
   bash scripts/pipeline.sh ensure-artifacts
@@ -292,6 +300,7 @@ start_cluster() {
   bash scripts/k8s_status.sh info
 }
 
+# Deletes the KinD cluster if it currently exists.
 delete_cluster() {
   if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
     kind delete cluster --name "${CLUSTER_NAME}"

@@ -55,13 +55,13 @@ test: ## Run 4-stage pytest verification suite
 docker-build-push: ## Stage 3A: Build slim ONNX container and push SemVer + SHA tags to Docker Hub
 	bash scripts/pipeline.sh docker-build-push
 
-deploy-testing: ## Stage 3B: Update k8s/overlays/testing newTag & deploy candidate to 'testing'
+deploy-testing: ## Stage 3B: Push candidate newTag to gitops branch (k8s/overlays/testing) & deploy to 'testing'
 	bash scripts/pipeline.sh deploy-testing
 
 validate-testing: ## Stage 3C: Run 5-check validation gate on 'testing' & promote MLflow -> @production
 	bash scripts/pipeline.sh validate-testing
 
-promote-production: ## Stage 3D: Promote validated newTag to k8s/overlays/production ([skip ci])
+promote-production: ## Stage 3D: Promote validated newTag to gitops branch (k8s/overlays/production)
 	bash scripts/pipeline.sh promote-production
 
 drift-check: ## Stage 4A: Run Evidently drift check locally (simulated shift, no CI dispatch)
