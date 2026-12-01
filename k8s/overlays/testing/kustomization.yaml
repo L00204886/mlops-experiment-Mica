@@ -1,0 +1,57 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: testing
+
+labels:
+  - includeSelectors: false
+    includeTemplates: true
+    pairs:
+      app.kubernetes.io/environment: testing
+      app.kubernetes.io/version: "v1.2.2-geb82001"
+      mlops.atu.ie/semver: "v1.2.2"
+      mlops.atu.ie/model-version: "v1.2.2"
+      mlops.atu.ie/mlflow-alias: "testing"
+
+resources:
+  - ../../base
+
+images:
+  - name: l00204886/donegal-mica-api
+    newName: l00204886/donegal-mica-api
+    newTag: "v1.2.2-geb82001"
+
+patches:
+  - target:
+      kind: Deployment
+      name: donegal-mica-api
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Ingress
+      name: donegal-mica-api-ingress
+    patch: |-
+      - op: replace
+        path: /spec/tls
+        value:
+          - hosts:
+              - mica-test.localtest.me
+            secretName: localtest-tls
+      - op: replace
+        path: /spec/rules
+        value:
+          - host: mica-test.localtest.me
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: donegal-mica-api
+                      port:
+                        number: 5000
