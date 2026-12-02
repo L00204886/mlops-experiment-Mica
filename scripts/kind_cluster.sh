@@ -60,11 +60,11 @@ wait_rollout() {
   kubectl rollout status "deployment/${deploy}" -n "${ns}" --timeout="${timeout}"
 }
 
-# Poll `/health/deep` over HTTPS to verify both NGINX TLS routing and live ONNX canary inference.
+# Poll an HTTPS endpoint (`default: /health/deep`) to verify NGINX TLS routing and backend readiness.
 wait_https_health() {
-  local host="$1"
+  local host="$1" path="${2:-/health/deep}"
   for _ in {1..15}; do
-    curl -kfsS "https://${host}/health/deep" >/dev/null 2>&1 && return 0
+    curl -kfsS "https://${host}${path}" >/dev/null 2>&1 && return 0
     sleep 2
   done
 }
@@ -195,11 +195,10 @@ ensure_cluster_topology() {
   ensure_namespaces "${CLUSTER_NAMESPACES[@]}"
 }
 
-# Builds the local serving image if missing and pre-loads active + overlay tags into KinD nodes.
+# Builds the serving image with fresh `model_metadata.json` and pre-loads active + overlay tags into KinD nodes.
 preload_cluster_images() {
-  if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
-    docker build -f docker/Dockerfile -t "${IMAGE_NAME}:${IMAGE_TAG}" -t "${IMAGE_NAME}:latest" .
-  fi
+  sync_mlflow_metadata
+  docker build -f docker/Dockerfile -t "${IMAGE_NAME}:${IMAGE_TAG}" -t "${IMAGE_NAME}:latest" . >/dev/null
 
   # Pre-load both IMAGE_TAG and existing Kustomize `newTag` values so pods never hit ImagePullBackOff.
   local kfile ktag
@@ -214,7 +213,7 @@ preload_cluster_images() {
   kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
 }
 
-# Installs NGINX Ingress on `control-plane` and configures ArgoCD GitOps Applications (`testing` & `production`).
+# Installs NGINX Ingress on `control-plane` and configures the ArgoCD server + repository credentials.
 install_ingress_and_argocd() {
   # Pin NGINX Ingress Controller to `control-plane` (`ingress-ready=true`), where host ports 80/443 live.
   echo "[kind_cluster] Installing/verifying NGINX Ingress Controller on control-plane..."
@@ -232,38 +231,42 @@ install_ingress_and_argocd() {
     wait_rollout "argocd" "argocd-server" "180s"
     configure_argocd_repo_secret
     kubectl apply -f k8s/infra/argocd-ingress.yaml
-    kubectl apply -f k8s/argocd-app.yaml
   fi
 }
 
-# Deploys `mlops-infra` + `testing`, seeds MLflow (`@testing` -> `@production`), and promotes `production`.
+# Deploys `mlops-infra`, trains `@testing` over verified HTTPS, bakes & validates `testing`, and promotes `production`.
 bootstrap_and_promote() {
-  echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana) and testing overlay..."
+  echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana)..."
   kubectl apply -k k8s/infra
-  kubectl apply -k k8s/overlays/testing
   [[ "${INSTALL_RUNNER}" == "true" ]] && register_in_cluster_runner
 
   wait_rollout "mlops-infra" "mlflow-tracking" "120s"
+  wait_https_health "${MLFLOW_HOST}" "/health"
+
+  # Register `@testing` in the live cluster MLflow over CA-verified HTTPS, then bake aligned metadata into KinD images.
+  MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" bash scripts/pipeline.sh train
+  preload_cluster_images
+
+  kubectl apply -k k8s/overlays/testing
+  kubectl rollout restart deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" >/dev/null 2>&1 || true
   wait_rollout "${TESTING_NAMESPACE}" "donegal-mica-api" "120s"
   wait_https_health "${APP_TEST_HOST}"
 
-  # Seed MLflow with `@testing`, pass the 5-check testing gate (`@testing` -> `@production`), then roll out `production`.
-  MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" MLFLOW_TRACKING_INSECURE_TLS="true" bash scripts/pipeline.sh train || true
-  MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" MLFLOW_TRACKING_INSECURE_TLS="true" bash scripts/pipeline.sh validate-testing
+  MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" bash scripts/pipeline.sh validate-testing
 
   echo "[kind_cluster] Promoting validated deployment to '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})..."
   kubectl apply -k k8s/overlays/production
+  kubectl rollout restart deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" >/dev/null 2>&1 || true
+  [[ "${INSTALL_ARGOCD}" == "true" ]] && kubectl apply -f k8s/argocd-app.yaml
   wait_rollout "${PRODUCTION_NAMESPACE}" "donegal-mica-api" "120s"
   wait_https_health "${APP_HOST}"
   bash scripts/k8s_status.sh all
 }
 
-# End-to-end `make kind-up` orchestrator: manifests -> artifacts -> cluster -> TLS -> GitOps -> rollout.
+# End-to-end `make kind-up` orchestrator: manifests -> cluster -> TLS -> Ingress/ArgoCD -> MLflow train & rollout.
 up_cluster() {
   bash scripts/configure_env.sh configure >/dev/null
-  bash scripts/pipeline.sh ensure-artifacts
   ensure_cluster_topology
-  preload_cluster_images
   setup_tls_certificates
   install_ingress_and_argocd
   bootstrap_and_promote

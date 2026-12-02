@@ -44,6 +44,7 @@ from src.training.reporting import (
     PANDERA_CONTRACT_SUMMARY,
     REGISTERED_MODEL_DESCRIPTION_MD,
     build_run_markdown_card,
+    configure_mlflow_tls,
     create_diagnostics_figure,
     create_feature_importance_figure,
 )
@@ -202,6 +203,7 @@ def train_and_export(
     image_repo_name = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
+    configure_mlflow_tls(tracking_uri)
     mlflow.set_tracking_uri(tracking_uri)
     experiment = mlflow.set_experiment(EXPERIMENT_NAME)
 

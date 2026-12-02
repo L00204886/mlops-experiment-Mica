@@ -147,11 +147,13 @@ run_train() {
     run_ingest_clean
   fi
 
-  # Scope `certs/rootCA.pem` strictly to local HTTPS MLflow calls so public API SSL stays intact.
+  # Pass `certs/rootCA.pem` via MLflow's native `MLFLOW_TRACKING_SERVER_CERT_PATH` so HTTPS is verified without touching public SSL CAs.
   tracking_uri=$(resolve_mlflow_uri)
-  [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
+  if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
+    ca_env="${PWD}/certs/rootCA.pem"
+  fi
   echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2})..."
-  REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
+  MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
     --input "${CLEAN_CSV}" \
     --onnx-out "${ONNX_OUT}" \
     --reference-out "${REFERENCE_OUT}" \
@@ -215,10 +217,12 @@ run_validate_testing() {
   local py tracking_uri ca_env=""
   py=$(resolve_python)
   tracking_uri=$(resolve_mlflow_uri)
-  [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && ca_env="${PWD}/certs/rootCA.pem"
+  if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
+    ca_env="${PWD}/certs/rootCA.pem"
+  fi
   echo "[pipeline:validate-testing] Running 5-Check Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
-  # Pass local CA to both Python `urllib` (`SSL_CERT_FILE`) and `requests`/MLflow (`REQUESTS_CA_BUNDLE`).
-  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" REQUESTS_CA_BUNDLE="${ca_env:-${REQUESTS_CA_BUNDLE:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
+  # Pass local CA to both Python `urllib` (`SSL_CERT_FILE`) and MLflow (`MLFLOW_TRACKING_SERVER_CERT_PATH`).
+  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
     --model-path "${ONNX_OUT}" \
     --metadata-path "${METADATA_OUT}" \
     --report-out "${VALIDATION_REPORT_OUT}"

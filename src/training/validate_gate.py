@@ -48,6 +48,7 @@ from src.common.domain import (
     REGISTERED_MODEL_NAME,
     VALIDATION_SCENARIOS as GOLDEN_SCENARIOS,
 )
+from src.training.reporting import configure_mlflow_tls
 
 
 DEFAULT_METADATA_PATH = Path("artifacts/model_metadata.json")
@@ -193,6 +194,7 @@ def promote_model_in_mlflow(
 ) -> dict[str, Any]:
     """Log testing namespace validation metrics/report to MLflow and promote @testing -> @production."""
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
+    configure_mlflow_tls(tracking_uri)
     mlflow.set_tracking_uri(tracking_uri)
     client = MlflowClient(tracking_uri=tracking_uri)
 

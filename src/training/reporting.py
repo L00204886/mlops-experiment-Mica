@@ -25,6 +25,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
+def configure_mlflow_tls(tracking_uri: str) -> None:
+    """Configure verified mkcert CA trust for HTTPS MLflow, or quiet explicit insecure opt-in."""
+    if os.environ.get("MLFLOW_TRACKING_INSECURE_TLS", "").lower() in ("true", "1"):
+        os.environ.pop("MLFLOW_TRACKING_SERVER_CERT_PATH", None)
+        import urllib3
+        from urllib3.exceptions import InsecureRequestWarning
+
+        urllib3.disable_warnings(InsecureRequestWarning)
+        return
+
+    ca_bundle = Path("certs/rootCA.pem")
+    if tracking_uri.startswith("https://") and ca_bundle.exists():
+        os.environ.setdefault("MLFLOW_TRACKING_SERVER_CERT_PATH", str(ca_bundle.resolve()))
+
+
 PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {
     "contract_engine": "pandera.pandas.DataFrameSchema",
     "strict": True,
