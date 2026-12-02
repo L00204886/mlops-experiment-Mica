@@ -9,6 +9,7 @@ An end-to-end, reproducible MLOps platform in Python for **Donegal Defective Con
 The platform implements all **6 core MLOps stages** — **Data Acquisition & Preprocessing**, **Model Training & Testing**, **Model Deployment**, **Continuous Integration (CI)**, **Continuous Delivery (CD)**, and **Continuous Training & Monitoring (CT/CM)** — using **CSV-backed immutable pipeline artifacts**, **Pandera** data contracts, **stock MLflow v2** lineage & `@testing` → `@production` registry tracking, a **slim Model-Baked ONNX Runtime Flask container**, **Evidently** + **Kolmogorov-Smirnov** drift monitoring, **Prometheus** & **Grafana** observability, **GitHub Actions**, **Docker Hub**, and **ArgoCD GitOps** on a **3-node KinD Kubernetes cluster** over trusted **HTTPS (`:443`)**.
 
 > **Architecture & Design Docs:**
+>
 > - Visual Guide & Runtime Cheat-Sheet: [`docs/end_to_end_mlops_architecture.md`](docs/end_to_end_mlops_architecture.md)
 > - High-Level Technical Design: [`docs/high_level_technical_design.md`](docs/high_level_technical_design.md)
 > - Assessment Report: [`assignment/mlops_assessment_report.md`](assignment/mlops_assessment_report.md)
@@ -106,12 +107,12 @@ make dockerhub-status
 
 ### Live HTTPS (`:443`) Endpoints
 
-| Service | Namespace | URL |
-| :--- | :--- | :--- |
-| **Donegal Mica Testing Gate** | `testing` | `https://mica-test.localtest.me` |
-| **Donegal Mica Production App** | `production` | `https://mica-prod.localtest.me` |
-| **Drift & Retraining Control Center** | `production` | `https://mica-prod.localtest.me/monitor` |
-| **ArgoCD GitOps UI** | `argocd` | `https://argocd.localtest.me` |
-| **MLflow Tracking & Registry** | `mlops-infra` | `https://mlflow.localtest.me` |
-| **Grafana MLOps Dashboard** | `mlops-infra` | `https://grafana.localtest.me` |
-| **Prometheus Metrics & Alerts** | `mlops-infra` | `https://prometheus.localtest.me` |
+| Service                                     | Namespace       | URL                                        |
+| :------------------------------------------ | :-------------- | :----------------------------------------- |
+| **Donegal Mica Testing Gate**         | `testing`     | `https://mica-test.localtest.me`         |
+| **Donegal Mica Production App**       | `production`  | `https://mica-prod.localtest.me`         |
+| **Drift & Retraining Control Center** | `production`  | `https://mica-prod.localtest.me/monitor` |
+| **ArgoCD GitOps UI**                  | `argocd`      | `https://argocd.localtest.me`            |
+| **MLflow Tracking & Registry**        | `mlops-infra` | `https://mlflow.localtest.me`            |
+| **Grafana MLOps Dashboard**           | `mlops-infra` | `https://grafana.localtest.me`           |
+| **Prometheus Metrics & Alerts**       | `mlops-infra` | `https://prometheus.localtest.me`        |

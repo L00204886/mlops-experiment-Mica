@@ -33,21 +33,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 
-import matplotlib.pyplot as plt
-import mlflow
-import mlflow.data
-from mlflow.models import infer_signature
-import mlflow.sklearn
-from mlflow.tracking import MlflowClient
-import numpy as np
-import onnxruntime as ort
-import pandas as pd
-from skl2onnx import convert_sklearn
-from skl2onnx.common.data_types import FloatTensorType
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import KFold, cross_validate, train_test_split
-
 from src.common.domain import (
     EXPERIMENT_NAME,
     FEATURE_COLUMNS,
@@ -62,6 +47,22 @@ from src.training.reporting import (
     create_diagnostics_figure,
     create_feature_importance_figure,
 )
+
+import matplotlib.pyplot as plt
+import mlflow
+import mlflow.data
+from mlflow.data.sources import LocalArtifactDatasetSource
+from mlflow.models import infer_signature
+import mlflow.sklearn
+from mlflow.tracking import MlflowClient
+import numpy as np
+import onnxruntime as ort
+import pandas as pd
+from skl2onnx import convert_sklearn
+from skl2onnx.common.data_types import FloatTensorType
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import KFold, cross_validate, train_test_split
 
 
 DEFAULT_CLEAN_PATH = Path("data/processed/clean_mica.csv")
@@ -231,7 +232,12 @@ def train_and_export(
             ):
                 split_df = split_X.copy()
                 split_df[TARGET_COLUMN] = split_y
-                ds = mlflow.data.from_pandas(split_df, source=str(clean_path), name=ds_name, targets=TARGET_COLUMN)
+                ds = mlflow.data.from_pandas(
+                    split_df,
+                    source=LocalArtifactDatasetSource(str(clean_path)),
+                    name=ds_name,
+                    targets=TARGET_COLUMN,
+                )
                 mlflow.log_input(ds, context=ctx)
         except Exception as exc:
             print(f"[train] Note: mlflow.log_input skipped ({exc})")

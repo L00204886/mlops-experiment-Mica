@@ -5,7 +5,18 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+import tempfile
 from typing import Any
+
+# Fall back to a persistent temp cache only when `~/.matplotlib` is non-writable (e.g. non-root CI pods).
+if "MPLCONFIGDIR" not in os.environ:
+    _default_mpl = Path.home() / ".matplotlib"
+    if not (os.access(_default_mpl, os.W_OK) if _default_mpl.exists() else os.access(Path.home(), os.W_OK)):
+        _fallback_mpl = Path(tempfile.gettempdir()) / "matplotlib-cache"
+        _fallback_mpl.mkdir(parents=True, exist_ok=True)
+        os.environ["MPLCONFIGDIR"] = str(_fallback_mpl)
 
 import matplotlib
 

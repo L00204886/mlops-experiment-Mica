@@ -14,6 +14,12 @@ PYTHON := $(or $(PYTHON),$(shell if [ -x .venv/bin/python ]; then echo .venv/bin
 PIP    := $(or $(PIP),$(shell if [ -x .venv/bin/pip ]; then echo .venv/bin/pip; else echo pip; fi))
 PYTEST := $(or $(PYTEST),$(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi))
 
+# Silence known upstream Pydantic v2 / SciPy DeprecationWarnings inside pinned mlflow<3 & evidently<0.5
+PYTEST_WARN_FLAGS := -W ignore::DeprecationWarning:mlflow.utils.pydantic_utils \
+                     -W ignore::DeprecationWarning:mlflow.gateway.config \
+                     -W ignore::DeprecationWarning:mlflow.types.chat \
+                     -W ignore::DeprecationWarning:evidently.utils.visualizations
+
 export PYTHON_BIN := $(PYTHON)
 
 .PHONY: help env-init env-check configure github-secrets \
@@ -50,7 +56,7 @@ train: ## Stage 2: Train RandomForest, enforce R2 >= 0.80 gate, register @testin
 	bash scripts/pipeline.sh train
 
 test: ## Run 4-stage pytest verification suite
-	$(PYTEST) -v
+	$(PYTEST) -v $(PYTEST_WARN_FLAGS)
 
 docker-build-push: ## Stage 3A: Build slim ONNX container and push SemVer + SHA tags to Docker Hub
 	bash scripts/pipeline.sh docker-build-push
