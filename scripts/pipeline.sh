@@ -201,33 +201,57 @@ run_ensure_artifacts() {
 # ==============================================================================
 # 3. Stage 3: Slim Container Build, `testing` Gate & `production` Promotion
 # ==============================================================================
-# Stage 3A: Builds slim 5-package ONNX container (`v1.2.N-gSHA`, `v1.2.N`, `latest`), loads KinD if local, and pushes to Docker Hub.
+# Stage 3A: Builds slim 5-package ONNX container (`v1.2.N-gSHA`, `v1.2.N`, `latest`), loads KinD if local, and pushes multi-arch to Docker Hub.
 run_docker_build_push() {
   run_ensure_artifacts
   local semver_tag="v${SEMVER}"
+  local platforms="${DOCKER_PLATFORMS:-linux/amd64,linux/arm64}"
 
-  echo "[pipeline:docker] Building ${IMAGE_NAME}:${IMAGE_TAG}, ${IMAGE_NAME}:${semver_tag}, and ${IMAGE_NAME}:latest..."
-  docker build \
-    -f docker/Dockerfile \
-    -t "${IMAGE_NAME}:${IMAGE_TAG}" \
-    -t "${IMAGE_NAME}:${semver_tag}" \
-    -t "${IMAGE_NAME}:latest" \
-    .
-
-  # Pre-load KinD nodes directly when running locally so pods start without pulling from Docker Hub.
+  # Build native-arch image and pre-load KinD when running locally so pods start immediately.
   if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
-    echo "[pipeline:docker] Loading images into KinD cluster '${CLUSTER_NAME}'..."
+    echo "[pipeline:docker] Building local image and loading into KinD cluster '${CLUSTER_NAME}'..."
+    docker build \
+      -f docker/Dockerfile \
+      -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+      -t "${IMAGE_NAME}:${semver_tag}" \
+      -t "${IMAGE_NAME}:latest" \
+      .
     kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${semver_tag}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
   fi
 
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
     echo "[pipeline:docker] Logging in to Docker Hub as ${DOCKERHUB_USER_LOWER}..."
     echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USER_LOWER}" --password-stdin
-    echo "[pipeline:docker] Pushing ${IMAGE_NAME}:${IMAGE_TAG}, ${IMAGE_NAME}:${semver_tag}, and ${IMAGE_NAME}:latest..."
-    docker push "${IMAGE_NAME}:${IMAGE_TAG}"
-    docker push "${IMAGE_NAME}:${semver_tag}"
-    docker push "${IMAGE_NAME}:latest"
+    if docker buildx version >/dev/null 2>&1; then
+      echo "[pipeline:docker] Building & pushing multi-arch (${platforms}) tags ${IMAGE_NAME}:{${IMAGE_TAG},${semver_tag},latest}..."
+      docker buildx build \
+        --platform "${platforms}" \
+        --push \
+        -f docker/Dockerfile \
+        -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+        -t "${IMAGE_NAME}:${semver_tag}" \
+        -t "${IMAGE_NAME}:latest" \
+        .
+    else
+      docker build \
+        -f docker/Dockerfile \
+        -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+        -t "${IMAGE_NAME}:${semver_tag}" \
+        -t "${IMAGE_NAME}:latest" \
+        .
+      docker push "${IMAGE_NAME}:${IMAGE_TAG}"
+      docker push "${IMAGE_NAME}:${semver_tag}"
+      docker push "${IMAGE_NAME}:latest"
+    fi
   else
+    if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
+      docker build \
+        -f docker/Dockerfile \
+        -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+        -t "${IMAGE_NAME}:${semver_tag}" \
+        -t "${IMAGE_NAME}:latest" \
+        .
+    fi
     echo "[pipeline:docker] DOCKERHUB_USERNAME / DOCKERHUB_TOKEN not set; skipping remote Docker Hub push."
   fi
 }

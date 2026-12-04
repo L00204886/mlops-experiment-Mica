@@ -20,19 +20,31 @@ data:
     scrape_configs:
       - job_name: "donegal-mica-production"
         metrics_path: /metrics
-        static_configs:
-          - targets: ["donegal-mica-api.production.svc.cluster.local:5000"]
-            labels:
-              environment: "production"
-              namespace: "production"
+        dns_sd_configs:
+          - names:
+              - "donegal-mica-api-headless.production.svc.cluster.local"
+            type: "A"
+            port: 5000
+            refresh_interval: 5s
+        relabel_configs:
+          - target_label: environment
+            replacement: "production"
+          - target_label: namespace
+            replacement: "production"
 
       - job_name: "donegal-mica-testing"
         metrics_path: /metrics
-        static_configs:
-          - targets: ["donegal-mica-api.testing.svc.cluster.local:5000"]
-            labels:
-              environment: "testing"
-              namespace: "testing"
+        dns_sd_configs:
+          - names:
+              - "donegal-mica-api-headless.testing.svc.cluster.local"
+            type: "A"
+            port: 5000
+            refresh_interval: 5s
+        relabel_configs:
+          - target_label: environment
+            replacement: "testing"
+          - target_label: namespace
+            replacement: "testing"
 
       - job_name: "prometheus"
         static_configs:

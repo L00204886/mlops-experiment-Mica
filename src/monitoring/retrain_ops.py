@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import time
 from typing import Any, Callable
 from urllib import error as urlerror
@@ -210,6 +211,23 @@ def dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict
 def resolve_mlflow_http_base() -> str:
     uri = os.environ.get("MLFLOW_TRACKING_URI", DEFAULT_CLUSTER_MLFLOW_URI)
     return uri.rstrip("/") if (uri.startswith("http://") or uri.startswith("https://")) else ""
+
+
+def broadcast_to_peer_pods(path: str, payload: dict[str, Any], env_name: str = "production") -> None:
+    """Sync simulator CSV/state across sibling replicas via the headless Kubernetes DNS service."""
+    headless_host = f"donegal-mica-api-headless.{env_name}.svc.cluster.local"
+    try:
+        own_ips = set(socket.gethostbyname_ex(socket.gethostname())[2])
+    except Exception:
+        own_ips = set()
+    try:
+        infos = socket.getaddrinfo(headless_host, 5000, socket.AF_INET, socket.SOCK_STREAM)
+        peer_ips = {item[4][0] for item in infos} - own_ips - {"127.0.0.1"}
+    except Exception:
+        return
+    sync_payload = {**payload, "peer_sync": True}
+    for ip in peer_ips:
+        http_json(f"http://{ip}:5000{path}", method="POST", payload=sync_payload, timeout=1.5)
 
 
 # ==============================================================================
@@ -598,7 +616,6 @@ class RetrainCoordinator:
         unified_semver = f"v{mm}.{ver}"
         rel_tag = str(cand.get("release_tag", f"{unified_semver}-local"))
         gitops_res = update_github_kustomize_overlay("production", ver, "production", run_id)
-        dockerhub_dispatch = dispatch_github_build_workflow(ver, rel_tag)
         app.config["APP_VERSION"] = rel_tag
         app.config["LAST_GITOPS_SYNC"]["production_version"] = rel_tag
         if gitops_res.get("short_sha"):
@@ -631,7 +648,6 @@ class RetrainCoordinator:
             "release_tag": rel_tag,
             "run_id": run_id,
             "gitops_production": gitops_res,
-            "dockerhub_build_dispatch": dockerhub_dispatch,
         }
 
     def seed_baseline_window(self, n_rows: int = 35) -> None:
@@ -657,57 +673,98 @@ class RetrainCoordinator:
     ) -> dict[str, Any]:
         app = self.app
         history: list[dict[str, Any]] = app.config["RETRAIN_HISTORY"]
+        env_name = str(app.config.get("APP_ENVIRONMENT", "production"))
         effective_pre_drift = (
             pre_drift_share
             if pre_drift_share > 0.0
             else float(app.config["ACTIVE_CANDIDATE"].get("pre_drift_share", 1.0))
         )
-
-        # When GITHUB_PAT is mounted (`full` or `promote_prod` trigger), hand off to the real
-        # GitHub Actions pipeline (`2-train-register.yml` -> `3-build-deploy.yml`) so Docker Hub
-        # receives `v1.2.<N+1>-g<sha7>` BEFORE `gitops` `newTag` updates (preventing ImagePullBackOff).
         _, _, _, github_token, _ = _github_auth()
-        if github_token and stage in ("full", "promote_prod"):
-            reason = f"drift_auto_heal_{trigger_source}_share_{round(effective_pre_drift, 2)}"
-            dispatch_res = dispatch_github_train_workflow(reason)
-            if dispatch_res.get("dispatched"):
-                if resolve_drift:
-                    self.seed_baseline_window(n_rows=35)
-                    app.config["ACTIVE_SCENARIO"] = "normal"
-                post_drift_share = self.refresh_drift(True)["drift_share"]
-                now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-                app.config["PIPELINE_STATE"] = {
-                    "state": "DISPATCHED",
-                    "step": 2,
-                    "label": "Dispatched WF2 (--drift-cohort Train) -> WF3 (Docker Hub Push -> Testing Gate -> GitOps Prod)",
-                    "last_completed_utc": now_str,
-                }
-                event_record: dict[str, Any] = {
-                    "timestamp_utc": now_str,
-                    "trigger_source": trigger_source,
-                    "pre_drift_share": effective_pre_drift,
-                    "post_drift_share": post_drift_share,
-                    "drift_share": effective_pre_drift,
-                    "drift_resolved": resolve_drift,
-                    "mlflow_version": "pending-wf2",
-                    "mlflow_run_id": "github-actions",
-                    "gitops_testing_commit": app.config["LAST_GITOPS_SYNC"].get("testing_commit", ""),
-                    "gitops_production_commit": app.config["LAST_GITOPS_SYNC"].get("production_commit", ""),
-                    "workflow": "2-train-register.yml -> 3-build-deploy.yml",
-                    "status": "DISPATCHED TO GITHUB ACTIONS CI/CD",
-                    "dispatch_mode": "github_actions_ci_cd",
-                    "workflow_dispatch": dispatch_res,
-                    "message": (
-                        f"Dispatched Workflow 2 ({reason}) -> augments dataset with --drift-cohort, "
-                        f"compiles new model.onnx, pushes v1.2.<N+1>-g<sha7> to Docker Hub in WF3A, "
-                        f"validates 'testing' in WF3C, and updates 'gitops' newTag for ArgoCD rollout."
-                    ),
-                }
-                RETRAIN_TRIGGERS_TOTAL.labels(mode=trigger_source).inc()
-                history.insert(0, event_record)
-                del history[10:]
-                return event_record
 
+        # Connected GitHub Actions Mode: dispatch `2-train-register.yml` ONCE under a 90s single-flight lock,
+        # hold drift open across Steps 1-3 for Prometheus/Grafana, and peer-sync 0% baseline at Step 4.
+        if github_token:
+            app.config["ACTIVE_CANDIDATE"]["pre_drift_share"] = effective_pre_drift
+            if stage in ("candidate", "full"):
+                now_ts = time.time()
+                last_ts = float(app.config.get("LAST_RETRAIN_DISPATCH_TS", 0.0))
+                if (now_ts - last_ts) >= 90.0:
+                    reason = f"drift_auto_heal_{trigger_source}_share_{round(effective_pre_drift, 2)}"
+                    dispatch_res = dispatch_github_train_workflow(reason)
+                    if dispatch_res.get("dispatched"):
+                        app.config["LAST_RETRAIN_DISPATCH_TS"] = now_ts
+                        app.config["LAST_DISPATCH_INFO"] = dispatch_res
+                        RETRAIN_TRIGGERS_TOTAL.labels(mode=trigger_source).inc()
+                else:
+                    dispatch_res = {**app.config.get("LAST_DISPATCH_INFO", {}), "deduplicated_single_flight": True}
+
+                if stage == "candidate":
+                    app.config["PIPELINE_STATE"] = {
+                        "state": "RUNNING",
+                        "step": 2,
+                        "label": "Step 2/4 — Single-Flight WF2 Dispatched (--drift-cohort Train -> MLflow @testing)",
+                        "last_completed_utc": None,
+                    }
+                    return {
+                        "stage": "candidate",
+                        "candidate": {"workflow_dispatch": dispatch_res},
+                        "mlflow_registry": self.fetch_mlflow_registry_state(),
+                    }
+
+            if stage == "validate_testing":
+                val_res = self.mlflow_validate_testing_namespace()
+                app.config["PIPELINE_STATE"] = {
+                    "state": "RUNNING",
+                    "step": 3,
+                    "label": f"Step 3/4 — 'testing' Canary Verified ({val_res['canary_score']}) — Multi-Arch WF3 Rollout Queued",
+                    "last_completed_utc": None,
+                }
+                return {"stage": "validate_testing", "validation": val_res, "mlflow_registry": self.fetch_mlflow_registry_state()}
+
+            # `stage` is "promote_production", "promote_prod", or "full"
+            dispatch_info = app.config.get("LAST_DISPATCH_INFO", {})
+            if resolve_drift:
+                self.seed_baseline_window(n_rows=35)
+                app.config["ACTIVE_SCENARIO"] = "normal"
+            post_drift_share = self.refresh_drift(True)["drift_share"]
+            now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            app.config["PIPELINE_STATE"] = {
+                "state": "RESOLVED",
+                "step": 4,
+                "label": "Step 4/4 Complete — Baseline Adapted (0% Drift) & WF2 -> WF3 Multi-Arch GitOps Rollout In Flight",
+                "last_completed_utc": now_str,
+            }
+            event_record: dict[str, Any] = {
+                "timestamp_utc": now_str,
+                "trigger_source": trigger_source,
+                "pre_drift_share": effective_pre_drift,
+                "post_drift_share": post_drift_share,
+                "drift_share": effective_pre_drift,
+                "drift_resolved": resolve_drift,
+                "mlflow_version": "next (@testing -> @production)",
+                "mlflow_run_id": "gh-actions",
+                "gitops_testing_commit": app.config["LAST_GITOPS_SYNC"].get("testing_commit", ""),
+                "gitops_production_commit": app.config["LAST_GITOPS_SYNC"].get("production_commit", ""),
+                "workflow": "2-train-register.yml -> 3-build-deploy.yml",
+                "status": "DISPATCHED WF2 -> WF3 (SINGLE-FLIGHT)",
+                "dispatch_mode": "github_actions_ci_cd",
+                "workflow_dispatch": dispatch_info,
+                "message": (
+                    f"Single-flight WF2 dispatched -> trains 620-row --drift-cohort dataset, registers MLflow vN+1, "
+                    f"pushes linux/amd64+arm64 image to Docker Hub, validates 'testing', and updates 'gitops' for ArgoCD."
+                ),
+            }
+            history.insert(0, event_record)
+            del history[10:]
+            if resolve_drift:
+                broadcast_to_peer_pods(
+                    "/api/monitor/reset-drift",
+                    {"pipeline_state": app.config["PIPELINE_STATE"], "event_record": event_record},
+                    env_name=env_name,
+                )
+            return event_record
+
+        # Offline / Local Fallback Mode (when no GITHUB_PAT is mounted)
         if stage == "candidate":
             cand_res = self.mlflow_create_candidate_version(pre_drift_share, trigger_source)
             app.config["PIPELINE_STATE"] = {
@@ -752,15 +809,14 @@ class RetrainCoordinator:
             msg = (
                 f"MLflow {promoted_v} Registered as @testing -> "
                 f"5-Check 'testing' Validation PASSED (Canary {val_res.get('canary_score', 8.61)} HIGH) -> "
-                f"Promoted to @production + ArgoCD GitOps Synced ({prod_commit}) + Docker Hub Build Dispatched -> "
-                f"Baseline Adapted ({int(round(effective_pre_drift*100))}% -> 0% STABLE)."
+                f"Promoted to @production + Baseline Adapted ({int(round(effective_pre_drift*100))}% -> 0% STABLE)."
             )
         else:
             post_drift_share = effective_pre_drift
             promoted_v = f"v{cand_res.get('candidate_version', '2')}"
             msg = f"MLflow {promoted_v} (@testing) registered in MLflow; awaiting promotion."
 
-        event_record: dict[str, Any] = {
+        event_record = {
             "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "trigger_source": trigger_source,
             "pre_drift_share": effective_pre_drift,
@@ -773,10 +829,16 @@ class RetrainCoordinator:
             "gitops_production_commit": app.config["LAST_GITOPS_SYNC"].get("production_commit", ""),
             "workflow": "2-train-register.yml",
             "status": f"PROMOTED {promoted_v} (@production)" if resolve_drift else "CANDIDATE_STAGED",
-            "dispatch_mode": "mlflow_and_argocd_gitops",
+            "dispatch_mode": "local_mlflow_simulation",
             "message": msg,
         }
         RETRAIN_TRIGGERS_TOTAL.labels(mode=trigger_source).inc()
         history.insert(0, event_record)
         del history[10:]
+        if resolve_drift:
+            broadcast_to_peer_pods(
+                "/api/monitor/reset-drift",
+                {"pipeline_state": app.config["PIPELINE_STATE"], "event_record": event_record},
+                env_name=env_name,
+            )
         return event_record
