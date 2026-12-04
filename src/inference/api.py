@@ -206,11 +206,13 @@ def create_api_blueprint(
                 continue
             validated_features[col] = val
 
+        is_gate_probe = request.headers.get("X-Validation-Gate", "").lower() == "true"
         if errors:
-            CONTRACT_VIOLATIONS_TOTAL.inc()
-            app.config["CONTRACT_VIOLATION_COUNT"] = (
-                int(app.config.get("CONTRACT_VIOLATION_COUNT", 0)) + 1
-            )
+            if not is_gate_probe:
+                CONTRACT_VIOLATIONS_TOTAL.inc()
+                app.config["CONTRACT_VIOLATION_COUNT"] = (
+                    int(app.config.get("CONTRACT_VIOLATION_COUNT", 0)) + 1
+                )
             return jsonify({"error": "Validation failed", "details": errors}), 400
 
         start_time = time.perf_counter()
@@ -221,13 +223,13 @@ def create_api_blueprint(
         elapsed = time.perf_counter() - start_time
 
         risk_tier, remediation_priority = classify_risk_tier(score)
-        PREDICTIONS_TOTAL.labels(risk_tier=risk_tier).inc()
-        PREDICTION_LATENCY_SECONDS.observe(elapsed)
-        LAST_PREDICTED_SCORE.set(score)
-        for col, val in validated_features.items():
-            FEATURE_GAUGES[col].set(val)
-
-        engine.append_log(validated_features, score, risk_tier, remediation_priority)
+        if not is_gate_probe:
+            PREDICTIONS_TOTAL.labels(risk_tier=risk_tier).inc()
+            PREDICTION_LATENCY_SECONDS.observe(elapsed)
+            LAST_PREDICTED_SCORE.set(score)
+            for col, val in validated_features.items():
+                FEATURE_GAUGES[col].set(val)
+            engine.append_log(validated_features, score, risk_tier, remediation_priority)
         return (
             jsonify(
                 {

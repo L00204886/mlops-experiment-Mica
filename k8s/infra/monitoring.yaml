@@ -305,7 +305,8 @@ data:
           "type": "gauge",
           "targets": [
             {
-              "expr": "max(mica_drift_share{environment=\"$environment\"})",
+              "expr": "max(mica_drift_share{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
               "legendFormat": "Drift Share ($environment)",
               "refId": "A"
             }
@@ -349,7 +350,8 @@ data:
           "type": "stat",
           "targets": [
             {
-              "expr": "max(mica_dataset_drift_detected{environment=\"$environment\"})",
+              "expr": "max(mica_dataset_drift_detected{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
               "legendFormat": "Drift Gate ($environment)",
               "refId": "A"
             }
@@ -384,7 +386,8 @@ data:
           "type": "stat",
           "targets": [
             {
-              "expr": "sum(mica_predictions_total{environment=\"$environment\"})",
+              "expr": "sum(mica_predictions_total{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
               "legendFormat": "Predictions ($environment)",
               "refId": "A"
             }
@@ -419,7 +422,8 @@ data:
           "type": "stat",
           "targets": [
             {
-              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\"})",
+              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
               "legendFormat": "Retrains ($environment)",
               "refId": "A"
             }
@@ -458,6 +462,7 @@ data:
           "targets": [
             {
               "expr": "max by (feature) (mica_feature_drift_score{environment=\"$environment\"})",
+              "instant": true,
               "legendFormat": "{{feature}}",
               "refId": "A"
             }
