@@ -96,17 +96,28 @@ load_project_env() {
   export VALIDATION_REPORT_OUT="${VALIDATION_REPORT_OUT:-artifacts/testing_validation_report.json}"
   export REPORT_HTML="${REPORT_HTML:-artifacts/drift_report.html}"
 
-  # Build unified SemVer (`1.2.<MLFLOW_VER>`) and `v1.2.<N>-g<sha7>` image tag;
-  # normalize raw 40-char Git SHAs into the SemVer tag format.
+  # Preserve caller-supplied `IMAGE_TAG` (for manual GitOps pin/rollback), ignoring raw 40-char Git SHAs.
+  EXPLICIT_IMAGE_TAG="${EXPLICIT_IMAGE_TAG:-}"
+  if [[ -z "${EXPLICIT_IMAGE_TAG}" ]] && [[ -n "${IMAGE_TAG:-}" ]] && [[ ! "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+    EXPLICIT_IMAGE_TAG="${IMAGE_TAG}"
+  fi
+
+  # Build unified SemVer (`1.2.<MLFLOW_VER>`) and `v1.2.<N>-g<sha7>` image tag.
   MAJOR_MINOR="${MAJOR_MINOR:-$(if [[ -f VERSION ]]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi)}"
   MODEL_VER="${MODEL_VER:-$(read_metadata_version "${METADATA_OUT}")}"
   MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${SEMVER:-${MAJOR_MINOR}.${MODEL_VER}}"
   SHORT_SHA="${SHORT_SHA:-$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}"
-  export MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA
-  if [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
-    export IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
+  if [[ -n "${EXPLICIT_IMAGE_TAG}" ]]; then
+    IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
+    if [[ "${EXPLICIT_IMAGE_TAG}" =~ ^v([0-9]+\.[0-9]+\.([0-9]+)) ]]; then
+      SEMVER="${BASH_REMATCH[1]}"
+      MODEL_VER="${BASH_REMATCH[2]}"
+    fi
+  elif [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+    IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
   fi
+  export EXPLICIT_IMAGE_TAG MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA IMAGE_TAG
 }
 
 # ==============================================================================
@@ -195,7 +206,13 @@ except Exception:
   [[ -n "${live_ver}" ]] && MODEL_VER="${live_ver}"
   MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
-  if [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+  if [[ -n "${EXPLICIT_IMAGE_TAG:-}" ]]; then
+    IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
+    if [[ "${EXPLICIT_IMAGE_TAG}" =~ ^v([0-9]+\.[0-9]+\.([0-9]+)) ]]; then
+      SEMVER="${BASH_REMATCH[1]}"
+      MODEL_VER="${BASH_REMATCH[2]}"
+    fi
+  elif [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
     IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
   fi
   export MODEL_VER SEMVER IMAGE_TAG

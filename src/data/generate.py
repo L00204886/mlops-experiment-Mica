@@ -64,8 +64,9 @@ def generate_mica_dataset(
     n_houses: int = 500,
     seed: int = 42,
     inject_defects: bool = True,
+    drift_cohort: int = 0,
 ) -> pd.DataFrame:
-    """Generate `n_houses` Donegal property records plus optional raw-data quality defects."""
+    """Generate `n_houses` Donegal property records plus an optional newly surveyed coastal drift cohort."""
     rng = np.random.default_rng(seed)
 
     house_id = np.arange(1, n_houses + 1, dtype=int)
@@ -85,7 +86,6 @@ def generate_mica_dataset(
         0.0,
         80.0,
     )
-    proximity_factor = np.exp(-distance_to_risk_zone_km / 28.0)
 
     # Atlantic coastal exposure: properties closer to the coast experience higher driving rain
     distance_to_coast_km = np.clip(
@@ -100,6 +100,29 @@ def generate_mica_dataset(
         1.0,
     )
 
+    # When drift triggers retraining, append newly surveyed 1999-2006 coastal properties
+    # so `clean_mica.csv` gets a new SHA-256 and `model.onnx` + `reference_data.csv` adapt.
+    if drift_cohort > 0:
+        c_rng = np.random.default_rng(seed + 1000 + drift_cohort)
+        c_ids = np.arange(n_houses + 1, n_houses + drift_cohort + 1, dtype=int)
+        c_years = c_rng.integers(1999, 2007, size=drift_cohort)
+        c_supplier = np.clip(c_rng.uniform(0.78, 0.99, size=drift_cohort), 0.0, 1.0)
+        c_dist_zone = np.clip(c_rng.uniform(0.8, 9.5, size=drift_cohort), 0.0, 80.0)
+        c_dist_coast = np.clip(c_rng.uniform(0.4, 5.5, size=drift_cohort), 0.0, 50.0)
+        c_rain = np.clip(c_rng.uniform(0.80, 0.98, size=drift_cohort), 0.0, 1.0)
+
+        house_id = np.concatenate([house_id, c_ids])
+        year_built = np.concatenate([year_built, c_years])
+        era_factor = _timeline_era_multiplier(year_built)
+        supplier_risk = np.concatenate([supplier_risk, c_supplier])
+        distance_to_risk_zone_km = np.concatenate([distance_to_risk_zone_km, c_dist_zone])
+        distance_to_coast_km = np.concatenate([distance_to_coast_km, c_dist_coast])
+        rainfall_index = np.concatenate([rainfall_index, c_rain])
+        coastal_factor = np.exp(-distance_to_coast_km / 22.0)
+
+    total_rows = len(house_id)
+    proximity_factor = np.exp(-distance_to_risk_zone_km / 28.0)
+
     # Unobservable laboratory mineralogical mica content (0-1).
     # NOTE: Kept in raw CSV to simulate a real upstream export, then explicitly dropped
     # in `src/data/clean.py` so the model never trains on target-leaking features.
@@ -107,7 +130,7 @@ def generate_mica_dataset(
         0.48 * era_factor
         + 0.32 * supplier_risk
         + 0.20 * proximity_factor
-        + rng.normal(0.0, 0.04, size=n_houses),
+        + rng.normal(0.0, 0.04, size=total_rows),
         0.0,
         1.0,
     )
@@ -121,7 +144,7 @@ def generate_mica_dataset(
             + 0.23 * supplier_risk * era_factor
             + 0.15 * weathering_stress
         )
-        + rng.normal(0.0, 0.35, size=n_houses),
+        + rng.normal(0.0, 0.35, size=total_rows),
         0.0,
         10.0,
     )
@@ -135,7 +158,7 @@ def generate_mica_dataset(
         + 0.55 * rainfall_index
         + 0.35 * coastal_factor
         + 0.30 * latent_exposure
-        + rng.normal(0.0, 0.18, size=n_houses)
+        + rng.normal(0.0, 0.18, size=total_rows)
     )
     mica_risk_score = np.clip(raw_score, 0.0, 10.0)
 
@@ -155,7 +178,7 @@ def generate_mica_dataset(
 
     # Inject realistic ingestion defects so Stage 1B cleaning & imputation are verifiable
     if inject_defects:
-        all_indices = np.arange(n_houses)
+        all_indices = np.arange(total_rows)
         defect_indices = rng.choice(all_indices, size=25, replace=False)
 
         # Defect 1: Missing weather-station readings (NaN)
@@ -185,15 +208,26 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_PATH)
     parser.add_argument("--rows", type=int, default=500)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--drift-cohort",
+        type=int,
+        default=0,
+        help="Optional count of newly surveyed 1999-2006 coastal properties appended on drift retrain",
+    )
     args = parser.parse_args()
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    df = generate_mica_dataset(n_houses=args.rows, seed=args.seed, inject_defects=True)
+    df = generate_mica_dataset(
+        n_houses=args.rows,
+        seed=args.seed,
+        inject_defects=True,
+        drift_cohort=args.drift_cohort,
+    )
     df.to_csv(args.output, index=False)
 
     print(
         f"[data.generate] Wrote {len(df)} total rows "
-        f"({df['house_id'].nunique()} unique houses, "
+        f"({df['house_id'].nunique()} unique houses, drift_cohort={args.drift_cohort}, "
         f"{df['rainfall_index'].isna().sum()} missing rainfall_index, "
         f"{(df['crack_severity'] < 0).sum()} negative crack_severity) "
         f"to {args.output}"

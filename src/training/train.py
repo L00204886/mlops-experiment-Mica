@@ -320,6 +320,7 @@ def train_and_export(
         mlflow.log_metrics(all_metrics)
 
         # 6. Log Run Description Card (`mlflow.note.content`) and Governance Tags
+        trigger_reason = os.environ.get("TRIGGER_REASON", "ci_or_manual")
         mlflow.set_tags(
             {
                 "mlflow.note.content": build_run_markdown_card(
@@ -332,7 +333,9 @@ def train_and_export(
                     gate_passed=True,
                 ),
                 "dataset_sha256": dataset_sha,
+                "dataset_rows": str(len(df)),
                 "dataset_path": str(clean_path),
+                "trigger_reason": trigger_reason,
                 "git_sha": git_sha,
                 "git_branch": git_branch,
                 "serving_pattern": "model-baked-onnx",
@@ -440,6 +443,8 @@ def train_and_export(
         "onnx_max_abs_diff": round(onnx_max_abs_diff, 7),
         "onnx_sha256": onnx_sha256,
         "dataset_sha256": dataset_sha,
+        "dataset_rows": len(df),
+        "trigger_reason": trigger_reason,
         "git_sha": git_sha,
         "onnx_path": str(onnx_path),
         "reference_path": str(reference_path),

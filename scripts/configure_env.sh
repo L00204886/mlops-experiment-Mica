@@ -157,15 +157,90 @@ sync_github_secrets() {
 }
 
 # ==============================================================================
-# 4. CLI Mode Dispatcher
+# 4. Apply GitHub Repository Rulesets (`main` PR-gated + `gitops` automated)
+# ==============================================================================
+# Idempotently creates/updates `main` (PR + WF1 status check) and `gitops` (no force-push/delete) rulesets.
+sync_github_rules() {
+  load_project_env
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "[configure_env] ERROR: GitHub CLI (gh) is not installed." >&2
+    exit 1
+  fi
+
+  # Ensure `origin/${GITOPS_BRANCH}` exists before attaching its protection ruleset.
+  if ! git ls-remote --exit-code --heads origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
+    echo "[configure_env] Creating remote '${GITOPS_BRANCH}' branch from HEAD..."
+    git push origin "HEAD:refs/heads/${GITOPS_BRANCH}"
+  fi
+
+  local existing_json main_id gitops_id
+  existing_json=$(gh api "repos/${GITHUB_REPO}/rulesets" 2>/dev/null || echo "[]")
+  main_id=$(python3 -c 'import json,sys; print(next((str(r["id"]) for r in json.loads(sys.argv[1]) if r.get("name")=="donegal-mica-main-protection"), ""))' "${existing_json}")
+  gitops_id=$(python3 -c 'import json,sys; print(next((str(r["id"]) for r in json.loads(sys.argv[1]) if r.get("name")=="donegal-mica-gitops-protection"), ""))' "${existing_json}")
+
+  local main_method="POST" main_endpoint="repos/${GITHUB_REPO}/rulesets"
+  [[ -n "${main_id}" ]] && { main_method="PUT"; main_endpoint="repos/${GITHUB_REPO}/rulesets/${main_id}"; }
+  gh api -X "${main_method}" "${main_endpoint}" --input - >/dev/null <<EOF
+{
+  "name": "donegal-mica-main-protection",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/${GIT_BRANCH}"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [
+          { "context": "Generate, Clean, Validate & Test via Makefile" }
+        ]
+      }
+    }
+  ]
+}
+EOF
+
+  local gitops_method="POST" gitops_endpoint="repos/${GITHUB_REPO}/rulesets"
+  [[ -n "${gitops_id}" ]] && { gitops_method="PUT"; gitops_endpoint="repos/${GITHUB_REPO}/rulesets/${gitops_id}"; }
+  gh api -X "${gitops_method}" "${gitops_endpoint}" --input - >/dev/null <<EOF
+{
+  "name": "donegal-mica-gitops-protection",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/${GITOPS_BRANCH}"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" }
+  ]
+}
+EOF
+
+  echo "[configure_env] Applied GitHub Rulesets on ${GITHUB_REPO}: '${GIT_BRANCH}' (PR + WF1 check required) & '${GITOPS_BRANCH}' (automated CI pushes allowed, force-push/delete blocked)."
+}
+
+# ==============================================================================
+# 5. CLI Mode Dispatcher
 # ==============================================================================
 case "${ACTION}" in
   init)                   init_env; check_env ;;
   check|status)           check_env ;;
   sync|configure)         init_env; sync_manifests; check_env ;;
   github-secrets|secrets) sync_github_secrets ;;
+  github-rules|rules)     sync_github_rules ;;
   *)
-    echo "Usage: bash scripts/configure_env.sh {init|check|configure|github-secrets}"
+    echo "Usage: bash scripts/configure_env.sh {init|check|configure|github-secrets|github-rules}"
     exit 1
     ;;
 esac

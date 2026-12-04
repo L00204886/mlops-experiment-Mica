@@ -86,7 +86,7 @@ jobs:
           cache-dependency-path: "requirements/*.txt"
 
       # Pulls `clean_mica.csv` produced by the exact Stage 1 run that triggered us
-      # (if dispatched by Stage 4 drift, `make train` regenerates/loads clean CSV).
+      # (when dispatched on drift, `TRIGGER_REASON` causes `make train` to augment with `--drift-cohort`).
       - name: Download Cleaned Dataset from Stage 1
         if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/download-artifact@v4
@@ -106,6 +106,7 @@ jobs:
       - name: Stage 2 - Train Model, Register @testing in MLflow, Enforce R2 >= 0.80 & Export ONNX
         env:
           GITHUB_SHA: ${{ github.sha }}
+          TRIGGER_REASON: ${{ inputs.trigger_reason || github.event_name }}
         run: make train
 
       # Publishes the 3 artifacts produced by `make train` for downstream stages:
