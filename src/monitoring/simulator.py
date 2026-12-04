@@ -52,7 +52,8 @@ def create_simulator_controller(
     bp = Blueprint("monitoring_simulator", __name__, template_folder="templates")
     health_deep_holder: dict[str, Callable[[], tuple[Response, int]] | None] = {"fn": None}
 
-    app.config.setdefault("AUTO_RETRAIN_ENABLED", True)
+    app.config.setdefault("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production"))
+    app.config.setdefault("AUTO_RETRAIN_ENABLED", app.config["APP_ENVIRONMENT"] == "production")
     app.config.setdefault("RETRAIN_HISTORY", [])
     app.config.setdefault("LAST_RETRAIN_DISPATCH_TS", 0.0)
     app.config.setdefault("LAST_DISPATCH_INFO", {})
@@ -60,7 +61,6 @@ def create_simulator_controller(
     app.config.setdefault("ACTIVE_SCENARIO", "normal")
     app.config.setdefault("MAJOR_MINOR", "1.2")
     app.config.setdefault("APP_VERSION", os.environ.get("APP_VERSION", "v1.2.1-g2907251"))
-    app.config.setdefault("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production"))
     app.config.setdefault(
         "ACTIVE_CANDIDATE",
         {
@@ -134,51 +134,59 @@ def create_simulator_controller(
                 "name": "MicaDataDriftDetected",
                 "severity": "CRITICAL",
                 "category": "Data Drift",
-                "expr": "mica_drift_share >= 0.30",
+                "expr": 'max(mica_drift_share{environment="production"}) >= 0.30',
                 "state": "FIRING" if drift_summary["drift_detected"] else "OK",
                 "value": f"{int(round(drift_summary['drift_share'] * 100))}% ({drift_summary['drifted_count']}/{drift_summary['total_features']} features)",
-                "description": "Triggers closed-loop retraining when >= 30% of input features drift from reference baseline.",
+                "description": "Triggers closed-loop retraining when >= 30% of production features drift from reference baseline.",
             },
             {
                 "name": "MicaCanaryHealthFailed",
                 "severity": "CRITICAL",
                 "category": "Model Canary Health",
-                "expr": "mica_health_check_failures_total > 0",
+                "expr": 'sum(mica_health_check_failures_total{environment="production"}) > 0',
                 "state": "OK" if deep_code == 200 else "FIRING",
                 "value": f"{deep_data.get('status', 'unknown').upper()} ({deep_data.get('canary_latency_ms', '?')} ms)",
-                "description": "Verifies ONNX Runtime InferenceSession with live 2004 Buncrana high-risk canary property.",
+                "description": "Verifies production ONNX Runtime InferenceSession with live 2004 Buncrana high-risk canary property.",
             },
             {
                 "name": "MicaHighLatencyP95",
                 "severity": "WARNING",
                 "category": "Latency SLO",
-                "expr": "P95 latency > 5.0 ms",
+                "expr": 'P95 latency{environment="production"} > 5.0 ms',
                 "state": "OK" if float(deep_data.get("canary_latency_ms", 0.0)) <= 5.0 else "FIRING",
                 "value": f"{deep_data.get('canary_latency_ms', 0.0)} ms (SLO <= 5.0 ms)",
-                "description": "Monitors sub-5ms ONNX Runtime CPU inference SLO.",
+                "description": "Monitors sub-5ms production ONNX Runtime CPU inference SLO.",
             },
             {
                 "name": "MicaHighRiskSpike",
                 "severity": "WARNING",
                 "category": "Prediction Shift",
-                "expr": "mica_high_risk_ratio > 0.65",
+                "expr": 'max(mica_high_risk_ratio{environment="production"}) > 0.65',
                 "state": "FIRING" if drift_summary["high_risk_ratio"] > 0.65 else "OK",
                 "value": f"{int(round(drift_summary['high_risk_ratio'] * 100))}% HIGH risk",
-                "description": "Alerts when HIGH risk predictions (>= 7.0) exceed 65% of active traffic window.",
+                "description": "Alerts when production HIGH risk predictions (>= 7.0) exceed 65% of active traffic window.",
             },
         ]
+
+        is_prod = str(app.config.get("APP_ENVIRONMENT", "production")) == "production"
+        prod_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
+        if not is_prod:
+            for a in alerts:
+                a["state"] = "MONITORED IN PROD ONLY"
 
         return (
             jsonify(
                 {
                     "status": "ok",
+                    "environment": str(app.config.get("APP_ENVIRONMENT", "production")),
+                    "production_monitor_url": f"https://{prod_host}/monitor",
                     "canary_health": deep_data,
                     "drift": drift_summary,
                     "mlflow_registry": mlflow_state,
                     "model_provenance": provenance,
                     "alerts": alerts,
-                    "firing_alerts_count": sum(1 for a in alerts if a["state"] == "FIRING"),
-                    "auto_retrain_enabled": bool(app.config["AUTO_RETRAIN_ENABLED"]),
+                    "firing_alerts_count": sum(1 for a in alerts if a["state"] == "FIRING") if is_prod else 0,
+                    "auto_retrain_enabled": bool(app.config["AUTO_RETRAIN_ENABLED"]) if is_prod else False,
                     "pipeline_state": app.config["PIPELINE_STATE"],
                     "contract_violations_total": int(app.config["CONTRACT_VIOLATION_COUNT"]),
                     "retrain_history": app.config["RETRAIN_HISTORY"],
@@ -199,7 +207,8 @@ def create_simulator_controller(
         is_peer = bool(body.get("peer_sync", False))
         scenario = str(body.get("scenario", "severe")).lower()
         n_samples = int(min(max(int(body.get("samples", 35)), 15), 100))
-        if "auto_retrain" in body:
+        is_prod = str(app.config.get("APP_ENVIRONMENT", "production")) == "production"
+        if "auto_retrain" in body and is_prod:
             app.config["AUTO_RETRAIN_ENABLED"] = bool(body["auto_retrain"])
         step_by_step_ui = bool(body.get("step_by_step_ui", False))
 
@@ -258,7 +267,7 @@ def create_simulator_controller(
         drift_summary = refresh_drift(update_html=True)
         retrain_event = None
 
-        if drift_summary["drift_detected"] and app.config["AUTO_RETRAIN_ENABLED"]:
+        if is_prod and drift_summary["drift_detected"] and app.config["AUTO_RETRAIN_ENABLED"]:
             if step_by_step_ui or is_peer:
                 app.config["PIPELINE_STATE"] = {
                     "state": "RUNNING",
@@ -293,8 +302,11 @@ def create_simulator_controller(
                     "injected_samples": n_samples,
                     "mean_injected_score": round(float(np.mean(injected_scores)), 2),
                     "drift": drift_summary,
-                    "auto_retrain_triggered": retrain_event is not None
-                    or (drift_summary["drift_detected"] and app.config["AUTO_RETRAIN_ENABLED"]),
+                    "auto_retrain_triggered": is_prod
+                    and (
+                        retrain_event is not None
+                        or (drift_summary["drift_detected"] and app.config["AUTO_RETRAIN_ENABLED"])
+                    ),
                     "retrain_event": retrain_event,
                     "pipeline_state": app.config["PIPELINE_STATE"],
                 }
@@ -341,6 +353,17 @@ def create_simulator_controller(
     @bp.post("/api/monitor/retrain")
     def monitor_retrain() -> tuple[Response, int]:
         body = request.get_json(silent=True) or {}
+        if str(app.config.get("APP_ENVIRONMENT", "production")) != "production":
+            prod_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
+            return (
+                jsonify(
+                    {
+                        "status": "blocked_non_production",
+                        "message": f"Closed-loop Auto-Heal retraining runs strictly on production (https://{prod_host}/monitor).",
+                    }
+                ),
+                200,
+            )
         if "auto_retrain" in body and not body.get("trigger_now", True):
             app.config["AUTO_RETRAIN_ENABLED"] = bool(body["auto_retrain"])
             return jsonify({"status": "updated", "auto_retrain_enabled": app.config["AUTO_RETRAIN_ENABLED"]}), 200
