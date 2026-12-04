@@ -96,6 +96,13 @@ FEATURE_DRIFT_GAUGE = Gauge(
     ["feature"],
 )
 
+# Pre-initialize labeled counters to 0.0 at pod startup so fresh pods emit explicit `0`
+# series instead of `null` (preventing Grafana from falling back to terminated pod history).
+for _tier in ("LOW", "MODERATE", "HIGH"):
+    PREDICTIONS_TOTAL.labels(risk_tier=_tier)
+for _mode in ("auto_drift_threshold", "manual_operator", "closed_loop_auto_heal"):
+    RETRAIN_TRIGGERS_TOTAL.labels(mode=_mode)
+
 
 # ==============================================================================
 # 2. Pure-NumPy Kolmogorov-Smirnov Drift Evaluation & SHA-256 Helpers
