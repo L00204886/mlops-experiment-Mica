@@ -108,9 +108,17 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
+      # Enable QEMU + Buildx so `docker-build-push` publishes multi-arch (`linux/amd64,linux/arm64`)
+      # manifests that pull cleanly onto both Apple Silicon KinD nodes and x86_64 servers.
+      - name: Set up QEMU Multi-Arch Emulation
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       # Stage 3A (`scripts/pipeline.sh docker-build-push`) — WHAT CHANGES:
       # - Builds single-stage `docker/Dockerfile` (`requirements/serving.txt` + `model.onnx`).
-      # - Publishes 3 tags to Docker Hub (`l00204886/donegal-mica-api`):
+      # - Publishes 3 multi-arch tags to Docker Hub (`l00204886/donegal-mica-api`):
       #     1) `v1.2.<N>-g<sha7>` (immutable SemVer + Git SHA release tag)
       #     2) `v1.2.<N>`         (clean SemVer tag)
       #     3) `latest`
@@ -118,6 +126,7 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
         run: make docker-build-push
 
       # Stage 3B (`scripts/pipeline.sh deploy-testing`) — WHAT CHANGES:

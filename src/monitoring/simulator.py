@@ -31,7 +31,11 @@ from src.monitoring.metrics import (
     evaluate_live_drift_gauges,
     load_csv_columns,
 )
-from src.monitoring.retrain_ops import RetrainCoordinator, render_live_drift_html
+from src.monitoring.retrain_ops import (
+    RetrainCoordinator,
+    broadcast_to_peer_pods,
+    render_live_drift_html,
+)
 
 
 def create_simulator_controller(
@@ -50,6 +54,8 @@ def create_simulator_controller(
 
     app.config.setdefault("AUTO_RETRAIN_ENABLED", True)
     app.config.setdefault("RETRAIN_HISTORY", [])
+    app.config.setdefault("LAST_RETRAIN_DISPATCH_TS", 0.0)
+    app.config.setdefault("LAST_DISPATCH_INFO", {})
     app.config.setdefault("CONTRACT_VIOLATION_COUNT", 0)
     app.config.setdefault("ACTIVE_SCENARIO", "normal")
     app.config.setdefault("MAJOR_MINOR", "1.2")
@@ -190,6 +196,7 @@ def create_simulator_controller(
     @bp.post("/api/monitor/inject-drift")
     def monitor_inject_drift() -> tuple[Response, int]:
         body = request.get_json(silent=True) or {}
+        is_peer = bool(body.get("peer_sync", False))
         scenario = str(body.get("scenario", "severe")).lower()
         n_samples = int(min(max(int(body.get("samples", 35)), 15), 100))
         if "auto_retrain" in body:
@@ -227,19 +234,32 @@ def create_simulator_controller(
             elapsed = time.perf_counter() - start_t
             tier, priority = classify_risk_tier(score)
 
-            PREDICTIONS_TOTAL.labels(risk_tier=tier).inc()
-            PREDICTION_LATENCY_SECONDS.observe(elapsed)
+            if not is_peer:
+                PREDICTIONS_TOTAL.labels(risk_tier=tier).inc()
+                PREDICTION_LATENCY_SECONDS.observe(elapsed)
             LAST_PREDICTED_SCORE.set(score)
             for col, val in sample.items():
                 FEATURE_GAUGES[col].set(val)
             append_log_fn(sample, score, tier, priority)
             injected_scores.append(score)
 
+        if not is_peer:
+            broadcast_to_peer_pods(
+                "/api/monitor/inject-drift",
+                {
+                    "scenario": scenario,
+                    "samples": n_samples,
+                    "auto_retrain": app.config["AUTO_RETRAIN_ENABLED"],
+                    "step_by_step_ui": True,
+                },
+                env_name=str(app.config.get("APP_ENVIRONMENT", "production")),
+            )
+
         drift_summary = refresh_drift(update_html=True)
         retrain_event = None
 
         if drift_summary["drift_detected"] and app.config["AUTO_RETRAIN_ENABLED"]:
-            if step_by_step_ui:
+            if step_by_step_ui or is_peer:
                 app.config["PIPELINE_STATE"] = {
                     "state": "RUNNING",
                     "step": 1,
@@ -284,14 +304,29 @@ def create_simulator_controller(
 
     @bp.post("/api/monitor/reset-drift")
     def monitor_reset_drift() -> tuple[Response, int]:
+        body = request.get_json(silent=True) or {}
+        is_peer = bool(body.get("peer_sync", False))
         ops.seed_baseline_window(n_rows=35)
         app.config["ACTIVE_SCENARIO"] = "normal"
-        app.config["PIPELINE_STATE"] = {
-            "state": "IDLE",
-            "step": 0,
-            "label": "Idle — Baseline Restored (0% Drift)",
-            "last_completed_utc": app.config["PIPELINE_STATE"].get("last_completed_utc"),
-        }
+        if isinstance(body.get("pipeline_state"), dict):
+            app.config["PIPELINE_STATE"] = body["pipeline_state"]
+        else:
+            app.config["PIPELINE_STATE"] = {
+                "state": "IDLE",
+                "step": 0,
+                "label": "Idle — Baseline Restored (0% Drift)",
+                "last_completed_utc": app.config["PIPELINE_STATE"].get("last_completed_utc"),
+            }
+        if isinstance(body.get("event_record"), dict):
+            history: list[dict[str, Any]] = app.config["RETRAIN_HISTORY"]
+            history.insert(0, body["event_record"])
+            del history[10:]
+        if not is_peer:
+            broadcast_to_peer_pods(
+                "/api/monitor/reset-drift",
+                {"pipeline_state": app.config["PIPELINE_STATE"]},
+                env_name=str(app.config.get("APP_ENVIRONMENT", "production")),
+            )
         return (
             jsonify(
                 {
