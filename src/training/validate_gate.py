@@ -72,7 +72,10 @@ def _make_http_requester(
         json_body: dict[str, Any] | None = None,
     ) -> tuple[int, dict[str, Any] | str]:
         url = f"{base}{path}"
-        headers: dict[str, str] = {"Accept": "application/json, text/plain"}
+        headers: dict[str, str] = {
+            "Accept": "application/json, text/plain",
+            "X-Validation-Gate": "true",
+        }
         if host_header:
             headers["Host"] = host_header
         data_bytes: bytes | None = None
@@ -125,10 +128,11 @@ def _make_flask_client_requester(
         path: str,
         json_body: dict[str, Any] | None = None,
     ) -> tuple[int, dict[str, Any] | str]:
+        gate_headers = {"X-Validation-Gate": "true"}
         if method.upper() == "GET":
-            res = client.get(path)
+            res = client.get(path, headers=gate_headers)
         else:
-            res = client.post(path, json=json_body)
+            res = client.post(path, json=json_body, headers=gate_headers)
         if path == "/metrics":
             return int(res.status_code), res.data.decode("utf-8")
         return int(res.status_code), res.get_json(silent=True) or {}

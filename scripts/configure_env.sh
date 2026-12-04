@@ -150,9 +150,17 @@ sync_github_secrets() {
   fi
   if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
     gh secret set DOCKERHUB_TOKEN --body "${DOCKERHUB_TOKEN}" --repo "${GITHUB_REPO}"
-    echo "[configure_env] Synced DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, and 8 variables to ${GITHUB_REPO}."
+    echo "[configure_env] Synced DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, and 9 variables to ${GITHUB_REPO}."
   else
     echo "[configure_env] Note: DOCKERHUB_TOKEN is empty in .env; skipped secret update."
+  fi
+
+  # Sync `GH_PAT` so GitHub Actions `select-runner` can query self-hosted KinD runner status without HTTP 403.
+  local gh_pat="${GITHUB_PAT:-${GH_PAT:-}}"
+  [[ -z "${gh_pat}" ]] && gh_pat=$(gh auth token 2>/dev/null || echo "")
+  if [[ -n "${gh_pat}" ]]; then
+    gh secret set GH_PAT --body "${gh_pat}" --repo "${GITHUB_REPO}"
+    echo "[configure_env] Synced GH_PAT secret for self-hosted KinD runner auto-detection."
   fi
 }
 

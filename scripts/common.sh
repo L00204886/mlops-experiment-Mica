@@ -138,22 +138,28 @@ resolve_python() {
   fi
 }
 
-# Ensures a Python 3.11 `.venv` with `requirements/pipeline.txt` exists (used by self-hosted KinD pods).
+# Ensures a Python 3.11 `.venv` with `requirements/pipeline.txt` exists (persisted across jobs on KinD runner pods).
 ensure_venv_if_needed() {
+  local venv_target=".venv"
+  if [[ -d "/tmp/runner" ]]; then
+    venv_target="/tmp/mica-runner-venv"
+    [[ -x "${venv_target}/bin/python" ]] && ln -sfn "${venv_target}" .venv
+  fi
   local py
   py=$(resolve_python)
   if ! "${py}" -c "import pandera, mlflow, matplotlib, skl2onnx, onnxruntime, evidently" >/dev/null 2>&1; then
-    echo "[common] Bootstrapping Python 3.11 virtual environment (.venv)..."
+    echo "[common] Bootstrapping Python 3.11 virtual environment (${venv_target})..."
     if command -v python3.11 >/dev/null 2>&1; then
-      python3.11 -m venv .venv
-      .venv/bin/pip install --upgrade pip -q
-      .venv/bin/pip install -r requirements/pipeline.txt -q
+      python3.11 -m venv "${venv_target}"
+      "${venv_target}/bin/pip" install --upgrade pip -q
+      "${venv_target}/bin/pip" install -r requirements/pipeline.txt -q
     else
       export PATH="${HOME}/.local/bin:${PATH}"
       command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh
-      uv venv --python 3.11 .venv
-      uv pip install -r requirements/pipeline.txt --python .venv/bin/python
+      uv venv --python 3.11 "${venv_target}"
+      uv pip install -r requirements/pipeline.txt --python "${venv_target}/bin/python"
     fi
+    [[ "${venv_target}" != ".venv" ]] && ln -sfn "${venv_target}" .venv
   fi
 }
 
@@ -212,7 +218,7 @@ except Exception:
       SEMVER="${BASH_REMATCH[1]}"
       MODEL_VER="${BASH_REMATCH[2]}"
     fi
-  elif [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+  else
     IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
   fi
   export MODEL_VER SEMVER IMAGE_TAG
@@ -222,10 +228,10 @@ except Exception:
 import hashlib, json, sys
 from pathlib import Path
 ver = int(sys.argv[1]) if sys.argv[1].isdigit() else sys.argv[1]
-semver, tag, img = sys.argv[2], sys.argv[3], sys.argv[4]
+semver, tag, img, meta_file = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 onnx_p = Path("artifacts/model.onnx")
 sha = hashlib.sha256(onnx_p.read_bytes()).hexdigest() if onnx_p.exists() else ""
-meta_p = Path("artifacts/model_metadata.json")
+meta_p = Path(meta_file)
 meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
 meta.update({
     "registered_model_version": ver,
@@ -237,5 +243,5 @@ meta.update({
 })
 meta_p.parent.mkdir(parents=True, exist_ok=True)
 meta_p.write_text(json.dumps(meta, indent=2))
-' "${MODEL_VER}" "${SEMVER}" "${IMAGE_TAG}" "${IMAGE_NAME}" 2>/dev/null || true
+' "${MODEL_VER}" "${SEMVER}" "${IMAGE_TAG}" "${IMAGE_NAME}" "${METADATA_OUT}" 2>/dev/null || true
 }
