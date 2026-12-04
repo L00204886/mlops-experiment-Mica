@@ -58,13 +58,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-validate-and-promote:
-    name: "Build ONNX Container -> Deploy Testing -> Validate & Promote MLflow -> Promote Production"
+  # Job 1: Detects whether the in-cluster KinD runner pod is online so Stage 3C
+  # can validate the live `testing` pod & promote `@testing -> @production` in KinD MLflow.
+  select-runner:
+    name: "Select KinD or Cloud Runner for Gate & MLflow Promotion"
     runs-on: ubuntu-latest
-    # Guard: `workflow_run` fires even if Stage 2 failed; only proceed when Stage 2's
-    # `R2 >= 0.80` gate passed (`conclusion == 'success'`) or on explicit `workflow_dispatch`.
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
-    # Resolves target Docker image repo, `gitops` state branch, and optional SemVer overrides.
+    outputs:
+      runs_on: ${{ steps.detect.outputs.runs_on }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: bash scripts/pipeline.sh select-runner
+
+  # Job 2: Builds & pushes multi-arch (`linux/amd64,linux/arm64`) container to Docker Hub
+  # on `ubuntu-latest` and commits candidate `newTag` (`v1.2.<N>-g<sha7>`) to `origin/gitops` (`testing`).
+  build-and-deploy-testing:
+    name: "Stage 3A/3B - Build Multi-Arch Container & Deploy Testing Overlay"
+    needs: select-runner
+    runs-on: ubuntu-latest
     env:
       GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'gitops' }}
       IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
@@ -72,33 +86,14 @@ jobs:
       IMAGE_TAG: ${{ inputs.release_tag || '' }}
 
     steps:
-      # Checks out `ref: main` with full history (`fetch-depth: 0`) so `git rev-parse --short=7 HEAD`
-      # computes the exact `main` commit SHA while Stages 3B/3D push overlays to `origin/gitops`.
       - name: Checkout Repository (main)
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
-      # Hashes `requirements/serving.txt` + `requirements/pipeline.txt` so GitHub's pip
-      # cache restores pre-built wheels in ~5s instead of rebuilding from scratch.
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: "requirements/*.txt"
-
-      # Installs `requirements/pipeline.txt` on the CI runner VM so Stage 3C (`validate_gate.py`)
-      # has `mlflow`, `onnxruntime`, and `flask` to run gate checks and promote MLflow aliases
-      # (note: the Docker image itself stays slim and installs ONLY `requirements/serving.txt`).
-      - name: Install Python Dependencies
-        run: make install
-
-      # Downloads the 3 Stage 2 artifacts (`2-train-register.yml`) into `./artifacts/`:
-      # - `model.onnx`          -> baked into `docker/Dockerfile` in Stage 3A
-      # - `reference_data.csv`  -> baked into container & committed for drift baseline alignment
-      # - `model_metadata.json` -> provides `run_id`, `model_version`, SemVer & `onnx_sha256`
+      # Downloads `model.onnx`, `reference_data.csv`, and `model_metadata.json` (`registered_model_version = N`)
+      # produced by Stage 2 (`2-train-register.yml`) on the in-cluster KinD runner.
       - name: Download ONNX Model, Reference Baseline & Metadata from Stage 2
         if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/download-artifact@v4
@@ -108,50 +103,83 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
-      # Enable QEMU + Buildx so `docker-build-push` publishes multi-arch (`linux/amd64,linux/arm64`)
-      # manifests that pull cleanly onto both Apple Silicon KinD nodes and x86_64 servers.
+      - name: Set up Python 3.11 (Fallback Only When Stage 2 Artifacts Absent)
+        if: ${{ github.event_name != 'workflow_run' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements/*.txt"
+
+      - name: Install Python Dependencies (Fallback Only)
+        if: ${{ github.event_name != 'workflow_run' }}
+        run: make install
+
       - name: Set up QEMU Multi-Arch Emulation
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Stage 3A (`scripts/pipeline.sh docker-build-push`) — WHAT CHANGES:
-      # - Builds single-stage `docker/Dockerfile` (`requirements/serving.txt` + `model.onnx`).
-      # - Publishes 3 multi-arch tags to Docker Hub (`l00204886/donegal-mica-api`):
-      #     1) `v1.2.<N>-g<sha7>` (immutable SemVer + Git SHA release tag)
-      #     2) `v1.2.<N>`         (clean SemVer tag)
-      #     3) `latest`
-      - name: Stage 3A - Build & Push Model-Baked Container (v1.2.N-gSHA, v1.2.N, latest)
+      - name: Stage 3A - Build & Push Multi-Arch Container (v1.2.N-gSHA, v1.2.N, latest)
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
         run: make docker-build-push
 
-      # Stage 3B (`scripts/pipeline.sh deploy-testing`) — WHAT CHANGES:
-      # - Updates `k8s/overlays/testing/kustomization.yaml` (`newTag: "v1.2.<N>-g<sha7>"`,
-      #   `app.kubernetes.io/version`, and `mlops.atu.ie/semver`) inside an isolated `git worktree`.
-      # - Commits & pushes to `origin/gitops` (keeping `main` clean and updating ArgoCD's
-      #   watched `gitops` branch BEFORE rollout so `selfHeal` reconciles `testing`).
-      # - `production` overlay is NOT modified yet.
-      - name: Stage 3B - Deploy Candidate Build to Testing Namespace
+      - name: Stage 3B - Deploy Candidate Build to Testing Namespace (gitops)
         run: make deploy-testing
 
-      # Stage 3C (`src/training/validate_gate.py`) — GATE 2 (`testing` -> `production`):
-      # Runs 5 checks against `testing` (/health + canary /health/deep, 4 Donegal golden
-      # scenarios + monotonic ordering, HTTP 400 negative contract, Prometheus /metrics,
-      # and ONNX SHA-256 cryptographic provenance).
-      # - IF ANY CHECK FAILS : Exits non-zero -> MLflow stays `@testing` and workflow halts
-      #                        here; `k8s/overlays/production` & live `prod` pods stay untouched.
-      # - IF ALL 5 PASS      : Writes `artifacts/testing_validation_report.json`, injects gate
-      #                        metrics/report into MLflow `run_id`, deletes `@testing`, and sets
-      #                        MLflow Registry alias `@production` on version `N`.
+      - name: Upload Stage 3 Candidate Metadata for Gate Validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: mica-stage3-candidate
+          path: |
+            artifacts/model.onnx
+            artifacts/reference_data.csv
+            artifacts/model_metadata.json
+          retention-days: 14
+
+  # Job 3: Runs on `kind-cluster` when online (reaching live `testing` pod + live in-cluster MLflow
+  # to promote `@testing -> @production`), falling back to `ubuntu-latest` when KinD is offline.
+  validate-and-promote:
+    name: "Stage 3C/3D - Validate Testing Gate, Promote MLflow @production & Roll Out Production"
+    needs: [select-runner, build-and-deploy-testing]
+    runs-on: ${{ fromJson(needs.select-runner.outputs.runs_on) }}
+    env:
+      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'gitops' }}
+      IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
+      MODEL_VER: ${{ inputs.model_version || '' }}
+      IMAGE_TAG: ${{ inputs.release_tag || '' }}
+
+    steps:
+      - name: Checkout Repository (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python 3.11 (Cloud Runner Fallback)
+        if: ${{ contains(needs.select-runner.outputs.runs_on, 'ubuntu-latest') }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements/*.txt"
+
+      - name: Install Python Dependencies (Cloud Runner Fallback)
+        if: ${{ contains(needs.select-runner.outputs.runs_on, 'ubuntu-latest') }}
+        run: make install
+
+      - name: Download Stage 3 Candidate Metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: mica-stage3-candidate
+
       - name: Stage 3C - Execute 5-Check Testing Validation & Promote MLflow (@testing -> @production)
         run: make validate-testing
 
-      # Archives `testing_validation_report.json` (canary score/latency, scenario scores,
-      # SHA-256 status, and MLflow promotion metadata) as a 30-day CI audit artifact.
       - name: Upload Testing Namespace Validation Report
         uses: actions/upload-artifact@v4
         with:
@@ -159,11 +187,5 @@ jobs:
           path: artifacts/testing_validation_report.json
           retention-days: 30
 
-      # Stage 3D (`scripts/pipeline.sh promote-production`) — WHAT CHANGES:
-      # - Reads the exact `newTag` (`v1.2.<N>-g<sha7>`) from `k8s/overlays/testing/kustomization.yaml`
-      #   on the `gitops` branch, guaranteeing `production` receives the exact image validated in 3C.
-      # - Updates `k8s/overlays/production/kustomization.yaml` (`newTag`, `semver`, `version`) and
-      #   pushes to `origin/gitops`, triggering ArgoCD (`donegal-mica-production`) to roll out
-      #   the 2 anti-affinity replicas across `worker` and `worker2` in `production`.
-      - name: Stage 3D - Gated Promotion to Production Namespace
+      - name: Stage 3D - Gated Promotion to Production Namespace (gitops)
         run: make promote-production

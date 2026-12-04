@@ -143,11 +143,12 @@ run_select_runner() {
   if [[ "${mode}" == "kind-cluster" ]]; then
     out_val='["self-hosted","kind-cluster"]'
   elif [[ "${mode}" == "auto" ]] && command -v gh >/dev/null 2>&1; then
-    local online_count
+    local online_count="0"
     online_count=$(
       gh api "repos/${repo}/actions/runners" \
-        --jq '[.runners[] | select(.status=="online" and ([.labels[].name] | index("kind-cluster")))] | length' 2>/dev/null || echo "0"
-    )
+        --jq '[.runners[] | select(.status=="online" and ([.labels[].name] | index("kind-cluster")))] | length' 2>/dev/null
+    ) || online_count="0"
+    [[ "${online_count}" =~ ^[0-9]+$ ]] || online_count="0"
     if [[ "${online_count}" -gt 0 ]]; then
       echo "[pipeline:select-runner] In-cluster KinD runner ONLINE (${online_count}) -> routing to kind-cluster."
       out_val='["self-hosted","kind-cluster"]'
