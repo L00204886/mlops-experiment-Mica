@@ -16,11 +16,17 @@
   <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-10">
     <div class="max-w-6xl mx-auto px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div>
-        <div class="flex items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
           <span class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
           <h1 class="text-xl font-bold tracking-tight text-white">Donegal Mica Structural Risk Platform</h1>
-          <span id="navReleaseBadge" class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-indigo-950/90 text-indigo-300 border border-indigo-700/70">
-            v1.2.0-m3
+          <span id="navEnvBadge" class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/80">
+            PRODUCTION
+          </span>
+          <span id="navContainerBadge" title="Active Container Image" class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-sky-950/90 text-sky-300 border border-sky-700/70">
+            Container: --
+          </span>
+          <span id="navModelBadge" title="Baked ONNX Model Version &amp; MLflow Alias" class="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-indigo-950/90 text-indigo-300 border border-indigo-700/70">
+            Model: --
           </span>
         </div>
         <p class="text-xs text-slate-400 mt-0.5">
@@ -32,7 +38,7 @@
            class="text-xs px-3.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 font-semibold transition">
           MLOps Drift &amp; Alert Monitor (<code>/monitor</code>)
         </a>
-        <a href="https://grafana.localtest.me" target="_blank"
+        <a id="grafanaHomeLink" href="https://grafana.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 font-medium transition">
           Grafana &nearr;
         </a>
@@ -248,6 +254,22 @@
           <div id="remediationBox" class="p-4 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-slate-300">
             Click a Donegal property scenario above or submit the feature sliders to evaluate IS 465 remediation priority.
           </div>
+
+          <!-- Active Container & ONNX Model Provenance Stamp -->
+          <div id="resultProvenanceBar" class="pt-3 border-t border-slate-800/90 space-y-1.5 text-[11px] font-mono text-slate-400">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-500 uppercase font-sans font-semibold tracking-wider text-[10px]">Container</span>
+              <span id="provContainerImage" class="text-sky-300 truncate">--</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-500 uppercase font-sans font-semibold tracking-wider text-[10px]">ONNX Model</span>
+              <span id="provModelVersion" class="text-indigo-300">--</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-500 uppercase font-sans font-semibold tracking-wider text-[10px]">ONNX SHA-256</span>
+              <span id="provModelSha" class="text-emerald-400">--</span>
+            </div>
+          </div>
         </div>
 
         <!-- Deep Health Canary Inspector Card -->
@@ -330,7 +352,44 @@
       }
     }
 
+    function renderServingProvenance(meta) {
+      if (!meta) return;
+      const env = (meta.environment || 'production').toLowerCase();
+      const isTesting = env !== 'production';
+      const containerVer = meta.container_version || meta.release_tag || '--';
+      const containerImg = meta.container_image || containerVer;
+      const modelVer = meta.model_version || meta.baked_model_version || '--';
+      const alias = meta.mlflow_alias || (isTesting ? 'testing' : 'production');
+      const sha = meta.onnx_sha256_short || (meta.onnx_sha256 ? String(meta.onnx_sha256).slice(0, 12) : '--');
+
+      const envEl = document.getElementById('navEnvBadge');
+      envEl.textContent = isTesting ? 'TESTING GATE' : 'PRODUCTION';
+      envEl.className = isTesting
+        ? 'text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-600/80'
+        : 'text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/80';
+
+      const cBadge = document.getElementById('navContainerBadge');
+      cBadge.textContent = `Container: ${containerVer}`;
+      cBadge.title = containerImg;
+
+      const mBadge = document.getElementById('navModelBadge');
+      mBadge.textContent = `Model: ${modelVer} (@${alias})`;
+
+      document.getElementById('provContainerImage').textContent = containerImg;
+      document.getElementById('provContainerImage').title = containerImg;
+      document.getElementById('provModelVersion').textContent = `${modelVer} (@${alias})`;
+      document.getElementById('provModelSha').textContent = sha;
+
+      const gLink = document.getElementById('grafanaHomeLink');
+      if (gLink) {
+        gLink.href = `https://grafana.localtest.me/?var-environment=${encodeURIComponent(env)}`;
+      }
+    }
+
     function renderPredictionResult(data) {
+      if (data.serving_metadata) {
+        renderServingProvenance(data.serving_metadata);
+      }
       const score = data.mica_risk_score;
       const tier = data.risk_tier;
       const priority = data.remediation_priority;
@@ -377,6 +436,9 @@
         const data = await res.json();
         output.textContent = JSON.stringify(data, null, 2);
 
+        if (data.model_provenance) {
+          renderServingProvenance(data.model_provenance);
+        }
         if (res.ok && data.status === 'healthy') {
           badge.textContent = '200 OK (HEALTHY)';
           badge.className = 'text-xs font-mono px-2.5 py-1 rounded bg-emerald-900/80 text-emerald-200 border border-emerald-700';
@@ -391,9 +453,8 @@
       }
     }
 
-    // Automatically run initial prediction on page load
+    // Populate live Container & Model provenance on page load without incrementing /predict traffic counters
     window.addEventListener('DOMContentLoaded', () => {
-      submitPrediction();
       runDeepHealthCheck();
     });
   </script>

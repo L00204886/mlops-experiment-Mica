@@ -169,6 +169,7 @@ sync_github_secrets() {
 # ==============================================================================
 # Idempotently creates/updates `main` (PR + WF1 status check) and `gitops` (no force-push/delete) rulesets.
 sync_github_rules() {
+  local enforcement="${1:-active}"
   load_project_env
   if ! command -v gh >/dev/null 2>&1; then
     echo "[configure_env] ERROR: GitHub CLI (gh) is not installed." >&2
@@ -192,7 +193,7 @@ sync_github_rules() {
 {
   "name": "donegal-mica-main-protection",
   "target": "branch",
-  "enforcement": "active",
+  "enforcement": "${enforcement}",
   "conditions": { "ref_name": { "include": ["refs/heads/${GIT_BRANCH}"], "exclude": [] } },
   "rules": [
     { "type": "deletion" },
@@ -235,7 +236,7 @@ EOF
 }
 EOF
 
-  echo "[configure_env] Applied GitHub Rulesets on ${GITHUB_REPO}: '${GIT_BRANCH}' (PR + WF1 check required) & '${GITOPS_BRANCH}' (automated CI pushes allowed, force-push/delete blocked)."
+  echo "[configure_env] Updated GitHub Ruleset on ${GITHUB_REPO}: '${GIT_BRANCH}' enforcement='${enforcement}' ('${GITOPS_BRANCH}' force-push/delete blocked)."
 }
 
 # ==============================================================================
@@ -246,9 +247,10 @@ case "${ACTION}" in
   check|status)           check_env ;;
   sync|configure)         init_env; sync_manifests; check_env ;;
   github-secrets|secrets) sync_github_secrets ;;
-  github-rules|rules)     sync_github_rules ;;
+  github-rules|rules)     sync_github_rules "${2:-active}" ;;
+  github-rules-off)       sync_github_rules "disabled" ;;
   *)
-    echo "Usage: bash scripts/configure_env.sh {init|check|configure|github-secrets|github-rules}"
+    echo "Usage: bash scripts/configure_env.sh {init|check|configure|github-secrets|github-rules|github-rules-off}"
     exit 1
     ;;
 esac

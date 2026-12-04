@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
+import json
 import math
+import os
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -36,6 +38,7 @@ from src.monitoring.metrics import (
     LAST_PREDICTED_SCORE,
     PREDICTION_LATENCY_SECONDS,
     PREDICTIONS_TOTAL,
+    compute_onnx_sha256,
 )
 
 
@@ -50,8 +53,50 @@ class InferenceEngine:
         self.inference_log_path = inference_log_path
         self._session: ort.InferenceSession | None = None
         self._input_name: str | None = None
-        # Pre-warm ONNX session at startup if the baked model file exists
+        self._onnx_sha256: str = ""
+        self._baked_meta: dict[str, Any] = {}
+        # Pre-warm ONNX session and baked provenance cache at startup
         self.get_or_load_session()
+        self._load_baked_metadata()
+
+    def _load_baked_metadata(self) -> None:
+        """Cache baked `model_metadata.json` and ONNX SHA-256 in memory for zero-I/O `/predict` responses."""
+        self._onnx_sha256 = compute_onnx_sha256(self.model_path)
+        meta_file = self.model_path.parent / "model_metadata.json"
+        if meta_file.exists():
+            try:
+                self._baked_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                self._baked_meta = {}
+
+    def get_serving_metadata(self, app: Flask) -> dict[str, str]:
+        """Return fast in-memory container and ONNX model provenance without external HTTP calls."""
+        env_name = str(app.config.get("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production")))
+        mm = str(app.config.get("MAJOR_MINOR", "1.2"))
+        raw_ver = (
+            self._baked_meta.get("registered_model_version")
+            or self._baked_meta.get("model_version")
+            or "1"
+        )
+        ver_num = str(raw_ver).split(".")[-1].lstrip("v")
+        model_ver = f"v{mm}.{ver_num}"
+        container_ver = str(
+            app.config.get("APP_VERSION")
+            or os.environ.get("APP_VERSION")
+            or self._baked_meta.get("release_tag")
+            or f"{model_ver}-local"
+        )
+        image_repo = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
+        container_img = str(self._baked_meta.get("container_image") or f"{image_repo}:{container_ver}")
+        alias = "testing" if env_name == "testing" else "production"
+        return {
+            "environment": env_name,
+            "container_version": container_ver,
+            "container_image": container_img,
+            "model_version": model_ver,
+            "mlflow_alias": alias,
+            "onnx_sha256_short": self._onnx_sha256[:12] if self._onnx_sha256 else "",
+        }
 
     def get_or_load_session(
         self,
@@ -230,6 +275,7 @@ def create_api_blueprint(
             for col, val in validated_features.items():
                 FEATURE_GAUGES[col].set(val)
             engine.append_log(validated_features, score, risk_tier, remediation_priority)
+        serving_meta = engine.get_serving_metadata(app)
         return (
             jsonify(
                 {
@@ -237,6 +283,9 @@ def create_api_blueprint(
                     "risk_tier": risk_tier,
                     "remediation_priority": remediation_priority,
                     "latency_ms": round(elapsed * 1000.0, 3),
+                    "model_version": serving_meta["model_version"],
+                    "container_version": serving_meta["container_version"],
+                    "serving_metadata": serving_meta,
                     "features": validated_features,
                 }
             ),

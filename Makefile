@@ -22,7 +22,7 @@ PYTEST_WARN_FLAGS := -W ignore::DeprecationWarning:mlflow.utils.pydantic_utils \
 
 export PYTHON_BIN := $(PYTHON)
 
-.PHONY: help env-init env-check configure github-secrets github-rules \
+.PHONY: help env-init env-check configure github-secrets github-rules github-rules-off \
         install ingest-clean train test \
         docker-build-push deploy-testing validate-testing promote-production \
         drift-check drift-retrain all \
@@ -45,8 +45,11 @@ configure: ## Sync .env settings into all K8s, Kustomize, KinD & ArgoCD YAML man
 github-secrets: ## Push .env secrets & variables to GitHub Actions via gh CLI
 	bash scripts/configure_env.sh github-secrets
 
-github-rules: ## Apply GitHub branch rulesets (PR-gated 'main' + automated 'gitops')
-	bash scripts/configure_env.sh github-rules
+github-rules: ## Enable GitHub branch rulesets (PR-gated 'main' + automated 'gitops')
+	bash scripts/configure_env.sh github-rules active
+
+github-rules-off: ## Disable PR ruleset on 'main' so direct 'git push' works during fast iteration
+	bash scripts/configure_env.sh github-rules-off
 
 ##@ 2. MLOps Pipeline (Stages 1-4)
 install: ## Install Python dependencies from requirements/pipeline.txt
