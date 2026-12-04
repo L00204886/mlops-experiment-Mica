@@ -2,6 +2,40 @@
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: mlops-infra
+  labels:
+    app: prometheus
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-pod-reader
+  labels:
+    app: prometheus
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-pod-reader
+  labels:
+    app: prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: mlops-infra
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: prometheus-config
@@ -18,82 +52,90 @@ data:
       - /etc/prometheus/alert_rules.yml
 
     scrape_configs:
-      - job_name: "donegal-mica-production"
+      # Scrapes every Ready `donegal-mica-api` pod individually across `production` and `testing`,
+      # tagging each metric with `environment="production"` or `environment="testing"` + `pod`.
+      - job_name: "donegal-mica-pods"
         metrics_path: /metrics
-        dns_sd_configs:
-          - names:
-              - "donegal-mica-api-headless.production.svc.cluster.local"
-            type: "A"
-            port: 5000
-            refresh_interval: 5s
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - production
+                - testing
         relabel_configs:
-          - target_label: environment
-            replacement: "production"
-          - target_label: namespace
-            replacement: "production"
-
-      - job_name: "donegal-mica-testing"
-        metrics_path: /metrics
-        dns_sd_configs:
-          - names:
-              - "donegal-mica-api-headless.testing.svc.cluster.local"
-            type: "A"
-            port: 5000
-            refresh_interval: 5s
-        relabel_configs:
-          - target_label: environment
-            replacement: "testing"
-          - target_label: namespace
-            replacement: "testing"
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: donegal-mica-api
+          - source_labels: [__meta_kubernetes_pod_ready]
+            action: keep
+            regex: "true"
+          - source_labels: [__meta_kubernetes_pod_ip]
+            action: replace
+            target_label: __address__
+            replacement: "$1:5000"
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: environment
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: pod
 
       - job_name: "prometheus"
         static_configs:
           - targets: ["localhost:9090"]
 
+  # Production-scoped alert rules (`testing` pre-production gate tests never trigger false pages/retrains)
   alert_rules.yml: |
     groups:
       - name: donegal_mica_mlops_alerts
         interval: 5s
         rules:
           - alert: MicaDataDriftDetected
-            expr: max(mica_drift_share) >= 0.30
+            expr: max(mica_drift_share{environment="production"}) >= 0.30
             for: 0m
             labels:
               severity: critical
               category: data_drift
+              environment: production
             annotations:
-              summary: "Donegal Mica input feature drift exceeded 30% threshold"
-              description: "Drifted feature share ({{ $value }}) >= 0.30. Automated Stage 2 retraining required."
+              summary: "Donegal Mica production input feature drift exceeded 30% threshold"
+              description: "Production drifted feature share ({{ $value }}) >= 0.30. Automated Stage 2 retraining required."
 
           - alert: MicaCanaryHealthFailed
-            expr: sum(mica_health_check_failures_total) > 0
+            expr: sum(mica_health_check_failures_total{environment="production"}) > 0
             for: 0m
             labels:
               severity: critical
               category: model_health
+              environment: production
             annotations:
-              summary: "Deep canary health check (/health/deep) failure detected"
-              description: "ONNX Runtime canary prediction check failed."
+              summary: "Production deep canary health check (/health/deep) failure detected"
+              description: "ONNX Runtime canary prediction check failed in production."
 
           - alert: MicaHighLatencyP95
-            expr: histogram_quantile(0.95, sum(rate(mica_prediction_latency_seconds_bucket[5m])) by (le)) > 0.005
+            expr: histogram_quantile(0.95, sum(rate(mica_prediction_latency_seconds_bucket{environment="production"}[5m])) by (le)) > 0.005
             for: 1m
             labels:
               severity: warning
               category: slo_latency
+              environment: production
             annotations:
-              summary: "P95 ONNX inference latency exceeded 5ms SLO"
-              description: "95th percentile prediction latency is above 5ms."
+              summary: "Production P95 ONNX inference latency exceeded 5ms SLO"
+              description: "95th percentile production prediction latency is above 5ms."
 
           - alert: MicaHighRiskSpike
-            expr: max(mica_high_risk_ratio) > 0.65
+            expr: max(mica_high_risk_ratio{environment="production"}) > 0.65
             for: 0m
             labels:
               severity: warning
               category: prediction_drift
+              environment: production
             annotations:
-              summary: "Abnormal spike in HIGH risk tier predictions (>65%)"
-              description: "Over 65% of logged Donegal property evaluations are returning HIGH risk scores (>= 7.0)."
+              summary: "Abnormal spike in production HIGH risk tier predictions (>65%)"
+              description: "Over 65% of logged production Donegal property evaluations are returning HIGH risk scores (>= 7.0)."
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -112,6 +154,7 @@ spec:
       labels:
         app: prometheus
     spec:
+      serviceAccountName: prometheus
       containers:
         - name: prometheus
           image: prom/prometheus:v2.53.0
@@ -258,12 +301,12 @@ data:
             "showThresholdLabels": false,
             "showThresholdMarkers": true
           },
-          "title": "Dataset Drift Share (Alert >= 30%)",
+          "title": "Dataset Drift Share ($environment — Alert >= 30%)",
           "type": "gauge",
           "targets": [
             {
-              "expr": "max(mica_drift_share)",
-              "legendFormat": "Drift Share",
+              "expr": "max(mica_drift_share{environment=\"$environment\"})",
+              "legendFormat": "Drift Share ($environment)",
               "refId": "A"
             }
           ]
@@ -302,12 +345,12 @@ data:
             "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
             "textMode": "auto"
           },
-          "title": "Evidently / KS Drift Gate Status",
+          "title": "Evidently / KS Drift Gate ($environment)",
           "type": "stat",
           "targets": [
             {
-              "expr": "max(mica_dataset_drift_detected)",
-              "legendFormat": "Drift Gate",
+              "expr": "max(mica_dataset_drift_detected{environment=\"$environment\"})",
+              "legendFormat": "Drift Gate ($environment)",
               "refId": "A"
             }
           ]
@@ -337,12 +380,12 @@ data:
             "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
             "textMode": "auto"
           },
-          "title": "Total Predictions Served (All Pods)",
+          "title": "Total Predictions Served ($environment Pods)",
           "type": "stat",
           "targets": [
             {
-              "expr": "sum(mica_predictions_total)",
-              "legendFormat": "Predictions",
+              "expr": "sum(mica_predictions_total{environment=\"$environment\"})",
+              "legendFormat": "Predictions ($environment)",
               "refId": "A"
             }
           ]
@@ -372,12 +415,12 @@ data:
             "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
             "textMode": "auto"
           },
-          "title": "Retraining Pipelines Triggered",
+          "title": "Retraining Pipelines Triggered ($environment)",
           "type": "stat",
           "targets": [
             {
-              "expr": "sum(mica_retrain_triggers_total)",
-              "legendFormat": "Retrains",
+              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\"})",
+              "legendFormat": "Retrains ($environment)",
               "refId": "A"
             }
           ]
@@ -410,11 +453,11 @@ data:
             "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
             "showUnfilled": true
           },
-          "title": "Per-Feature Drift Score (KS Statistic D — Drifted >= 0.25)",
+          "title": "Per-Feature Drift Score ($environment — KS >= 0.25)",
           "type": "bargauge",
           "targets": [
             {
-              "expr": "max by (feature) (mica_feature_drift_score)",
+              "expr": "max by (feature) (mica_feature_drift_score{environment=\"$environment\"})",
               "legendFormat": "{{feature}}",
               "refId": "A"
             }
@@ -435,11 +478,11 @@ data:
             "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true },
             "tooltip": { "mode": "multi", "sort": "none" }
           },
-          "title": "Predictions by Donegal Risk Tier (HIGH / MODERATE / LOW)",
+          "title": "Predictions by Donegal Risk Tier ($environment)",
           "type": "timeseries",
           "targets": [
             {
-              "expr": "sum by (risk_tier) (mica_predictions_total)",
+              "expr": "sum by (risk_tier) (mica_predictions_total{environment=\"$environment\"})",
               "legendFormat": "{{risk_tier}}",
               "refId": "A"
             }
@@ -449,7 +492,24 @@ data:
       "refresh": "5s",
       "schemaVersion": 39,
       "tags": ["mlops", "donegal-mica", "onnx", "evidently"],
-      "templating": { "list": [] },
+      "templating": {
+        "list": [
+          {
+            "current": { "selected": true, "text": "production", "value": "production" },
+            "hide": 0,
+            "includeAll": false,
+            "label": "Environment",
+            "multi": false,
+            "name": "environment",
+            "options": [
+              { "selected": true, "text": "production", "value": "production" },
+              { "selected": false, "text": "testing", "value": "testing" }
+            ],
+            "query": "production,testing",
+            "type": "custom"
+          }
+        ]
+      },
       "time": { "from": "now-15m", "to": "now" },
       "title": "Donegal Mica MLOps Health, Drift & Retraining Dashboard",
       "uid": "donegal-mica-mlops",

@@ -21,6 +21,9 @@
           <h1 class="text-xl font-bold tracking-tight text-white">
             Donegal Mica MLOps Drift Simulator &amp; Closed-Loop Retraining Center
           </h1>
+          <span id="envHeaderBadge" class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700">
+            PRODUCTION
+          </span>
         </div>
         <p class="text-xs text-slate-400 mt-0.5">
           Guided 3-Scenario Traffic Simulator &bull; Real-Time MLflow Registry (<code>@testing</code> &rarr; <code>@production</code>) &bull; ArgoCD GitOps Sync
@@ -31,7 +34,7 @@
            class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
           &larr; Predictor UI
         </a>
-        <a href="https://grafana.localtest.me" target="_blank"
+        <a id="grafanaNavLink" href="https://grafana.localtest.me" target="_blank"
            class="text-xs px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 font-medium transition">
           Grafana Dashboard (:443) &nearr;
         </a>
@@ -52,6 +55,18 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-6 py-8 space-y-6">
+    <!-- Testing Gate Notice (shown only when APP_ENVIRONMENT=testing) -->
+    <div id="testingGateCallout" class="hidden rounded-2xl p-4 bg-amber-950/70 border border-amber-600/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="text-xs text-amber-100">
+        <strong class="text-amber-300 uppercase tracking-wider">Testing Gate (Pre-Production Namespace) &bull;</strong>
+        Prometheus Alert Rules and Closed-Loop Auto-Heal Retraining evaluate strictly against <code>production</code> so pre-production CI gate checks never trigger false alerts. You can still inject traffic here to inspect <code>testing</code> telemetry in Grafana.
+      </div>
+      <a id="prodMonitorLink" href="https://mica-prod.localtest.me/monitor"
+         class="shrink-0 text-xs px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow transition">
+        Open Production Monitor &rarr;
+      </a>
+    </div>
+
     <!-- Section 1: Guided 3-Scenario Traffic Simulator -->
     <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-lg space-y-5">
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-800 pb-4">
@@ -67,7 +82,7 @@
           </p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
+        <div id="retrainControlsWrap" class="flex flex-wrap items-center gap-3">
           <label class="flex items-center gap-2 text-xs bg-slate-950 border border-slate-700 px-3.5 py-2 rounded-xl cursor-pointer">
             <input id="autoRetrainToggle" type="checkbox" checked onchange="toggleAutoRetrain(this.checked)"
                    class="accent-indigo-500 w-4 h-4 rounded cursor-pointer" />
@@ -397,13 +412,35 @@
       const drift = data.drift || {};
       const alerts = data.alerts || [];
       const history = data.retrain_history || [];
+      const activeEnv = data.environment || data.model_provenance?.environment || canary.environment || "production";
+      const isTesting = activeEnv !== "production";
+      window.__isTestingEnv = isTesting;
+      const gLink = document.getElementById("grafanaNavLink");
+      if (gLink) {
+        gLink.href = `https://grafana.localtest.me/?var-environment=${encodeURIComponent(activeEnv)}`;
+      }
+      const envBadge = document.getElementById("envHeaderBadge");
+      if (envBadge) {
+        envBadge.textContent = isTesting ? "TESTING GATE (PRE-PRODUCTION)" : "PRODUCTION";
+        envBadge.className = isTesting
+          ? "text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-600"
+          : "text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700";
+      }
+      const callout = document.getElementById("testingGateCallout");
+      if (callout) {
+        callout.classList.toggle("hidden", !isTesting);
+      }
+      if (data.production_monitor_url) {
+        document.getElementById("prodMonitorLink").href = data.production_monitor_url;
+      }
+      document.getElementById("retrainControlsWrap").classList.toggle("hidden", isTesting);
 
       document.getElementById("autoRetrainToggle").checked = Boolean(data.auto_retrain_enabled);
       renderMlflowBar(data.mlflow_registry);
 
       const manualBtn = document.getElementById("manualHealBtn");
       const pState = data.pipeline_state?.state || "IDLE";
-      if (drift.drift_detected && pState !== "RUNNING" && pState !== "DISPATCHED" && !pipelineAnimating) {
+      if (!isTesting && drift.drift_detected && pState !== "RUNNING" && pState !== "DISPATCHED" && !pipelineAnimating) {
         manualBtn.classList.remove("hidden");
       } else {
         manualBtn.classList.add("hidden");
@@ -434,13 +471,19 @@
 
       const firingCount = data.firing_alerts_count || 0;
       const alertsEl = document.getElementById("kpiAlertsCount");
-      alertsEl.textContent = `${firingCount} FIRING / ${alerts.length}`;
-      alertsEl.className = firingCount > 0
-        ? "text-2xl font-bold text-rose-400 mt-2"
-        : "text-2xl font-bold text-emerald-400 mt-2";
-      document.getElementById("kpiAlertsSub").textContent = firingCount > 0
-        ? "Critical Drift / Prediction Shift Alert Active"
-        : "All 4 MLOps SLO & Drift gates healthy";
+      if (isTesting) {
+        alertsEl.textContent = "PROD ONLY";
+        alertsEl.className = "text-2xl font-bold text-slate-400 mt-2";
+        document.getElementById("kpiAlertsSub").textContent = "Prometheus alerts evaluate strictly on production";
+      } else {
+        alertsEl.textContent = `${firingCount} FIRING / ${alerts.length}`;
+        alertsEl.className = firingCount > 0
+          ? "text-2xl font-bold text-rose-400 mt-2"
+          : "text-2xl font-bold text-emerald-400 mt-2";
+        document.getElementById("kpiAlertsSub").textContent = firingCount > 0
+          ? "Critical Drift / Prediction Shift Alert Active"
+          : "All 4 MLOps SLO & Drift gates healthy";
+      }
 
       document.getElementById("headerPulse").className = firingCount > 0
         ? "inline-block w-3 h-3 rounded-full bg-rose-500 animate-ping"
@@ -453,12 +496,15 @@
 
       document.getElementById("alertsList").innerHTML = alerts.map(a => {
         const isFiring = a.state === "FIRING";
+        const isProdOnly = a.state === "MONITORED IN PROD ONLY";
         const boxCls = isFiring
           ? "p-3.5 rounded-xl bg-rose-950/50 border border-rose-700/80"
           : "p-3.5 rounded-xl bg-slate-950/70 border border-slate-800";
         const badgeCls = isFiring
           ? "px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white"
-          : "px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-900/70 text-emerald-300";
+          : (isProdOnly
+              ? "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300"
+              : "px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-900/70 text-emerald-300");
         return `
           <div class="${boxCls}">
             <div class="flex items-center justify-between">
@@ -551,7 +597,10 @@
         setStepperVisual(0, "IDLE", "Mild Warning (17% Drift < 30% Threshold — No False-Positive Retraining)");
         showBanner("Scenario 2 (Mild Inland Shift): Only crack_severity drifted (1/6 = 17% < 30% gate). Warning shown without triggering unnecessary retraining.", "warning");
       } else if (scenario === "severe") {
-        if (!autoHeal) {
+        if (window.__isTestingEnv) {
+          setStepperVisual(0, "TESTING_GATE", "Testing Namespace — Telemetry visible in Grafana (?var-environment=testing); Auto-Heal runs on production only.");
+          showBanner(`Testing Traffic Applied (${pct}% drift share recorded for Grafana ?var-environment=testing). Prometheus alerts & Auto-Heal CI/CD run strictly on production.`, "warning");
+        } else if (!autoHeal) {
           setStepperVisual(1, "ALERT_PAUSED", "Step 1/4 — Drift Gate Tripped (100% >= 30%). Paused for inspection — click 'Run Closed-Loop Retraining & Heal Now' when ready.");
           showBanner(`CRITICAL DRIFT ALERT FIRING (${pct}% features drifted): Auto-Heal is paused so you can inspect Grafana/Prometheus. Click 'Run Closed-Loop Retraining & Heal Now' to heal.`, "critical");
         } else {
