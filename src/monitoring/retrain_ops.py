@@ -156,6 +156,31 @@ def update_github_kustomize_overlay(
     return {"updated": False, "overlay": file_path, "reason": f"GitHub PUT HTTP {put_code}"}
 
 
+def dispatch_github_train_workflow(trigger_reason: str) -> dict[str, Any]:
+    """Dispatch `2-train-register.yml` on `main` (trains `--drift-cohort` -> chains Stage 3 Docker Hub + `gitops`)."""
+    github_repo, git_branch, _, github_token, gh_headers = _github_auth()
+    if not github_token:
+        return {"dispatched": False, "reason": "No GITHUB_PAT mounted"}
+
+    code, resp = http_json(
+        f"https://api.github.com/repos/{github_repo}/actions/workflows/2-train-register.yml/dispatches",
+        method="POST",
+        payload={
+            "ref": git_branch,
+            "inputs": {"trigger_reason": str(trigger_reason), "runner_mode": "auto"},
+        },
+        headers=gh_headers,
+        timeout=4.0,
+    )
+    return {
+        "dispatched": code in (200, 201, 204),
+        "http_status": code,
+        "workflow": "2-train-register.yml",
+        "trigger_reason": str(trigger_reason),
+        "response": resp,
+    }
+
+
 def dispatch_github_build_workflow(model_version: str, release_tag: str) -> dict[str, Any]:
     """Trigger `3-build-deploy.yml` on `main` so Docker Hub receives `v1.2.N-gSHA`, `v1.2.N`, and `latest`."""
     github_repo, git_branch, _, github_token, gh_headers = _github_auth()
@@ -632,6 +657,57 @@ class RetrainCoordinator:
     ) -> dict[str, Any]:
         app = self.app
         history: list[dict[str, Any]] = app.config["RETRAIN_HISTORY"]
+        effective_pre_drift = (
+            pre_drift_share
+            if pre_drift_share > 0.0
+            else float(app.config["ACTIVE_CANDIDATE"].get("pre_drift_share", 1.0))
+        )
+
+        # When GITHUB_PAT is mounted (`full` or `promote_prod` trigger), hand off to the real
+        # GitHub Actions pipeline (`2-train-register.yml` -> `3-build-deploy.yml`) so Docker Hub
+        # receives `v1.2.<N+1>-g<sha7>` BEFORE `gitops` `newTag` updates (preventing ImagePullBackOff).
+        _, _, _, github_token, _ = _github_auth()
+        if github_token and stage in ("full", "promote_prod"):
+            reason = f"drift_auto_heal_{trigger_source}_share_{round(effective_pre_drift, 2)}"
+            dispatch_res = dispatch_github_train_workflow(reason)
+            if dispatch_res.get("dispatched"):
+                if resolve_drift:
+                    self.seed_baseline_window(n_rows=35)
+                    app.config["ACTIVE_SCENARIO"] = "normal"
+                post_drift_share = self.refresh_drift(True)["drift_share"]
+                now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                app.config["PIPELINE_STATE"] = {
+                    "state": "DISPATCHED",
+                    "step": 2,
+                    "label": "Dispatched WF2 (--drift-cohort Train) -> WF3 (Docker Hub Push -> Testing Gate -> GitOps Prod)",
+                    "last_completed_utc": now_str,
+                }
+                event_record: dict[str, Any] = {
+                    "timestamp_utc": now_str,
+                    "trigger_source": trigger_source,
+                    "pre_drift_share": effective_pre_drift,
+                    "post_drift_share": post_drift_share,
+                    "drift_share": effective_pre_drift,
+                    "drift_resolved": resolve_drift,
+                    "mlflow_version": "pending-wf2",
+                    "mlflow_run_id": "github-actions",
+                    "gitops_testing_commit": app.config["LAST_GITOPS_SYNC"].get("testing_commit", ""),
+                    "gitops_production_commit": app.config["LAST_GITOPS_SYNC"].get("production_commit", ""),
+                    "workflow": "2-train-register.yml -> 3-build-deploy.yml",
+                    "status": "DISPATCHED TO GITHUB ACTIONS CI/CD",
+                    "dispatch_mode": "github_actions_ci_cd",
+                    "workflow_dispatch": dispatch_res,
+                    "message": (
+                        f"Dispatched Workflow 2 ({reason}) -> augments dataset with --drift-cohort, "
+                        f"compiles new model.onnx, pushes v1.2.<N+1>-g<sha7> to Docker Hub in WF3A, "
+                        f"validates 'testing' in WF3C, and updates 'gitops' newTag for ArgoCD rollout."
+                    ),
+                }
+                RETRAIN_TRIGGERS_TOTAL.labels(mode=trigger_source).inc()
+                history.insert(0, event_record)
+                del history[10:]
+                return event_record
+
         if stage == "candidate":
             cand_res = self.mlflow_create_candidate_version(pre_drift_share, trigger_source)
             app.config["PIPELINE_STATE"] = {
@@ -660,7 +736,6 @@ class RetrainCoordinator:
             val_res = {"testing_validation": "PASSED", "canary_score": 8.61}
 
         prom_res = self.mlflow_promote_to_production() if resolve_drift else {}
-        effective_pre_drift = pre_drift_share if pre_drift_share > 0.0 else float(app.config["ACTIVE_CANDIDATE"].get("pre_drift_share", 1.0))
 
         if resolve_drift:
             self.seed_baseline_window(n_rows=35)

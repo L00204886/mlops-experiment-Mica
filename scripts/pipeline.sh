@@ -45,12 +45,36 @@ update_kustomize_version_fields() {
   rm -f "${kfile}.bak"
 }
 
+# Verifies an explicit `IMAGE_TAG` exists on Docker Hub (or local Docker) before writing it to `gitops`.
+verify_image_tag_exists() {
+  local repo="$1" tag="$2"
+  docker image inspect "${repo}:${tag}" >/dev/null 2>&1 && return 0
+  python3 -c '
+import json, sys, urllib.request
+repo, tag = sys.argv[1], sys.argv[2]
+tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
+tok = json.loads(urllib.request.urlopen(tok_url, timeout=5).read())["token"]
+accept = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"
+req = urllib.request.Request(f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}", headers={"Authorization": f"Bearer {tok}", "Accept": accept})
+with urllib.request.urlopen(req, timeout=5) as r:
+    sys.exit(0 if r.status == 200 else 1)
+' "${repo}" "${tag}" >/dev/null 2>&1
+}
+
 # Syncs `k8s/base` + target overlay (`testing` or `production`) into a temporary `git worktree`
 # tracking `origin/${GITOPS_BRANCH}` (keeping `main` clean), then rolls out to KinD if reachable.
 sync_gitops_overlay() {
   local env="$1" root_dir="." wt_dir=""
   local app_name="${ARGOCD_APP_NAME}" ns="${PRODUCTION_NAMESPACE}" host="${APP_HOST}"
   [[ "${env}" == "testing" ]] && { app_name="${ARGOCD_TEST_APP_NAME}"; ns="${TESTING_NAMESPACE}"; host="${APP_TEST_HOST}"; }
+
+  if [[ -n "${EXPLICIT_IMAGE_TAG:-}" ]]; then
+    IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
+    if ! verify_image_tag_exists "${IMAGE_NAME}" "${IMAGE_TAG}"; then
+      echo "[pipeline:${env}] ERROR: Explicit tag '${IMAGE_NAME}:${IMAGE_TAG}' not found locally or on Docker Hub; aborting GitOps update to prevent ImagePullBackOff." >&2
+      exit 1
+    fi
+  fi
 
   if [[ "${COMMIT_AND_PUSH:-true}" == "true" ]] && git fetch origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
     wt_dir=$(mktemp -d "${TMPDIR:-/tmp}/mica-gitops-XXXXXX")
@@ -60,8 +84,8 @@ sync_gitops_overlay() {
     root_dir="${wt_dir}"
   fi
 
-  # Pin `production` to the exact `newTag` validated in `testing`.
-  if [[ "${env}" == "production" ]]; then
+  # Pin `production` to the exact `newTag` validated in `testing` unless caller explicitly pinned `IMAGE_TAG`.
+  if [[ "${env}" == "production" ]] && [[ -z "${EXPLICIT_IMAGE_TAG:-}" ]]; then
     local testing_tag
     testing_tag=$(awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' "${root_dir}/k8s/overlays/testing/kustomization.yaml" 2>/dev/null || true)
     [[ -n "${testing_tag}" ]] && IMAGE_TAG="${testing_tag}"
@@ -99,9 +123,12 @@ sync_gitops_overlay() {
 # Stage 1: Synthesizes raw Donegal Mica records (`generate.py`) and enforces leakage drop + Pandera contract (`clean.py`).
 run_ingest_clean() {
   ensure_venv_if_needed
-  local py
+  local py cohort="${DRIFT_COHORT_ROWS:-0}"
   py=$(resolve_python)
-  "${py}" src/data/generate.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}"
+  if [[ "${TRIGGER_REASON:-}" == *drift* ]] && [[ "${cohort}" -eq 0 ]]; then
+    cohort=120
+  fi
+  "${py}" src/data/generate.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}" --drift-cohort "${cohort}"
   "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
 }
 
@@ -142,8 +169,8 @@ run_train() {
   local py tracking_uri ca_env=""
   py=$(resolve_python)
 
-  if [[ ! -f "${CLEAN_CSV}" ]]; then
-    echo "[pipeline:train] Cleaned dataset missing at ${CLEAN_CSV}. Running ingestion & cleaning..."
+  if [[ ! -f "${CLEAN_CSV}" ]] || [[ "${TRIGGER_REASON:-}" == *drift* ]]; then
+    echo "[pipeline:train] Generating & cleaning dataset for training (TRIGGER_REASON=${TRIGGER_REASON:-default})..."
     run_ingest_clean
   fi
 
