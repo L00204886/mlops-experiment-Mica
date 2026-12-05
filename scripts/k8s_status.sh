@@ -130,33 +130,76 @@ print_urls_and_credentials() {
 print_dockerhub_status() {
   print_header "[5/5] DOCKER HUB CONTAINER REGISTRY (https://hub.docker.com/r/${IMAGE_NAME}/tags)"
   python3 -c '
-import json, sys, urllib.request
+import json, re, sys, urllib.request
 
 repo = sys.argv[1]
+sem_re = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-g([0-9a-f]+))?$")
+
 try:
     tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
     tok = json.loads(urllib.request.urlopen(tok_url, timeout=5).read())["token"]
     headers = {"Authorization": f"Bearer {tok}"}
-
-    tags_req = urllib.request.Request(f"https://registry-1.docker.io/v2/{repo}/tags/list", headers=headers)
-    tags = json.loads(urllib.request.urlopen(tags_req, timeout=5).read()).get("tags", [])
-    ordered = sorted(tags, key=lambda x: (0 if x.startswith("v") and "-g" in x else (1 if x.startswith("v") else (2 if x == "latest" else 3)), x))[:6]
-
-    print("{:<30} {:<46} {}".format("TAG", "OCI MANIFEST DIGEST (SHA-256)", "REGISTRY STATUS"))
-    print("{} {} {}".format("-" * 30, "-" * 46, "-" * 24))
     accept = ", ".join([
         "application/vnd.oci.image.index.v1+json",
         "application/vnd.docker.distribution.manifest.v2+json",
         "application/vnd.oci.image.manifest.v1+json",
     ])
-    for t in ordered:
-        mreq = urllib.request.Request(
-            f"https://registry-1.docker.io/v2/{repo}/manifests/{t}",
+
+    def get_digest(tag_name: str) -> str:
+        req = urllib.request.Request(
+            f"https://registry-1.docker.io/v2/{repo}/manifests/{tag_name}",
             headers={**headers, "Accept": accept},
         )
-        with urllib.request.urlopen(mreq, timeout=5) as resp:
-            digest = (resp.headers.get("Docker-Content-Digest") or "?")[:44]
-            print(f"{t:<30} {digest:<46} VERIFIED ON DOCKER HUB")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return (resp.headers.get("Docker-Content-Digest") or "?")[:44]
+
+    tags_req = urllib.request.Request(f"https://registry-1.docker.io/v2/{repo}/tags/list", headers=headers)
+    tags = json.loads(urllib.request.urlopen(tags_req, timeout=5).read()).get("tags") or []
+
+    # Optional push timestamps from Docker Hub v2 API (unindexed brand-new OCI tags sort as newest)
+    pushed_at: dict[str, str] = {}
+    try:
+        hub_url = f"https://hub.docker.com/v2/repositories/{repo}/tags?page_size=100&ordering=last_updated"
+        hub_data = json.loads(urllib.request.urlopen(hub_url, timeout=4).read())
+        for item in hub_data.get("results") or []:
+            if item.get("name") and item.get("last_updated"):
+                pushed_at[item["name"]] = item["last_updated"]
+    except Exception:
+        pass
+
+    sha_versions = {
+        (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        for t in tags if (m := sem_re.match(t)) and m.group(4)
+    }
+    candidates = [
+        t for t in tags
+        if (m := sem_re.match(t))
+        and (m.group(4) is not None or (int(m.group(1)), int(m.group(2)), int(m.group(3))) not in sha_versions)
+    ] or [t for t in tags if t not in ("latest", "production")]
+
+    def sort_key(tag_name: str):
+        m = sem_re.match(tag_name)
+        ver = (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (0, 0, 0)
+        ts = pushed_at.get(tag_name, "9999-99-99T99:99:99Z")
+        return (ver, ts, 1 if (m and m.group(4)) else 0, tag_name)
+
+    ordered = sorted(candidates, key=sort_key, reverse=True)[:8]
+    prod_digest = get_digest("production") if "production" in tags else ""
+    latest_digest = get_digest("latest") if "latest" in tags else ""
+
+    print("{:<24} {:<45} {:<18} {}".format("TAG", "OCI MANIFEST DIGEST (SHA-256)", "PUSHED (UTC)", "REGISTRY STATUS"))
+    print("{} {} {} {}".format("-" * 24, "-" * 45, "-" * 18, "-" * 20))
+    for t in ordered:
+        digest = get_digest(t)
+        raw_ts = pushed_at.get(t, "")
+        ts_disp = (raw_ts[:16].replace("T", " ") + "Z") if len(raw_ts) >= 16 else "just pushed"
+        if prod_digest and digest == prod_digest:
+            status = "ACTIVE (:production)"
+        elif latest_digest and digest == latest_digest:
+            status = "VERIFIED (:latest)"
+        else:
+            status = "VERIFIED"
+        print(f"{t:<24} {digest:<45} {ts_disp:<18} {status}")
 except Exception as e:
     print("Unable to query Docker Hub OCI Registry:", e)
 ' "${IMAGE_NAME}" || echo "Unable to query Docker Hub Registry."
