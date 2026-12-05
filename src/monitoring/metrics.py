@@ -30,7 +30,7 @@ from prometheus_client import (
     generate_latest,
 )
 
-from src.common.domain import FEATURE_ORDER
+from src.common.domain import FEATURE_ORDER, detect_major_minor
 
 
 DEFAULT_DRIFT_THRESHOLD = float(os.environ.get("DRIFT_THRESHOLD", "0.30"))
@@ -55,14 +55,6 @@ PREDICTION_LATENCY_SECONDS = Histogram(
 DRIFT_SHARE_GAUGE = Gauge(
     "mica_drift_share",
     "Share of Donegal Mica input features currently exhibiting statistical drift (0.0 to 1.0)",
-)
-MLFLOW_PRODUCTION_VERSION_GAUGE = Gauge(
-    "mica_mlflow_production_version",
-    "Currently promoted @production model version in MLflow Model Registry",
-)
-MLFLOW_TESTING_VERSION_GAUGE = Gauge(
-    "mica_mlflow_testing_version",
-    "Currently staged @testing candidate model version in MLflow Model Registry",
 )
 MODEL_ALIGNMENT_GAUGE = Gauge(
     "mica_model_alignment_status",
@@ -115,7 +107,7 @@ def set_build_info_gauge(
     registry_semver: str = "",
 ) -> None:
     """Publish single active `mica_build_info` label set (clearing stale label combinations)."""
-    eff_semver = semver or "v1.2.1"
+    eff_semver = semver or f"v{detect_major_minor()}.1"
     BUILD_INFO_GAUGE.clear()
     BUILD_INFO_GAUGE.labels(
         semver=eff_semver,

@@ -35,17 +35,34 @@ sed_inplace() {
 # ==============================================================================
 # 1. Initialize & Inspect `.env`
 # ==============================================================================
-# Copies `.env.example` -> `.env` on first setup without overwriting an existing `.env`.
+# Copies `.env.example` -> `.env` on first setup, or appends any new `.env.example` keys missing from `.env`.
 init_env() {
   if [[ ! -f ".env" ]]; then
     cp ".env.example" ".env"
     echo "[configure_env] Created .env from .env.example."
+    return 0
+  fi
+
+  local key line appended=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    if [[ "${line}" =~ ^([A-Z0-9_]+)= ]]; then
+      key="${BASH_REMATCH[1]}"
+      if ! grep -qE "^[[:space:]]*${key}=" ".env"; then
+        [[ "${appended}" -eq 0 ]] && printf "\n# Auto-synced new defaults from .env.example\n" >> ".env"
+        printf "%s\n" "${line}" >> ".env"
+        appended=$((appended + 1))
+      fi
+    fi
+  done < ".env.example"
+
+  if [[ "${appended}" -gt 0 ]]; then
+    echo "[configure_env] Added ${appended} new setting(s) from .env.example into .env."
   else
-    echo "[configure_env] .env already exists."
+    echo "[configure_env] .env is up to date."
   fi
 }
 
-# Prints active GitHub, Docker Hub (token redacted), KinD HTTPS (:443), and MLOps gate settings.
+# Prints active GitHub, Docker Hub (token redacted), KinD HTTPS (:443), MLOps gate, and Observability settings.
 check_env() {
   load_project_env
   local token_status="NOT SET (local-only image builds)"
@@ -67,17 +84,20 @@ check_env() {
     IMAGE_NAME             = ${IMAGE_NAME} (tag: ${IMAGE_TAG})
 
   [KinD Cluster, Namespaces & HTTPS (:443) Ingress]
-    CLUSTER_NAME           = ${CLUSTER_NAME}
+    CLUSTER_NAME           = ${CLUSTER_NAME} (infra: ${INFRA_NAMESPACE})
     TESTING_NAMESPACE      = ${TESTING_NAMESPACE} (https://${APP_TEST_HOST})
     PRODUCTION_NAMESPACE   = ${PRODUCTION_NAMESPACE} (https://${APP_HOST})
     MLFLOW_URL             = https://${MLFLOW_HOST}
     ARGOCD_URL             = https://${ARGOCD_HOST}
-    GRAFANA_URL            = https://${GRAFANA_HOST}
+    GRAFANA_URL            = https://${GRAFANA_HOST} (user: ${GRAFANA_ADMIN_USER} | pass: ****)
+    PROMETHEUS_URL         = https://${PROMETHEUS_HOST}
 
-  [MLOps Thresholds]
+  [MLOps Thresholds & Observability Cadence]
     DATA_ROWS / SEED       = ${DATA_ROWS} / ${RANDOM_SEED}
-    MIN_R2 / DRIFT_GATE    = ${MIN_R2} / ${DRIFT_THRESHOLD}
+    MIN_R2 / DRIFT_GATE    = ${MIN_R2} / ${DRIFT_THRESHOLD} (SLO <= ${LATENCY_SLO_SECONDS}s)
     DRIFT_WINDOW / MIN / D = ${DRIFT_WINDOW_SIZE} / ${DRIFT_MIN_SAMPLES} / ${DRIFT_LOOKBACK_DAYS}d
+    SCRAPE / UI REFRESH    = ${PROMETHEUS_SCRAPE_INTERVAL} / ${GRAFANA_REFRESH_INTERVAL}
+    ALERT EVAL / FOR / RPT = ${ALERT_EVAL_INTERVAL} / ${ALERT_FOR_DURATION} / ${ALERT_REPEAT_INTERVAL} (cooldown: ${RELAY_COOLDOWN_SECONDS}s)
 ==============================================================================
 EOF
 }
@@ -85,7 +105,172 @@ EOF
 # ==============================================================================
 # 2. Propagate `.env` Values into Kubernetes, Kustomize & KinD Manifests
 # ==============================================================================
-# Propagates `.env` repo URLs, image names, namespaces, and `*.localtest.me` hosts into K8s/Kustomize YAMLs.
+# Updates embedded Prometheus, Grafana Alerting, Dashboard JSON, and Ingress/Env fields in `monitoring.yaml`.
+sync_monitoring_manifest() {
+  local py
+  py=$(resolve_python)
+  "${py}" - <<'PYEOF'
+import json
+import os
+from pathlib import Path
+import re
+import yaml
+
+path = Path("k8s/infra/monitoring.yaml")
+text = path.read_text(encoding="utf-8")
+
+infra_ns = os.environ["INFRA_NAMESPACE"]
+prod_ns = os.environ["PRODUCTION_NAMESPACE"]
+test_ns = os.environ["TESTING_NAMESPACE"]
+app_name = os.environ["APP_NAME"]
+grafana_host = os.environ["GRAFANA_HOST"]
+prom_host = os.environ["PROMETHEUS_HOST"]
+tls_secret = os.environ["TLS_SECRET_NAME"]
+app_host = os.environ["APP_HOST"]
+app_test_host = os.environ["APP_TEST_HOST"]
+mlflow_host = os.environ["MLFLOW_HOST"]
+argocd_host = os.environ["ARGOCD_HOST"]
+github_repo = os.environ["GITHUB_REPO"]
+git_branch = os.environ["GIT_BRANCH"]
+scrape_iv = os.environ["PROMETHEUS_SCRAPE_INTERVAL"]
+refresh_iv = os.environ["GRAFANA_REFRESH_INTERVAL"]
+drift_thr = float(os.environ["DRIFT_THRESHOLD"])
+drift_pct = int(round(drift_thr * 100))
+drift_win = int(os.environ["DRIFT_WINDOW_SIZE"])
+drift_min = int(os.environ["DRIFT_MIN_SAMPLES"])
+alert_eval = os.environ["ALERT_EVAL_INTERVAL"]
+alert_for = os.environ["ALERT_FOR_DURATION"]
+alert_repeat = os.environ["ALERT_REPEAT_INTERVAL"]
+cooldown_s = os.environ["RELAY_COOLDOWN_SECONDS"]
+gh_cache_s = os.environ["GITHUB_STATUS_CACHE_SECONDS"]
+slo_sec = float(os.environ["LATENCY_SLO_SECONDS"])
+slo_ms = round(slo_sec * 1000, 2)
+slo_ms_str = str(int(slo_ms)) if slo_ms == int(slo_ms) else str(slo_ms)
+
+# 1. Update outer K8s metadata namespaces, relay env vars, and Ingress hosts/TLS secrets
+text = re.sub(r"(^\s*namespace:\s*)[a-z0-9-]+", rf"\g<1>{infra_ns}", text, flags=re.MULTILINE)
+for env_key, env_val in (
+    ("GITHUB_REPO", github_repo),
+    ("GIT_BRANCH", git_branch),
+    ("PRODUCTION_NAMESPACE", prod_ns),
+    ("RELAY_COOLDOWN_SECONDS", cooldown_s),
+    ("GITHUB_STATUS_CACHE_SECONDS", gh_cache_s),
+):
+    text = re.sub(
+        rf"(- name: {env_key}\n\s*value: )\"[^\"]*\"",
+        lambda m, v=env_val: f'{m.group(1)}"{v}"',
+        text,
+    )
+
+text = re.sub(r"(secretName:\s*)[a-z0-9.-]+", rf"\g<1>{tls_secret}", text)
+text = re.sub(
+    r"(name: prometheus-ingress[\s\S]*?- hosts:\n\s*- )[^\n]+(\n[\s\S]*?- host: )[^\n]+",
+    rf"\g<1>{prom_host}\g<2>{prom_host}",
+    text,
+)
+text = re.sub(
+    r"(name: grafana-ingress[\s\S]*?- hosts:\n\s*- )[^\n]+(\n[\s\S]*?- host: )[^\n]+",
+    rf"\g<1>{grafana_host}\g<2>{grafana_host}",
+    text,
+)
+
+# 2. Update embedded prometheus.yml, datasource.yml, alerting.yml, and donegal-mica-mlops.json
+docs = list(yaml.safe_load_all(text))
+prom_cm = next(d for d in docs if d.get("metadata", {}).get("name") == "prometheus-config")["data"]
+prom_cfg = yaml.safe_load(prom_cm["prometheus.yml"])
+prom_cfg["global"]["scrape_interval"] = scrape_iv
+prom_cfg["global"]["evaluation_interval"] = scrape_iv
+for job in prom_cfg["scrape_configs"]:
+    if job["job_name"] == "donegal-mica-pods":
+        job["kubernetes_sd_configs"][0]["namespaces"]["names"] = [prod_ns, test_ns]
+        for rel in job["relabel_configs"]:
+            if rel.get("source_labels") == ["__meta_kubernetes_pod_label_app"]:
+                rel["regex"] = app_name
+    elif job["job_name"] == "grafana-auto-heal-relay":
+        job["static_configs"][0]["targets"] = [f"grafana.{infra_ns}.svc.cluster.local:9095"]
+
+graf_cm = next(d for d in docs if d.get("metadata", {}).get("name") == "grafana-provisioning")["data"]
+ds_cfg = yaml.safe_load(graf_cm["datasource.yml"])
+ds_cfg["datasources"][0]["url"] = f"http://prometheus.{infra_ns}.svc.cluster.local:9090"
+ds_cfg["datasources"][0]["jsonData"]["timeInterval"] = scrape_iv
+
+alert_cfg = yaml.safe_load(graf_cm["alerting.yml"])
+alert_cfg["policies"][0]["repeat_interval"] = alert_repeat
+alert_cfg["groups"][0]["interval"] = alert_eval
+rule = alert_cfg["groups"][0]["rules"][0]
+rule["for"] = alert_for
+rule["labels"]["environment"] = prod_ns
+rule["annotations"]["summary"] = (
+    f"Production Donegal Mica feature drift >= {drift_pct}% — dispatching Stage 2 retraining"
+)
+rule["data"][0]["model"]["expr"] = (
+    f'max(mica_drift_share{{environment="{prod_ns}"}} and on(pod) (up{{job="donegal-mica-pods"}} == 1)) or vector(0)'
+)
+rule["data"][2]["model"]["conditions"][0]["evaluator"]["params"] = [round(max(drift_thr - 0.001, 0.0), 4)]
+
+db = json.loads(graf_cm["donegal-mica-mlops.json"])
+db["refresh"] = refresh_iv
+db["links"] = [
+    {"icon": "bolt", "targetBlank": True, "title": "Predictor UI (Prod)", "type": "link", "url": f"https://{app_host}"},
+    {"icon": "shield", "targetBlank": True, "title": "Predictor UI (Testing)", "type": "link", "url": f"https://{app_test_host}"},
+    {"icon": "database", "targetBlank": True, "title": "MLflow Registry", "type": "link", "url": f"https://{mlflow_host}"},
+    {"icon": "cloud-upload", "targetBlank": True, "title": "ArgoCD GitOps", "type": "link", "url": f"https://{argocd_host}"},
+    {"icon": "external link", "targetBlank": True, "title": "GitHub Actions", "type": "link", "url": f"https://github.com/{github_repo}/actions"},
+]
+env_var = db["templating"]["list"][0]
+env_var["current"] = {"selected": True, "text": prod_ns, "value": prod_ns}
+env_var["options"] = [
+    {"selected": True, "text": prod_ns, "value": prod_ns},
+    {"selected": False, "text": test_ns, "value": test_ns},
+]
+env_var["query"] = f"{prod_ns},{test_ns}"
+
+by_id = {p["id"]: p for p in db["panels"]}
+by_id[1]["title"] = f"Dataset Drift Share (>={drift_pct}% Gate)"
+by_id[1]["fieldConfig"]["defaults"]["thresholds"]["steps"] = [
+    {"color": "green", "value": None},
+    {"color": "orange", "value": round(drift_thr * 0.5, 4)},
+    {"color": "red", "value": drift_thr},
+]
+by_id[3]["title"] = f"Drift Sample Gate ({drift_min} Min / {drift_win} Max)"
+by_id[3]["fieldConfig"]["defaults"]["max"] = drift_win
+by_id[3]["fieldConfig"]["defaults"]["thresholds"]["steps"] = [
+    {"color": "blue", "value": None},
+    {"color": "green", "value": drift_min},
+]
+by_id[10]["targets"][0]["expr"] = (
+    f'max by (registry_semver) (mica_build_info{{environment="{prod_ns}"}} and on(pod) (up{{job="donegal-mica-pods"}} == 1))'
+)
+by_id[10]["targets"][1]["expr"] = (
+    f'max by (registry_semver) (mica_build_info{{environment="{test_ns}"}} and on(pod) (up{{job="donegal-mica-pods"}} == 1))'
+)
+cd_min = max(1, int(round(float(cooldown_s) / 60.0)))
+by_id[12]["targets"][1]["legendFormat"] = f"{cd_min}m Cooldown Lock"
+by_id[300]["title"] = f"3. ONNX Inference Latency SLOs (<= {slo_ms_str}ms), Risk Tiers & Replica Split ($environment)"
+by_id[14]["title"] = f"ONNX Inference Latency (P50 / P95 / P99 vs. {slo_ms_str}ms SLO) & Canary Heartbeat"
+by_id[14]["fieldConfig"]["defaults"]["thresholds"]["steps"] = [
+    {"color": "green", "value": None},
+    {"color": "red", "value": slo_sec},
+]
+
+def _indent_block(raw_str: str) -> str:
+    return "\n".join("    " + ln if ln else "" for ln in raw_str.rstrip("\n").splitlines()) + "\n"
+
+for key_name, content_str in (
+    ("prometheus.yml", yaml.safe_dump(prom_cfg, sort_keys=False)),
+    ("datasource.yml", yaml.safe_dump(ds_cfg, sort_keys=False)),
+    ("alerting.yml", yaml.safe_dump(alert_cfg, sort_keys=False)),
+    ("donegal-mica-mlops.json", json.dumps(db, indent=2)),
+):
+    pat = re.compile(rf"(  {re.escape(key_name)}: \|\n)(?:    .*\n|\n)+?(?=(?:  [a-zA-Z0-9_.-]+: \||---))", re.MULTILINE)
+    text, n = pat.subn(lambda m, c=_indent_block(content_str): m.group(1) + c, text, count=1)
+    assert n == 1, f"Failed updating {key_name} (matches={n})"
+
+path.write_text(text, encoding="utf-8")
+PYEOF
+}
+
+# Propagates `.env` repo URLs, image names, namespaces, thresholds, and `*.localtest.me` hosts into K8s/Kustomize YAMLs.
 sync_manifests() {
   load_project_env
   echo "[configure_env] Synchronizing Kubernetes, Kustomize & KinD manifests from .env..."
@@ -94,13 +279,17 @@ sync_manifests() {
   sed_inplace "k8s/argocd-app.yaml" \
     "s|repoURL: .*|repoURL: https://github.com/${GITHUB_REPO}.git|g" \
     "s|targetRevision: .*|targetRevision: ${GITOPS_BRANCH}|g"
-  sed_inplace "k8s/infra/monitoring.yaml" \
-    "/name: GITHUB_REPO/{n;s|value: .*|value: \"${GITHUB_REPO}\"|;}" \
-    "/name: GIT_BRANCH/{n;s|value: .*|value: \"${GIT_BRANCH}\"|;}"
+  sed_inplace "k8s/base/deployment.yaml" \
+    "/name: DRIFT_WINDOW_SIZE/{n;s|value: .*|value: \"${DRIFT_WINDOW_SIZE}\"|;}" \
+    "/name: DRIFT_MIN_SAMPLES/{n;s|value: .*|value: \"${DRIFT_MIN_SAMPLES}\"|;}" \
+    "/name: DRIFT_LOOKBACK_DAYS/{n;s|value: .*|value: \"${DRIFT_LOOKBACK_DAYS}\"|;}" \
+    "/name: MLFLOW_TRACKING_URI/{n;s|value: .*|value: \"http://mlflow-tracking.${INFRA_NAMESPACE}.svc.cluster.local:5000\"|;}"
   sed_inplace "k8s/infra/github-runner.yaml" \
+    "s|^([[:space:]]*namespace:[[:space:]]*).*|\1${INFRA_NAMESPACE}|g" \
     "/name: REPO_URL/{n;s|value: .*|value: \"https://github.com/${GITHUB_REPO}\"|;}" \
     "/name: RUNNER_NAME/{n;s|value: .*|value: \"${RUNNER_NAME}\"|;}" \
-    "/name: LABELS/{n;s|value: .*|value: \"${RUNNER_LABELS}\"|;}"
+    "/name: LABELS/{n;s|value: .*|value: \"${RUNNER_LABELS}\"|;}" \
+    "/name: MLFLOW_TRACKING_URI/{n;s|value: .*|value: \"http://mlflow-tracking.${INFRA_NAMESPACE}.svc.cluster.local:5000\"|;}"
 
   # Keep image repository name synchronized across base and both Kustomize overlays.
   local kfile
@@ -108,23 +297,32 @@ sync_manifests() {
     sed_inplace "${kfile}" "s|newName: .*|newName: ${IMAGE_NAME}|g"
   done
 
-  # Sync Ingress hostnames and overlay namespaces.
+  # Sync Ingress hostnames, TLS secrets, and overlay namespaces.
   sed_inplace "k8s/base/ingress.yaml" \
-    "s|- mica-prod\.localtest\.me|- ${APP_HOST}|g" \
+    "s|secretName: .*|secretName: ${TLS_SECRET_NAME}|g" \
+    "s|- [a-zA-Z0-9.-]*localtest\.me|- ${APP_HOST}|g" \
     "s|host: .*|host: ${APP_HOST}|g"
   sed_inplace "k8s/overlays/testing/kustomization.yaml" \
     "s|^namespace: .*|namespace: ${TESTING_NAMESPACE}|g" \
     "s|- host: .*|- host: ${APP_TEST_HOST}|g"
   sed_inplace "k8s/overlays/production/kustomization.yaml" \
     "s|^namespace: .*|namespace: ${PRODUCTION_NAMESPACE}|g"
-  sed_inplace "k8s/infra/mlflow.yaml" "s|- host: .*|- host: ${MLFLOW_HOST}|g"
-  sed_inplace "k8s/infra/argocd-ingress.yaml" "s|- host: .*|- host: ${ARGOCD_HOST}|g"
+  sed_inplace "k8s/infra/mlflow.yaml" \
+    "s|^([[:space:]]*namespace:[[:space:]]*).*|\1${INFRA_NAMESPACE}|g" \
+    "s|secretName: .*|secretName: ${TLS_SECRET_NAME}|g" \
+    "s|- host: .*|- host: ${MLFLOW_HOST}|g"
+  sed_inplace "k8s/infra/argocd-ingress.yaml" \
+    "s|secretName: .*|secretName: ${TLS_SECRET_NAME}|g" \
+    "s|- host: .*|- host: ${ARGOCD_HOST}|g"
+
+  sync_monitoring_manifest
 
   # Dry-run Kustomize rendering to catch any YAML syntax issues immediately.
   if command -v kubectl >/dev/null 2>&1; then
     kubectl kustomize k8s/overlays/testing >/dev/null
     kubectl kustomize k8s/overlays/production >/dev/null
-    echo "[configure_env] Verified Kustomize overlays (testing & production) render cleanly."
+    kubectl kustomize k8s/infra >/dev/null
+    echo "[configure_env] Verified Kustomize overlays (testing, production & infra) render cleanly."
   fi
 }
 

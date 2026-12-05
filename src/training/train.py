@@ -38,11 +38,13 @@ from src.common.domain import (
     FEATURE_COLUMNS,
     REGISTERED_MODEL_NAME,
     TARGET_COLUMN,
+    detect_major_minor,
 )
 from src.training.reporting import (
-    EXPERIMENT_DESCRIPTION_MD,
     PANDERA_CONTRACT_SUMMARY,
-    REGISTERED_MODEL_DESCRIPTION_MD,
+    build_experiment_description,
+    build_model_version_description,
+    build_registered_model_description,
     build_run_markdown_card,
     configure_mlflow_tls,
     create_diagnostics_figure,
@@ -193,13 +195,7 @@ def train_and_export(
 
     dataset_sha = _compute_file_sha256(clean_path)
     git_sha = _get_git_sha()
-    git_branch = _get_git_branch()
-    semver = (
-        Path("VERSION").read_text(encoding="utf-8").strip()
-        if Path("VERSION").exists()
-        else "1.2.0"
-    )
-    major_minor = ".".join(semver.split(".")[:2]) if "." in semver else "1.2"
+    major_minor = detect_major_minor()
     image_repo_name = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
 
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
@@ -210,20 +206,17 @@ def train_and_export(
     try:
         mlflow.set_experiment_tags(
             {
-                "mlflow.note.content": EXPERIMENT_DESCRIPTION_MD,
+                "mlflow.note.content": build_experiment_description(min_r2),
                 "project": "donegal-mica-mlops",
-                "domain": "structural-engineering-is465",
-                "task": "regression",
                 "target_column": TARGET_COLUMN,
-                "serving_architecture": "model-baked-onnx-flask",
-                "leakage_columns_removed": "house_id,latent_exposure",
                 "quality_gate": f"r2 >= {min_r2:.2f}",
             }
         )
     except Exception as exc:
         print(f"[train] Note: could not set experiment tags ({exc})")
 
-    with mlflow.start_run(run_name=f"rf-onnx-{git_sha[:7]}") as run:
+    init_tag = f"v{major_minor}.next-g{git_sha[:7]}"
+    with mlflow.start_run(run_name=init_tag) as run:
         run_id = run.info.run_id
 
         # 1. Log native MLflow Dataset Lineage for Training & Evaluation splits
@@ -317,33 +310,40 @@ def train_and_export(
         }
         for item in feature_ranking:
             all_metrics[f"feature_importance_{item['feature']}"] = round(float(item["importance"]), 4)
-        mlflow.log_metrics(all_metrics)
 
-        # 6. Log Run Description Card (`mlflow.note.content`) and Governance Tags
+        core_metrics: dict[str, float] = {
+            "r2": round(r2, 4),
+            "rmse": round(rmse, 4),
+            "mae": round(mae, 4),
+            "cv_5fold_r2_mean": round(cv_r2_mean, 4),
+            "onnx_max_abs_diff": round(onnx_max_abs_diff, 7),
+            "onnx_latency_ms": round(onnx_batch_latency_ms, 3),
+        }
+        mlflow.log_metrics(core_metrics)
+
+        # 6. Log Concise Run Description (`mlflow.note.content`) & Core Provenance Tags
         trigger_reason = os.environ.get("TRIGGER_REASON", "ci_or_manual")
         mlflow.set_tags(
             {
                 "mlflow.note.content": build_run_markdown_card(
+                    release_tag=init_tag,
+                    container_image=f"{image_repo_name}:{init_tag}",
                     git_sha=git_sha,
-                    git_branch=git_branch,
                     dataset_sha=dataset_sha,
-                    metrics=all_metrics,
-                    feature_ranking=feature_ranking,
+                    onnx_sha=onnx_sha256,
+                    r2=r2,
+                    rmse=rmse,
+                    cv_r2_mean=cv_r2_mean,
+                    cv_r2_std=cv_r2_std,
                     min_r2=min_r2,
+                    trigger_reason=trigger_reason,
                     gate_passed=True,
                 ),
                 "dataset_sha256": dataset_sha,
-                "dataset_rows": str(len(df)),
-                "dataset_path": str(clean_path),
+                "onnx_sha256": onnx_sha256,
+                "git_sha": git_sha[:7],
                 "trigger_reason": trigger_reason,
-                "git_sha": git_sha,
-                "git_branch": git_branch,
-                "serving_pattern": "model-baked-onnx",
-                "quality_gate_min_r2": str(min_r2),
-                "quality_gate_status": "PASSED",
-                "leakage_prevention": "dropped:house_id,latent_exposure",
-                "top_feature": feature_ranking[0]["feature"],
-                "registered_model_name": REGISTERED_MODEL_NAME,
+                "promotion_status": "STAGED_CANDIDATE",
             }
         )
 
@@ -385,7 +385,10 @@ def train_and_export(
     registered_version = getattr(model_info, "registered_model_version", None)
     try:
         client = MlflowClient(tracking_uri=tracking_uri)
-        client.update_registered_model(name=REGISTERED_MODEL_NAME, description=REGISTERED_MODEL_DESCRIPTION_MD)
+        client.update_registered_model(
+            name=REGISTERED_MODEL_NAME,
+            description=build_registered_model_description(image_repo_name),
+        )
 
         if not registered_version:
             versions = client.search_model_versions(f"name='{REGISTERED_MODEL_NAME}'")
@@ -420,14 +423,27 @@ def train_and_export(
             client.update_model_version(
                 name=REGISTERED_MODEL_NAME,
                 version=str(registered_version),
-                description=(
-                    f"SemVer: {semver_display} ({release_tag}) | Image: {container_image} | "
-                    f"Holdout R²={r2:.4f} (5-Fold CV R²={cv_r2_mean:.4f}±{cv_r2_std:.4f}, RMSE={rmse:.4f}) | "
-                    f"ONNX SHA-256: {onnx_sha256[:12]}"
-                ),
+                description=build_model_version_description(release_tag, r2, rmse, onnx_sha256),
             )
             for k, v in (
                 ("mlflow.runName", release_tag),
+                (
+                    "mlflow.note.content",
+                    build_run_markdown_card(
+                        release_tag=release_tag,
+                        container_image=container_image,
+                        git_sha=git_sha,
+                        dataset_sha=dataset_sha,
+                        onnx_sha=onnx_sha256,
+                        r2=r2,
+                        rmse=rmse,
+                        cv_r2_mean=cv_r2_mean,
+                        cv_r2_std=cv_r2_std,
+                        min_r2=min_r2,
+                        trigger_reason=trigger_reason,
+                        gate_passed=True,
+                    ),
+                ),
                 ("semver", semver_display),
                 ("release_tag", release_tag),
                 ("container_image", container_image),

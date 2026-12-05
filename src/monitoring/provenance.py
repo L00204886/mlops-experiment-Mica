@@ -22,10 +22,8 @@ import urllib.request
 
 from flask import Flask
 
-from src.common.domain import REGISTERED_MODEL_NAME
+from src.common.domain import REGISTERED_MODEL_NAME, detect_major_minor
 from src.monitoring.metrics import (
-    MLFLOW_PRODUCTION_VERSION_GAUGE,
-    MLFLOW_TESTING_VERSION_GAUGE,
     MODEL_ALIGNMENT_GAUGE,
     compute_onnx_sha256,
     set_build_info_gauge,
@@ -63,9 +61,10 @@ class MLflowProvenanceTracker:
         self.app = app
         self._cache_ts = 0.0
         self._cache_val: dict[str, Any] | None = None
+        default_mm = detect_major_minor()
         app.config.setdefault("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production"))
-        app.config.setdefault("APP_VERSION", os.environ.get("APP_VERSION", "v1.2.1-local"))
-        app.config.setdefault("MAJOR_MINOR", "1.2")
+        app.config.setdefault("APP_VERSION", os.environ.get("APP_VERSION", f"v{default_mm}.1-local"))
+        app.config.setdefault("MAJOR_MINOR", default_mm)
 
     def _get_version_tags(self, base: str, encoded_name: str, version: str) -> dict[str, str]:
         if not version:
@@ -108,7 +107,7 @@ class MLflowProvenanceTracker:
 
         prod_v = str(aliases.get("production") or latest_ver.get("version", "1"))
         cand_v = str(aliases.get("testing") or prod_v)
-        mm = str(self.app.config.get("MAJOR_MINOR", "1.2"))
+        mm = detect_major_minor(str(self.app.config.get("APP_VERSION", "")))
 
         prod_tags = self._get_version_tags(base, encoded_name, prod_v)
         cand_tags = prod_tags if cand_v == prod_v else self._get_version_tags(base, encoded_name, cand_v)
@@ -119,14 +118,6 @@ class MLflowProvenanceTracker:
             prod_semver = f"v{prod_semver}"
         if not cand_semver.startswith("v"):
             cand_semver = f"v{cand_semver}"
-
-        prod_m = re.search(r"(\d+)$", prod_semver)
-        cand_m = re.search(r"(\d+)$", cand_semver)
-        try:
-            MLFLOW_PRODUCTION_VERSION_GAUGE.set(float(prod_m.group(1)) if prod_m else float(prod_v))
-            MLFLOW_TESTING_VERSION_GAUGE.set(float(cand_m.group(1)) if cand_m else float(cand_v))
-        except Exception:
-            pass
 
         active_run = prod_tags.get("_run_id") or latest_ver.get("run_id", "")
         state = {
@@ -160,7 +151,14 @@ class MLflowProvenanceTracker:
         mf = self.fetch_mlflow_registry_state()
         env_name = str(self.app.config.get("APP_ENVIRONMENT", "production"))
         target_alias = "testing" if env_name == "testing" else "production"
-        mm = str(self.app.config.get("MAJOR_MINOR", "1.2"))
+        mm = detect_major_minor(
+            str(
+                baked_meta.get("semver")
+                or self.app.config.get("APP_VERSION")
+                or mf.get("production_version")
+                or ""
+            )
+        )
 
         raw_baked_ver = (
             baked_meta.get("semver")
