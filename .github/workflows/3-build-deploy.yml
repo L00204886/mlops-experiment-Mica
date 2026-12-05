@@ -84,6 +84,7 @@ jobs:
       IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
       MODEL_VER: ${{ inputs.model_version || '' }}
       IMAGE_TAG: ${{ inputs.release_tag || '' }}
+      DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
 
     steps:
       - name: Checkout Repository (main)
@@ -120,13 +121,14 @@ jobs:
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Stage 3A - Build & Push Multi-Arch Container (v1.2.N-gSHA, v1.2.N, latest)
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
+          BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
         run: make docker-build-push
 
       - name: Stage 3B - Deploy Candidate Build to Testing Namespace (gitops)
@@ -153,6 +155,7 @@ jobs:
       IMAGE_NAME: ${{ vars.IMAGE_NAME || '' }}
       MODEL_VER: ${{ inputs.model_version || '' }}
       IMAGE_TAG: ${{ inputs.release_tag || '' }}
+      DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
 
     steps:
       - name: Checkout Repository (main)
