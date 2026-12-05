@@ -42,6 +42,11 @@ on:
           - "kind-cluster"
           - "ubuntu-latest"
 
+# Queue back-to-back training runs in order so candidate MLflow versions never collide.
+concurrency:
+  group: stage2-ct-mlflow
+  cancel-in-progress: false
+
 jobs:
   # Job 1: Queries the GitHub Runner API (`scripts/pipeline.sh select-runner`).
   # Routes to `["self-hosted","kind-cluster"]` when the local KinD runner pod is
