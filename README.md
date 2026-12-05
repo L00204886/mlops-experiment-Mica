@@ -6,7 +6,7 @@ An end-to-end, reproducible MLOps platform in Python for **Donegal Defective Con
 
 ## 1. Architectural Overview
 
-The platform implements all **6 core MLOps stages** — **Data Acquisition & Preprocessing**, **Model Training & Testing**, **Model Deployment**, **Continuous Integration (CI)**, **Continuous Delivery (CD)**, and **Continuous Training & Monitoring (CT/CM)** — using **CSV-backed immutable pipeline artifacts**, **Pandera** data contracts, **stock MLflow v2** lineage & `@testing` → `@production` registry tracking, a **slim Model-Baked ONNX Runtime Flask container**, **Evidently** + **Kolmogorov-Smirnov** drift monitoring, **Prometheus** & **Grafana** observability, **GitHub Actions**, **Docker Hub**, and **ArgoCD GitOps** on a **3-node KinD Kubernetes cluster** over trusted **HTTPS (`:443`)**.
+The platform implements all **6 core MLOps stages** — **Data Acquisition & Preprocessing**, **Model Training & Testing**, **Model Deployment**, **Continuous Integration (CI)**, **Continuous Delivery (CD)**, and **Continuous Training & Monitoring (CT/CM)** — using **CSV-backed pipeline artifacts**, **Pandera** data contracts, **stock MLflow v2** lineage & rollout-synchronized `@candidate` → `@testing` → `@production` registry tracking, a **multi-arch (`linux/amd64,linux/arm64`) Model-Baked ONNX Runtime Flask container**, **Kolmogorov-Smirnov** + **Evidently** drift monitoring, **Prometheus (`2s` pod SD)** & **Grafana Unified Alerting** auto-healing (with closed-loop live `/logs/recent` feature harvesting), **GitHub Actions**, **Docker Hub**, and **ArgoCD GitOps (`15s` reconciliation)** on a **3-node KinD Kubernetes cluster** over trusted **HTTPS (`:443`)**.
 
 > **Architecture & Design Docs:**
 >
@@ -24,12 +24,11 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 .
 ├── .github/workflows/
 │   ├── 1-ingest-clean.yml       # Stage 1 CI: `make install`, `make ingest-clean`, `make test`
-│   ├── 2-train-register.yml     # Stage 2 CT/CI: `make train` -> MLflow `@testing` & ONNX export
-│   ├── 3-build-deploy.yml       # Stage 3 CD: `make docker-build-push` -> testing gate -> production
-│   └── 4-drift-retrain.yml      # Stage 4 CM/CT: `make drift-retrain` -> dispatches Stage 2 on drift
-├── .env.example                 # Portable environment template (GitHub, Docker Hub, KinD, MLflow)
+│   ├── 2-train-register.yml     # Stage 2 CT/CI: `make train` -> MLflow `@candidate` & ONNX export
+│   └── 3-build-deploy.yml       # Stage 3 CD: multi-arch Buildx + OCI gate -> `testing` gate -> `production`
+├── .env.example                 # Portable environment template (GitHub, Docker Hub, KinD, MLflow, Grafana)
 ├── Makefile                     # Unified entrypoint across local dev, KinD, and GitHub Actions
-├── VERSION                      # Semantic version Major.Minor track (`1.2.0` -> `v1.2.<MLFLOW_VER>`)
+├── VERSION                      # Fallback semantic version Major.Minor seed (auto-detected via Git tags/overlays)
 ├── assignment/
 │   ├── assignment-brief.md      # ATU MLOps Assessment Specification
 │   └── mlops_assessment_report.md # 2-page MLOps Assessment Report
@@ -38,18 +37,19 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   ├── end_to_end_mlops_architecture.md  # Visual guide & execution-zone reference
 │   └── high_level_technical_design.md    # Technical design & lifecycle specification
 ├── scripts/
-│   ├── common.sh                # Shared `.env` loader, Python/MLflow/SemVer & TLS helpers
-│   ├── configure_env.sh         # Initializes `.env`, syncs K8s YAMLs & GitHub Actions secrets
-│   ├── pipeline.sh              # Pipeline executor (train, docker-build-push, testing gate, drift)
-│   ├── kind_cluster.sh          # 3-Node KinD + `mkcert` HTTPS (:443) + ArgoCD + Runner manager
-│   └── k8s_status.sh            # Compact 5-section K8s, HTTPS health & Docker Hub status dashboard
+│   ├── common.sh                # Shared `.env` loader, auto SemVer (`detect_major_minor`) & MLflow helpers
+│   ├── configure_env.sh         # Initializes `.env`, syncs K8s/Grafana YAMLs, secrets & GitHub rulesets
+│   ├── pipeline.sh              # Pipeline executor (train, multi-arch build/verify, testing gate, drift)
+│   ├── simulate_drift.py        # External 300-request coastal-surge drift client (`make simulate-drift`)
+│   ├── kind_cluster.sh          # 3-Node KinD + `mkcert` HTTPS (:443) + ArgoCD (15s) + Runner manager
+│   └── k8s_status.sh            # Compact 5-section K8s, HTTPS health & Docker Hub OCI status dashboard
 ├── k8s/
-│   ├── argocd-app.yaml          # Dual ArgoCD Applications (`testing` & `production` namespaces)
-│   ├── base/                    # Base Deployment (anti-affinity), ClusterIP Service & TLS Ingress
+│   ├── argocd-app.yaml          # Dual ArgoCD Applications (`testing` & `production` on `gitops` branch)
+│   ├── base/                    # Base Deployment (anti-affinity), ClusterIP + Headless Services & TLS Ingress
 │   ├── overlays/
 │   │   ├── testing/             # `testing` namespace (1 replica, `https://mica-test.localtest.me`)
 │   │   └── production/          # `production` namespace (2 replicas, `https://mica-prod.localtest.me`)
-│   └── infra/                   # MLflow (`--serve-artifacts`), ArgoCD Ingress, Prometheus, Grafana & Runner
+│   └── infra/                   # MLflow (`--serve-artifacts`), ArgoCD Ingress, Prometheus, Grafana + Webhook Relay & Runner
 ├── docker/
 │   └── Dockerfile               # Slim `python:3.11-slim` ONNX serving container (`requirements/serving.txt`)
 ├── requirements/
@@ -57,28 +57,27 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 │   └── pipeline.txt             # `-r serving.txt` + training, Pandera, MLflow, Evidently & pytest packages
 ├── src/
 │   ├── common/
-│   │   └── domain.py            # Shared Donegal Mica feature bounds, golden scenarios & risk tiers
+│   │   └── domain.py            # Shared I.S. 465 feature bounds, golden scenarios, risk tiers & `detect_major_minor()`
 │   ├── data/
-│   │   ├── generate.py          # Stage 1A: Synthetic Donegal Mica dataset generator with defect injection
+│   │   ├── generate.py          # Stage 1A: Donegal housing generator + headless DNS `/logs/recent` drift harvester
 │   │   └── clean.py             # Stage 1B: Deduplication, median imputation, leakage drop & Pandera validation
 │   ├── training/
-│   │   ├── train.py             # Stage 2: 80/20 split, RandomForest, 5-fold CV, MLflow `@testing`, ONNX export
-│   │   ├── reporting.py         # MLflow diagnostic Matplotlib charts, run summary card & governance docs
-│   │   └── validate_gate.py     # Stage 3C: 5-check `testing` namespace gate & MLflow `@production` promoter
+│   │   ├── train.py             # Stage 2: 80/20 split, RandomForest, 5-fold CV, MLflow `@candidate`, ONNX export
+│   │   ├── reporting.py         # MLflow diagnostic Matplotlib charts, concise run cards & governance metadata
+│   │   ├── sync_mlflow.py       # Single-run MLflow provenance hydrator from Last Known Good Container
+│   │   └── validate_gate.py     # Stages 3C/3D: 5-check `testing` gate (`@testing`) & headless per-pod `@production` promoter
 │   ├── inference/
 │   │   ├── app.py               # WSGI Application Factory (`src.inference.app:app`)
-│   │   ├── api.py               # Pure JSON REST Inference & Health API (`/predict`, `/health`, `/health/deep`)
+│   │   ├── api.py               # Pure JSON REST API (`/predict`, `/health`, `/health/deep`, `/logs/recent`)
 │   │   ├── ui.py                # Predictor Web UI Blueprint (`GET /`)
 │   │   └── templates/index.html # Predictor Web UI template
 │   └── monitoring/
-│       ├── metrics.py           # Prometheus telemetry counters/gauges, NumPy KS drift math & `GET /metrics`
-│       ├── simulator.py         # Drift Simulator & Retraining Control Center Blueprint (`/monitor`, `/api/monitor/*`)
-│       ├── retrain_ops.py       # MLflow/GitHub REST clients, HTML drift report renderer & `RetrainCoordinator`
-│       ├── drift_cli.py         # Stage 4 CLI: Evidently `DataDriftPreset` batch drift monitor
-│       └── templates/monitor.html # Drift & Retrain Simulator UI template
+│       ├── metrics.py           # Prometheus counters/histograms, pure-NumPy KS drift gauges & `GET /metrics`
+│       ├── provenance.py        # Lightweight `1.0s` cached stdlib `urllib` MLflow & ONNX SHA-256 tracker
+│       └── drift_cli.py         # Stage 4 CLI: Standalone Evidently `DataDriftPreset` HTML report (`make drift-check`)
 ├── tests/
 │   └── test_pipeline.py         # 4 env-driven MLOps stage tests isolated in `tmp_path`
-└── kind-config.yaml             # 3-Node KinD cluster config mapping ports 80 & 443 on control-plane
+└── kind-config.yaml             # 3-Node KinD cluster config mapping ports 80 & 443 + `.mlflow-data` hostPath
 ```
 
 ---
@@ -86,33 +85,33 @@ The platform implements all **6 core MLOps stages** — **Data Acquisition & Pre
 ## 3. Quickstart (`Makefile`)
 
 ```bash
-# 1. Initialize .env and synchronize manifests / GitHub secrets
+# 1. Initialize .env and synchronize manifests, GitHub secrets & branch rulesets
 make env-init
 make configure
 make github-secrets
+make github-rules
 
-# 2. Run local MLOps pipeline + 4-test pytest suite
+# 2. Run local MLOps pipeline + 4-test pytest suite + offline Evidently HTML report
 make all
 
 # 3. Provision 3-node KinD cluster, HTTPS (:443) TLS, MLflow, ArgoCD, Testing Gate & Production
 make kind-up
 
-# 4. Inspect live 5-section cluster, HTTPS canary health, ArgoCD credentials & Docker Hub tags
+# 4. Inspect live 5-section cluster, HTTPS canary health, ArgoCD credentials & Docker Hub OCI tags
 make k8s-status
-
-# 5. Build & push semantic version tags (v1.2.N-gSHA, v1.2.N, latest) to Docker Hub
-make docker-build-push
 make dockerhub-status
+
+# 5. Trigger 300 coastal-surge predictions across both production replicas to watch Grafana Auto-Heal
+make simulate-drift
 ```
 
 ### Live HTTPS (`:443`) Endpoints
 
-| Service                                     | Namespace       | URL                                        |
-| :------------------------------------------ | :-------------- | :----------------------------------------- |
-| **Donegal Mica Testing Gate**         | `testing`     | `https://mica-test.localtest.me`         |
-| **Donegal Mica Production App**       | `production`  | `https://mica-prod.localtest.me`         |
-| **Drift & Retraining Control Center** | `production`  | `https://mica-prod.localtest.me/monitor` |
-| **ArgoCD GitOps UI**                  | `argocd`      | `https://argocd.localtest.me`            |
-| **MLflow Tracking & Registry**        | `mlops-infra` | `https://mlflow.localtest.me`            |
-| **Grafana MLOps Dashboard**           | `mlops-infra` | `https://grafana.localtest.me`           |
-| **Prometheus Metrics & Alerts**       | `mlops-infra` | `https://prometheus.localtest.me`        |
+| Service | Namespace | URL |
+| :--- | :--- | :--- |
+| **Donegal Mica Testing Gate (`@testing`)** | `testing` | `https://mica-test.localtest.me` |
+| **Donegal Mica Production App (`@production`)** | `production` | `https://mica-prod.localtest.me` |
+| **Grafana MLOps Command Center & Alerting** | `mlops-infra` | `https://grafana.localtest.me` |
+| **MLflow Tracking & Model Registry** | `mlops-infra` | `https://mlflow.localtest.me` |
+| **ArgoCD GitOps UI (`15s` Reconciliation)** | `argocd` | `https://argocd.localtest.me` |
+| **Prometheus Metrics & Pod Service Discovery** | `mlops-infra` | `https://prometheus.localtest.me` |
