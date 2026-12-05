@@ -229,7 +229,9 @@ install_ingress_and_argocd() {
     kubectl apply -n argocd --server-side --force-conflicts \
       -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null
     # Edge TLS terminates at NGINX Ingress (:443), so ArgoCD runs HTTP internally to avoid redirect loops.
+    # Reconcile `origin/gitops` every 15s (instead of ArgoCD's 180s default) so local KinD syncs without webhooks.
     kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
+    kubectl patch configmap argocd-cm -n argocd --type merge -p '{"data":{"timeout.reconciliation":"15s"}}' >/dev/null
     wait_rollout "argocd" "argocd-server" "180s"
     configure_argocd_repo_secret
     kubectl apply -f k8s/infra/argocd-ingress.yaml
@@ -273,8 +275,10 @@ bootstrap_and_promote() {
     prod_ver="${BASH_REMATCH[1]}"
   fi
 
-  if [[ -n "${last_good_prod}" ]] && (( prod_ver < floor )); then
-    echo "[kind_cluster] Skipping regressed tag '${last_good_prod}' on '${GITOPS_BRANCH}' (patch ${prod_ver} < published floor ${floor}); building monotonic v${MAJOR_MINOR}.$((floor + 1))..."
+  # Only reject `last_good_prod` if it reset all the way back to `v1.2.1` while higher versions exist
+  # (allow normal `prod=N, test=N+1` while Stage 3 is testing a candidate).
+  if [[ -n "${last_good_prod}" ]] && (( prod_ver <= 1 && floor > 1 )); then
+    echo "[kind_cluster] Skipping regressed v1 tag '${last_good_prod}' on '${GITOPS_BRANCH}' (published floor=${floor}); building monotonic v${MAJOR_MINOR}.$((floor + 1))..."
     last_good_prod=""
   fi
 
@@ -375,17 +379,23 @@ delete_cluster() {
   fi
 }
 
-# Wipes `.mlflow-data` history and re-hydrates only the active `@production` container run.
+# Wipes `.mlflow-data` history cleanly (scaling MLflow to 0 first so SQLite closes) and re-hydrates `@production`.
 reset_mlflow_history() {
   echo "[kind_cluster:mlflow] Resetting local MLflow storage (.mlflow-data)..."
-  rm -rf .mlflow-data
-  mkdir -p .mlflow-data
   if is_k8s_cluster_reachable && kubectl get deployment mlflow-tracking -n mlops-infra >/dev/null 2>&1; then
+    kubectl scale deployment/mlflow-tracking -n mlops-infra --replicas=0 >/dev/null
+    kubectl wait --for=delete pod -l app=mlflow-tracking -n mlops-infra --timeout=30s >/dev/null 2>&1 || \
+      kubectl delete pod -l app=mlflow-tracking -n mlops-infra --force --grace-period=0 >/dev/null 2>&1 || true
+    rm -rf .mlflow-data
+    mkdir -p .mlflow-data
     docker exec "${CLUSTER_NAME}-control-plane" sh -c "rm -rf /var/local-mlflow/*" >/dev/null 2>&1 || true
-    kubectl rollout restart deployment/mlflow-tracking -n mlops-infra
+    kubectl scale deployment/mlflow-tracking -n mlops-infra --replicas=1 >/dev/null
     wait_rollout "mlops-infra" "mlflow-tracking" "120s"
     wait_https_health "${MLFLOW_HOST}" "/health"
     align_mlflow_to_deployed_version
+  else
+    rm -rf .mlflow-data
+    mkdir -p .mlflow-data
   fi
 }
 

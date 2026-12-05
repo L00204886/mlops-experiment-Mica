@@ -15,6 +15,8 @@ metadata:
     app: mlflow-tracking
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: mlflow-tracking
@@ -23,8 +25,13 @@ spec:
       labels:
         app: mlflow-tracking
     spec:
+      terminationGracePeriodSeconds: 5
       nodeSelector:
         ingress-ready: "true"
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: mlflow
           image: ghcr.io/mlflow/mlflow:v2.14.1

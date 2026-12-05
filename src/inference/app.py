@@ -75,7 +75,7 @@ def create_app(
 
     app.register_blueprint(create_ui_blueprint())
     app.register_blueprint(api_bp)
-    app.register_blueprint(create_metrics_blueprint(refresh_drift_fn))
+    app.register_blueprint(create_metrics_blueprint(refresh_drift_fn, provenance_fn))
     app.register_blueprint(sim_bp)
 
     return app

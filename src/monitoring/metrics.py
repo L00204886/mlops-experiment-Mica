@@ -319,13 +319,18 @@ def evaluate_live_drift_gauges(
 # ==============================================================================
 # 3. Prometheus Scrape Blueprint (`GET /metrics`)
 # ==============================================================================
-def create_metrics_blueprint(refresh_drift_fn: Callable[[], Any]) -> Blueprint:
+def create_metrics_blueprint(
+    refresh_drift_fn: Callable[[], Any],
+    provenance_fn: Callable[[], Any] | None = None,
+) -> Blueprint:
     """Create Flask Blueprint serving `GET /metrics` for Prometheus scraping."""
     bp = Blueprint("monitoring_metrics", __name__)
 
     @bp.get("/metrics")
     def metrics() -> Response:
         refresh_drift_fn()
+        if provenance_fn is not None:
+            provenance_fn()
         return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
     return bp

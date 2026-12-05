@@ -253,7 +253,7 @@ run_docker_build_push() {
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
     echo "[pipeline:docker] Logging in to Docker Hub as ${DOCKERHUB_USER_LOWER}..."
     echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USER_LOWER}" --password-stdin
-    if docker buildx version >/dev/null 2>&1; then
+    if docker buildx inspect 2>/dev/null | grep -qE "Driver:[[:space:]]*docker-container"; then
       echo "[pipeline:docker] Building & pushing multi-arch (${platforms}) tags ${IMAGE_NAME}:{${IMAGE_TAG},${semver_tag},latest}..."
       docker buildx build \
         --platform "${platforms}" \
@@ -264,12 +264,14 @@ run_docker_build_push() {
         -t "${IMAGE_NAME}:latest" \
         .
     else
-      docker build \
-        -f docker/Dockerfile \
-        -t "${IMAGE_NAME}:${IMAGE_TAG}" \
-        -t "${IMAGE_NAME}:${semver_tag}" \
-        -t "${IMAGE_NAME}:latest" \
-        .
+      if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
+        docker build \
+          -f docker/Dockerfile \
+          -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+          -t "${IMAGE_NAME}:${semver_tag}" \
+          -t "${IMAGE_NAME}:latest" \
+          .
+      fi
       docker push "${IMAGE_NAME}:${IMAGE_TAG}"
       docker push "${IMAGE_NAME}:${semver_tag}"
       docker push "${IMAGE_NAME}:latest"

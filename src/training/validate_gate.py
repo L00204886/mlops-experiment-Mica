@@ -274,10 +274,7 @@ def promote_model_in_mlflow(
             model_version = str(max(int(v.version) for v in versions))
 
         if model_version:
-            try:
-                client.delete_registered_model_alias(model_name, "testing")
-            except Exception:
-                pass
+            client.set_registered_model_alias(model_name, "testing", str(model_version))
             client.set_registered_model_alias(model_name, "production", str(model_version))
     except Exception as exc:
         print(f"[validate_gate] Note: MLflow Registry alias promotion skipped ({exc})")
@@ -287,7 +284,7 @@ def promote_model_in_mlflow(
         "run_id": run_id,
         "registered_model_name": model_name,
         "promoted_model_version": model_version,
-        "promoted_aliases": ["production"],
+        "promoted_aliases": ["testing", "production"],
     }
 
 
@@ -310,6 +307,50 @@ def run_testing_validation(
         model_path=model_path,
     )
     print(f"[validate_gate] Running 5-Check Testing Validation against: {target_label}")
+
+    # In CI (or when explicitly requested), wait for ArgoCD (15s poll) to roll out the candidate
+    # `release_tag` pushed in Stage 3B before running checks or promoting `@production`.
+    wait_for_rollout = (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        or os.environ.get("WAIT_FOR_TESTING_ROLLOUT", "").lower() == "true"
+    )
+    expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
+    if not expected_release_tag and metadata_path.exists():
+        try:
+            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+            expected_release_tag = str(meta.get("release_tag") or "").strip()
+        except Exception:
+            expected_release_tag = ""
+
+    if wait_for_rollout and target_label.startswith("k8s-") and expected_release_tag:
+        deadline = time.monotonic() + 90.0
+        logged_wait = False
+        live_ver = "unknown"
+        while True:
+            try:
+                d_code, d_body = req_fn("GET", "/health/deep", None)
+                if d_code == 200 and isinstance(d_body, dict):
+                    live_ver = str(d_body.get("app_version") or "")
+                    if live_ver == expected_release_tag:
+                        if logged_wait:
+                            print(
+                                f"  [SYNC] ArgoCD rolled out candidate '{expected_release_tag}' in testing."
+                            )
+                        break
+            except Exception:
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"Testing rollout timeout: expected app_version='{expected_release_tag}', "
+                    f"still serving '{live_ver}' after 90s"
+                )
+            if not logged_wait:
+                print(
+                    f"  [WAIT] Waiting for ArgoCD to roll out '{expected_release_tag}' in testing "
+                    f"(currently '{live_ver}')..."
+                )
+                logged_wait = True
+            time.sleep(3.0)
 
     # -------------------------------------------------------------------------
     # Check 1: Liveness (/health) & Deep Canary Readiness (/health/deep)

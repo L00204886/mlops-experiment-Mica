@@ -1479,7 +1479,7 @@ data:
           },
           "targets": [
             {
-              "expr": "max by (environment, pod, node, release_tag, semver, mlflow_alias, onnx_sha256) (mica_build_info) or label_replace(max by (environment, pod, node, release_tag, semver, mlflow_alias) (up{job=\"donegal-mica-pods\"}), \"onnx_sha256\", \"baked-onnx\", \"\", \"\")",
+              "expr": "max by (environment, pod, node, release_tag, semver, mlflow_alias, onnx_sha256) (mica_build_info)",
               "format": "table",
               "instant": true,
               "refId": "A"

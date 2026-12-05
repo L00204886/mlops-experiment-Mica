@@ -108,6 +108,7 @@ def create_simulator_controller(
 
     ops = RetrainCoordinator(app, predict_score_fn, append_log_fn, refresh_drift)
     refresh_drift(update_html=False)
+    ops.get_model_provenance()
 
     @bp.get("/monitor")
     def monitor_dashboard() -> str:
