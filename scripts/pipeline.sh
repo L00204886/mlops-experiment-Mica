@@ -326,7 +326,7 @@ run_promote_production() {
   if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
     ca_env="${PWD}/certs/rootCA.pem"
   fi
-  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
+  EXPLICIT_IMAGE_TAG="${IMAGE_TAG}" SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
     --finalize-production \
     --metadata-path "${METADATA_OUT}"
 

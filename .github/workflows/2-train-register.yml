@@ -42,9 +42,9 @@ on:
           - "kind-cluster"
           - "ubuntu-latest"
 
-# Queue back-to-back training runs in order so candidate MLflow versions never collide.
+# Share one pipeline lock across WF2 & WF3 so a new training run waits until an active deployment finishes.
 concurrency:
-  group: stage2-ct-mlflow
+  group: mlops-release-pipeline
   cancel-in-progress: false
 
 jobs:
