@@ -45,17 +45,18 @@ metadata:
 data:
   prometheus.yml: |
     global:
-      scrape_interval: 5s
-      evaluation_interval: 5s
+      scrape_interval: 2s
+      evaluation_interval: 2s
 
     rule_files:
       - /etc/prometheus/alert_rules.yml
 
     scrape_configs:
-      # Scrapes every Ready `donegal-mica-api` pod individually across `production` and `testing`,
-      # tagging each metric with `environment="production"` or `environment="testing"` + `pod`.
+      # Scrapes every active `donegal-mica-api` pod across `production` and `testing` every 2s,
+      # dropping terminating pods immediately so Grafana reflects drift/version changes in ~2s.
       - job_name: "donegal-mica-pods"
         metrics_path: /metrics
+        honor_labels: true
         kubernetes_sd_configs:
           - role: pod
             namespaces:
@@ -66,9 +67,12 @@ data:
           - source_labels: [__meta_kubernetes_pod_label_app]
             action: keep
             regex: donegal-mica-api
-          - source_labels: [__meta_kubernetes_pod_ready]
+          - source_labels: [__meta_kubernetes_pod_phase]
             action: keep
-            regex: "true"
+            regex: Running
+          - source_labels: [__meta_kubernetes_pod_deletion_timestamp]
+            action: keep
+            regex: ^$
           - source_labels: [__meta_kubernetes_pod_ip]
             action: replace
             target_label: __address__
@@ -103,7 +107,7 @@ data:
   alert_rules.yml: |
     groups:
       - name: donegal_mica_mlops_alerts
-        interval: 5s
+        interval: 2s
         rules:
           - alert: MicaDataDriftDetected
             expr: max(mica_drift_share{environment="production"}) >= 0.30
@@ -262,6 +266,8 @@ data:
         url: http://prometheus.mlops-infra.svc.cluster.local:9090
         isDefault: true
         editable: true
+        jsonData:
+          timeInterval: "2s"
 
   dashboards.yml: |
     apiVersion: 1
@@ -1146,7 +1152,7 @@ data:
           },
           "targets": [
             {
-              "expr": "max by (release_tag) (up{job=\"donegal-mica-pods\", environment=\"$environment\"})",
+              "expr": "max by (release_tag) (mica_build_info{environment=\"$environment\"} and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "instant": true,
               "legendFormat": "{{release_tag}}",
               "refId": "A"
@@ -1191,7 +1197,7 @@ data:
             "colorMode": "value",
             "graphMode": "none",
             "justifyMode": "center",
-            "orientation": "auto",
+            "orientation": "horizontal",
             "reduceOptions": {
               "calcs": [
                 "lastNotNull"
@@ -1203,13 +1209,19 @@ data:
           },
           "targets": [
             {
-              "expr": "max(mica_mlflow_production_version{environment=\"$environment\"}) or vector(1)",
+              "expr": "max(mica_mlflow_production_version and on(pod) (up{job=\"donegal-mica-pods\"} == 1)) or vector(1)",
               "instant": true,
-              "legendFormat": "donegal-mica-api @production (v1.2.N)",
+              "legendFormat": "@production (v1.2.N)",
               "refId": "A"
+            },
+            {
+              "expr": "max(mica_mlflow_testing_version and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
+              "instant": true,
+              "legendFormat": "@testing (v1.2.N)",
+              "refId": "B"
             }
           ],
-          "title": "MLflow @production Version",
+          "title": "MLflow Registry Aliases (@production / @testing)",
           "type": "stat"
         },
         {
@@ -1279,13 +1291,13 @@ data:
           },
           "targets": [
             {
-              "expr": "min(mica_model_alignment_status{environment=\"$environment\"}) or vector(1)",
+              "expr": "min(mica_model_alignment_status{environment=\"$environment\"} and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "instant": true,
               "legendFormat": "Alignment",
               "refId": "A"
             }
           ],
-          "title": "ONNX & Registry Alignment",
+          "title": "ONNX & Registry Alignment ($environment)",
           "type": "stat"
         },
         {
@@ -1479,19 +1491,19 @@ data:
           },
           "targets": [
             {
-              "expr": "max by (environment, pod, node, release_tag, semver, mlflow_alias, onnx_sha256) (mica_build_info)",
+              "expr": "max by (environment, pod, node, release_tag, semver, mlflow_alias, registry_semver, onnx_sha256) (mica_build_info and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "format": "table",
               "instant": true,
               "refId": "A"
             },
             {
-              "expr": "max by (pod) (mica_model_alignment_status)",
+              "expr": "max by (pod) (mica_model_alignment_status and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "format": "table",
               "instant": true,
               "refId": "B"
             },
             {
-              "expr": "sum by (pod) (mica_predictions_total)",
+              "expr": "sum by (pod) (mica_predictions_total and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "format": "table",
               "instant": true,
               "refId": "C"
@@ -1523,9 +1535,10 @@ data:
                   "release_tag": 3,
                   "semver": 4,
                   "mlflow_alias": 5,
-                  "onnx_sha256": 6,
-                  "Value #B": 7,
-                  "Value #C": 8
+                  "registry_semver": 6,
+                  "onnx_sha256": 7,
+                  "Value #B": 8,
+                  "Value #C": 9
                 },
                 "renameByName": {
                   "Value #B": "Alignment",
@@ -1535,8 +1548,9 @@ data:
                   "node": "Worker Node",
                   "onnx_sha256": "ONNX SHA-256",
                   "pod": "Pod Replica",
+                  "registry_semver": "MLflow Target",
                   "release_tag": "Container Tag",
-                  "semver": "SemVer"
+                  "semver": "Pod SemVer"
                 }
               }
             }
@@ -2003,7 +2017,7 @@ data:
           "type": "stat"
         }
       ],
-      "refresh": "5s",
+      "refresh": "2s",
       "schemaVersion": 39,
       "tags": [
         "mlops",
@@ -2082,6 +2096,8 @@ spec:
               value: "Viewer"
             - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
               value: "/var/lib/grafana/dashboards/donegal-mica-mlops.json"
+            - name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL
+              value: "1s"
             - name: GF_SECURITY_ALLOW_EMBEDDING
               value: "true"
           ports:

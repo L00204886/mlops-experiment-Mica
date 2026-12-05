@@ -435,7 +435,12 @@ def train_and_export(
             ):
                 client.set_tag(run_id, k, v)
 
-            for k, v in (("semver", semver_display), ("release", release_tag), ("image", container_image)):
+            for k, v in (
+                ("semver", semver_display),
+                ("release", release_tag),
+                ("image", container_image),
+                ("onnx_sha256", onnx_sha256),
+            ):
                 client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
                 client.set_model_version_tag(REGISTERED_MODEL_NAME, str(registered_version), k, v)
 

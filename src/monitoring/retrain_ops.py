@@ -34,6 +34,7 @@ from src.common.domain import (
 from src.monitoring.metrics import (
     DEFAULT_DRIFT_WINDOW_SIZE,
     MLFLOW_PRODUCTION_VERSION_GAUGE,
+    MLFLOW_TESTING_VERSION_GAUGE,
     MODEL_ALIGNMENT_GAUGE,
     RETRAIN_TRIGGERS_TOTAL,
     compute_onnx_sha256,
@@ -339,7 +340,7 @@ class RetrainCoordinator:
 
     def fetch_mlflow_registry_state(self, force: bool = False) -> dict[str, Any]:
         now = time.monotonic()
-        if not force and self._mlflow_cache_val is not None and (now - self._mlflow_cache_ts) < 10.0:
+        if not force and self._mlflow_cache_val is not None and (now - self._mlflow_cache_ts) < 1.0:
             return self._mlflow_cache_val
 
         app = self.app
@@ -389,8 +390,11 @@ class RetrainCoordinator:
 
         patch_match = re.search(r"(\d+)$", prod_semver)
         gauge_ver = float(patch_match.group(1)) if patch_match else float(prod_v)
+        cand_match = re.search(r"(\d+)$", cand_semver)
+        cand_gauge_ver = float(cand_match.group(1)) if cand_match else float(cand_v)
         try:
             MLFLOW_PRODUCTION_VERSION_GAUGE.set(gauge_ver)
+            MLFLOW_TESTING_VERSION_GAUGE.set(cand_gauge_ver)
         except Exception:
             pass
 
@@ -407,8 +411,8 @@ class RetrainCoordinator:
             "r2": prod_tags.get("r2") or rm_tags.get("r2", "0.9454"),
             "rmse": prod_tags.get("rmse") or rm_tags.get("rmse", "0.4894"),
             "cv_r2": prod_tags.get("cv_5fold_r2_mean") or rm_tags.get("cv_5fold_r2_mean", "0.9697"),
-            "onnx_sha256": prod_tags.get("onnx_sha256") or rm_tags.get("onnx_sha256", ""),
-            "candidate_onnx_sha256": cand_tags.get("onnx_sha256") or "",
+            "onnx_sha256": prod_tags.get("onnx_sha256", ""),
+            "candidate_onnx_sha256": cand_tags.get("onnx_sha256", ""),
             "container_image": prod_tags.get("image") or rm_tags.get("image", ""),
             "release_tag": prod_tags.get("release") or rm_tags.get("release", ""),
             "testing_validation": "PASSED",
@@ -456,22 +460,23 @@ class RetrainCoordinator:
         image_repo = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
         container_image = str(baked_meta.get("container_image") or f"{image_repo}:{release_tag}")
 
-        # `testing` is aligned if its baked SemVer/SHA matches either `@testing` (active candidate) or `@production` (post-promotion).
+        # Strict 1:1 alias alignment: `testing` compares against `@testing` and `production` against `@production`,
+        # checking both SemVer and (when recorded on that MLflow version) exact ONNX SHA-256 parity.
+        target_reg_sha = str(
+            mf.get("candidate_onnx_sha256") if env_name == "testing" else mf.get("onnx_sha256")
+        ).strip()
         if not mf.get("connected", False):
             versions_match = True
-        elif env_name == "testing":
-            versions_match = (baked_ver in {cand_reg_ver, prod_reg_ver}) or (
-                bool(live_sha) and live_sha in {mf.get("candidate_onnx_sha256"), mf.get("onnx_sha256")}
-            )
         else:
-            versions_match = (baked_ver == prod_reg_ver) or (
-                bool(live_sha) and live_sha == mf.get("onnx_sha256")
-            )
+            semver_matches = baked_ver == registry_ver
+            reg_sha_matches = (not target_reg_sha) or (bool(live_sha) and live_sha == target_reg_sha)
+            versions_match = bool(semver_matches and reg_sha_matches)
 
         is_aligned = bool(sha_verified and versions_match)
         MODEL_ALIGNMENT_GAUGE.set(1.0 if is_aligned else 0.0)
         set_build_info_gauge(
             semver=baked_ver,
+            registry_semver=registry_ver,
             release_tag=release_tag,
             mlflow_alias=target_alias,
             onnx_sha256=live_sha,
@@ -657,8 +662,9 @@ class RetrainCoordinator:
 
         if base and run_id and not run_id.startswith("localrun"):
             http_json(
-                f"{base}/api/2.0/mlflow/registered-models/alias?name={urlparse.quote(REGISTERED_MODEL_NAME)}&alias=testing",
-                method="DELETE",
+                f"{base}/api/2.0/mlflow/registered-models/alias",
+                method="POST",
+                payload={"name": REGISTERED_MODEL_NAME, "alias": "testing", "version": ver},
                 timeout=2.0,
             )
             http_json(

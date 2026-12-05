@@ -85,6 +85,10 @@ MLFLOW_PRODUCTION_VERSION_GAUGE = Gauge(
     "mica_mlflow_production_version",
     "Currently promoted @production model version in MLflow Model Registry",
 )
+MLFLOW_TESTING_VERSION_GAUGE = Gauge(
+    "mica_mlflow_testing_version",
+    "Currently staged @testing candidate model version in MLflow Model Registry",
+)
 MODEL_ALIGNMENT_GAUGE = Gauge(
     "mica_model_alignment_status",
     "1 if pod baked model provenance matches MLflow registry and K8s release tag, else 0",
@@ -104,7 +108,7 @@ CANARY_LATENCY_GAUGE = Gauge(
 BUILD_INFO_GAUGE = Gauge(
     "mica_build_info",
     "Baked ONNX model and container release provenance metadata",
-    ["semver", "release_tag", "mlflow_alias", "onnx_sha256"],
+    ["semver", "registry_semver", "release_tag", "mlflow_alias", "onnx_sha256"],
 )
 FEATURE_GAUGES: dict[str, Gauge] = {
     col: Gauge(f"mica_feature_{col}", f"Most recent input value for feature {col}")
@@ -137,11 +141,14 @@ def set_build_info_gauge(
     release_tag: str,
     mlflow_alias: str,
     onnx_sha256: str,
+    registry_semver: str = "",
 ) -> None:
     """Publish single active `mica_build_info` label set (clearing stale label combinations)."""
+    eff_semver = semver or "v1.2.1"
     BUILD_INFO_GAUGE.clear()
     BUILD_INFO_GAUGE.labels(
-        semver=semver or "v1.2.1",
+        semver=eff_semver,
+        registry_semver=registry_semver or eff_semver,
         release_tag=release_tag or "local",
         mlflow_alias=mlflow_alias or "production",
         onnx_sha256=(onnx_sha256[:12] if onnx_sha256 else "unknown"),

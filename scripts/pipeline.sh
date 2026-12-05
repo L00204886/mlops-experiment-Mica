@@ -257,6 +257,8 @@ run_docker_build_push() {
       echo "[pipeline:docker] Building & pushing multi-arch (${platforms}) tags ${IMAGE_NAME}:{${IMAGE_TAG},${semver_tag},latest}..."
       docker buildx build \
         --platform "${platforms}" \
+        --cache-from "type=registry,ref=${IMAGE_NAME}:buildcache" \
+        --cache-to "type=registry,ref=${IMAGE_NAME}:buildcache,mode=max" \
         --push \
         -f docker/Dockerfile \
         -t "${IMAGE_NAME}:${IMAGE_TAG}" \
