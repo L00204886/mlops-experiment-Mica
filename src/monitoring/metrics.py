@@ -89,6 +89,23 @@ MODEL_ALIGNMENT_GAUGE = Gauge(
     "mica_model_alignment_status",
     "1 if pod baked model provenance matches MLflow registry and K8s release tag, else 0",
 )
+DRIFT_WINDOW_SAMPLES_GAUGE = Gauge(
+    "mica_drift_window_samples",
+    "Active rolling prediction count inside the 30-day drift window (0 to window_size)",
+)
+DRIFT_SAMPLE_GATE_READY_GAUGE = Gauge(
+    "mica_drift_sample_gate_ready",
+    "1 if logged predictions >= min_samples required to evaluate statistical drift, else 0",
+)
+CANARY_LATENCY_GAUGE = Gauge(
+    "mica_canary_latency_seconds",
+    "Execution latency of the /health/deep ONNX canary readiness check in seconds",
+)
+BUILD_INFO_GAUGE = Gauge(
+    "mica_build_info",
+    "Baked ONNX model and container release provenance metadata",
+    ["semver", "release_tag", "mlflow_alias", "onnx_sha256"],
+)
 FEATURE_GAUGES: dict[str, Gauge] = {
     col: Gauge(f"mica_feature_{col}", f"Most recent input value for feature {col}")
     for col in FEATURE_ORDER
@@ -98,6 +115,37 @@ FEATURE_DRIFT_GAUGE = Gauge(
     "Two-sample Kolmogorov-Smirnov drift statistic D (0.0 to 1.0) per feature",
     ["feature"],
 )
+FEATURE_REF_MEAN_GAUGE = Gauge(
+    "mica_feature_reference_mean",
+    "Reference training baseline mean per Donegal Mica input feature",
+    ["feature"],
+)
+FEATURE_CUR_MEAN_GAUGE = Gauge(
+    "mica_feature_current_mean",
+    "Current rolling window mean per Donegal Mica input feature",
+    ["feature"],
+)
+FEATURE_KS_PVALUE_GAUGE = Gauge(
+    "mica_feature_ks_pvalue",
+    "Two-sample Kolmogorov-Smirnov p-value (0.0 to 1.0) per feature",
+    ["feature"],
+)
+
+
+def set_build_info_gauge(
+    semver: str,
+    release_tag: str,
+    mlflow_alias: str,
+    onnx_sha256: str,
+) -> None:
+    """Publish single active `mica_build_info` label set (clearing stale label combinations)."""
+    BUILD_INFO_GAUGE.clear()
+    BUILD_INFO_GAUGE.labels(
+        semver=semver or "v1.2.1",
+        release_tag=release_tag or "local",
+        mlflow_alias=mlflow_alias or "production",
+        onnx_sha256=(onnx_sha256[:12] if onnx_sha256 else "unknown"),
+    ).set(1.0)
 
 # Pre-initialize labeled counters to 0.0 at pod startup so fresh pods emit explicit `0`
 # series instead of `null` (preventing Grafana from falling back to terminated pod history).
@@ -213,10 +261,15 @@ def evaluate_live_drift_gauges(
 
         if is_drifted:
             drifted_count += 1
+        ref_mean = round(float(np.mean(r_arr)), 3) if len(r_arr) > 0 else 0.0
+        cur_mean = round(float(np.mean(c_arr)), 3) if len(c_arr) > 0 else 0.0
         FEATURE_DRIFT_GAUGE.labels(feature=col).set(d_stat)
+        FEATURE_REF_MEAN_GAUGE.labels(feature=col).set(ref_mean)
+        FEATURE_CUR_MEAN_GAUGE.labels(feature=col).set(cur_mean)
+        FEATURE_KS_PVALUE_GAUGE.labels(feature=col).set(p_val)
         feature_details[col] = {
-            "ref_mean": round(float(np.mean(r_arr)), 3) if len(r_arr) > 0 else 0.0,
-            "cur_mean": round(float(np.mean(c_arr)), 3) if len(c_arr) > 0 else 0.0,
+            "ref_mean": ref_mean,
+            "cur_mean": cur_mean,
             "ks_statistic": d_stat,
             "p_value": p_val,
             "drifted": is_drifted,
@@ -230,6 +283,8 @@ def evaluate_live_drift_gauges(
 
     tier_counts = {"HIGH": 0, "MODERATE": 0, "LOW": 0}
     recent_rows = cur_rows[-eff_window:]
+    DRIFT_WINDOW_SAMPLES_GAUGE.set(float(len(recent_rows)))
+    DRIFT_SAMPLE_GATE_READY_GAUGE.set(1.0 if has_sufficient_logs else 0.0)
     for r in recent_rows:
         t = r.get("risk_tier", "")
         if t in tier_counts:

@@ -176,7 +176,17 @@ def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> N
     # Prometheus scrape endpoint
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
-    assert b"mica_predictions_total" in metrics_res.data
+    for expected_metric in (
+        b"mica_predictions_total",
+        b"mica_drift_window_samples",
+        b"mica_drift_sample_gate_ready",
+        b"mica_feature_reference_mean",
+        b"mica_feature_current_mean",
+        b"mica_feature_ks_pvalue",
+        b"mica_canary_latency_seconds",
+        b"mica_build_info",
+    ):
+        assert expected_metric in metrics_res.data
 
 
 def test_drift_detection(pipeline_artifacts: dict[str, Any]) -> None:
