@@ -317,35 +317,13 @@ def promote_model_in_mlflow(
 
     if run_id:
         with mlflow.start_run(run_id=run_id):
-            mlflow.log_metrics(
-                {
-                    "testing_env_checks_passed": 1.0,
-                    "testing_canary_score": float(validation_report["canary"]["canary_score"]),
-                    "testing_canary_latency_ms": float(
-                        validation_report["canary"]["canary_latency_ms"]
-                    ),
-                    "testing_high_risk_score": float(
-                        validation_report["scenario_scores"]["2004 Buncrana High-Risk"]
-                    ),
-                    "testing_moderate_risk_score": float(
-                        validation_report["scenario_scores"]["2012 Letterkenny Moderate-Risk"]
-                    ),
-                    "testing_low_risk_score": float(
-                        validation_report["scenario_scores"]["1978 Donegal Town Safe Baseline"]
-                    ),
-                }
+            mlflow.log_metric(
+                "testing_canary_score",
+                float(validation_report["canary"]["canary_score"]),
             )
-            mlflow.set_tags(
-                {
-                    "testing_namespace_validation": "PASSED",
-                    "testing_validation_target": validation_report["target_environment"],
-                    "testing_validated_at_utc": validation_report["timestamp_utc"],
-                    "production_promotion_status": (
-                        "AWAITING_PRODUCTION_ROLLOUT"
-                        if defer_production_alias
-                        else "PROMOTED_TO_PRODUCTION"
-                    ),
-                }
+            mlflow.set_tag(
+                "promotion_status",
+                "TESTING_VALIDATED" if defer_production_alias else "PROMOTED_TO_PRODUCTION",
             )
             if report_path.exists():
                 mlflow.log_artifact(str(report_path), artifact_path="validation")
@@ -470,7 +448,7 @@ def finalize_production_rollout(
             tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
             configure_mlflow_tls(tracking_uri)
             MlflowClient(tracking_uri=tracking_uri).set_tag(
-                run_id, "production_promotion_status", "PROMOTED_TO_PRODUCTION"
+                run_id, "promotion_status", "PROMOTED_TO_PRODUCTION"
             )
         except Exception:
             pass

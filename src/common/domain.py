@@ -12,8 +12,49 @@ Pipeline Role:
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
+import re
+import subprocess
 from typing import Any
+
+
+def detect_major_minor(hint: str = "") -> str:
+    """Auto-detect `X.Y` SemVer prefix from `hint`, `APP_VERSION`, metadata, Git tags, or `VERSION`."""
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates = [hint, os.environ.get("MAJOR_MINOR", ""), os.environ.get("APP_VERSION", "")]
+    meta_file = repo_root / "artifacts" / "model_metadata.json"
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            candidates.extend([str(meta.get("semver") or ""), str(meta.get("release_tag") or "")])
+        except Exception:
+            pass
+    for item in candidates:
+        m = re.match(r"^v?(\d+\.\d+)", str(item).strip())
+        if m:
+            return m.group(1)
+    if (repo_root / ".git").exists():
+        try:
+            tags = subprocess.check_output(
+                ["git", "-C", str(repo_root), "tag", "--list", "v[0-9]*.[0-9]*", "--sort=-v:refname"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=1.5,
+            ).splitlines()
+            if tags:
+                m = re.match(r"^v?(\d+\.\d+)", tags[0].strip())
+                if m:
+                    return m.group(1)
+        except Exception:
+            pass
+    ver_file = repo_root / "VERSION"
+    if ver_file.exists():
+        m = re.match(r"^v?(\d+\.\d+)", ver_file.read_text(encoding="utf-8").strip())
+        if m:
+            return m.group(1)
+    return "1.0"
 
 
 # ==============================================================================

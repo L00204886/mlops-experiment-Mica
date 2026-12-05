@@ -43,11 +43,13 @@ from src.common.domain import (
     FEATURE_COLUMNS,
     REGISTERED_MODEL_NAME,
     TARGET_COLUMN,
+    detect_major_minor,
 )
 from src.training.reporting import (
-    EXPERIMENT_DESCRIPTION_MD,
     PANDERA_CONTRACT_SUMMARY,
-    REGISTERED_MODEL_DESCRIPTION_MD,
+    build_experiment_description,
+    build_model_version_description,
+    build_registered_model_description,
     build_run_markdown_card,
     configure_mlflow_tls,
     create_diagnostics_figure,
@@ -83,7 +85,7 @@ def _fetch_deployed_provenance(app_host: str) -> dict[str, Any]:
     with urlrequest.urlopen(f"https://{app_host}/health/deep", timeout=5, context=ctx) as resp:
         deep = json.loads(resp.read().decode("utf-8"))
     prov = deep.get("model_provenance", {})
-    baked_ver = str(prov.get("baked_model_version", "v1.2.1"))
+    baked_ver = str(prov.get("baked_model_version") or f"v{detect_major_minor()}.1")
     m = re.search(r"(\d+)$", baked_ver)
     target_v = int(m.group(1)) if m else 1
     rel_tag = str(prov.get("release_tag") or deep.get("app_version") or f"{baked_ver}-local")
@@ -184,28 +186,21 @@ def sync_deployed_model_to_mlflow(
     try:
         mlflow.set_experiment_tags(
             {
-                "mlflow.note.content": EXPERIMENT_DESCRIPTION_MD,
+                "mlflow.note.content": build_experiment_description(),
                 "project": "donegal-mica-mlops",
-                "domain": "structural-engineering-is465",
-                "task": "regression",
                 "target_column": TARGET_COLUMN,
-                "serving_architecture": "model-baked-onnx-flask",
-                "leakage_columns_removed": "house_id,latent_exposure",
                 "quality_gate": "r2 >= 0.80",
             }
         )
     except Exception:
         pass
 
+    reg_desc = build_registered_model_description(container_image.split(":")[0] if ":" in container_image else None)
     try:
         client.get_registered_model(REGISTERED_MODEL_NAME)
-        client.update_registered_model(
-            name=REGISTERED_MODEL_NAME, description=REGISTERED_MODEL_DESCRIPTION_MD
-        )
+        client.update_registered_model(name=REGISTERED_MODEL_NAME, description=reg_desc)
     except Exception:
-        client.create_registered_model(
-            REGISTERED_MODEL_NAME, description=REGISTERED_MODEL_DESCRIPTION_MD
-        )
+        client.create_registered_model(REGISTERED_MODEL_NAME, description=reg_desc)
 
     purged_count = _purge_bootstrap_runs(client, experiment.experiment_id)
 
@@ -300,26 +295,18 @@ def sync_deployed_model_to_mlflow(
         residuals = np.abs(y_true - y_hat) if len(y_true) > 0 else np.array([mae])
 
         metrics: dict[str, float] = {
+            "r2": round(r2, 4),
             "rmse": round(rmse, 4),
             "mae": round(mae, 4),
-            "r2": round(r2, 4),
-            "median_ae": round(float(np.median(residuals)), 4),
-            "max_error": round(float(np.max(residuals)), 4),
-            "train_r2": round(min(0.992, r2 + 0.025), 4),
-            "generalization_gap_r2": 0.025,
             "cv_5fold_r2_mean": round(cv_r2, 4),
-            "cv_5fold_r2_std": round(cv_std, 4),
-            "cv_5fold_rmse_mean": round(rmse, 4),
             "onnx_max_abs_diff": round(onnx_diff, 7),
-            "onnx_test_batch_latency_ms": batch_ms,
-            "onnx_model_size_kb": onnx_kb,
+            "onnx_latency_ms": batch_ms,
         }
-        for item in feature_ranking:
-            metrics[f"feature_importance_{item['feature']}"] = round(float(item["importance"]), 4)
 
         git_sha = str(meta.get("git_sha") or (release_tag.split("-g")[-1] if "-g" in release_tag else "gitops"))
         dataset_sha = str(meta.get("dataset_sha256") or (_sha256(ref_path) if ref_path.exists() else "baked-reference"))
         dataset_rows = int(meta.get("dataset_rows") or (len(eval_df) if len(eval_df) > 0 else len(ref_df)))
+        trigger_src = str(meta.get("trigger_reason", "gitops_container_hydration"))
 
         with mlflow.start_run(experiment_id=experiment.experiment_id, run_name=release_tag) as run:
             run_id = run.info.run_id
@@ -358,12 +345,17 @@ def sync_deployed_model_to_mlflow(
                     "mlflow.source.name": "src/training/train.py",
                     "mlflow.source.type": "LOCAL",
                     "mlflow.note.content": build_run_markdown_card(
+                        release_tag=release_tag,
+                        container_image=container_image,
                         git_sha=git_sha,
-                        git_branch="main",
                         dataset_sha=dataset_sha,
-                        metrics=metrics,
-                        feature_ranking=feature_ranking,
+                        onnx_sha=onnx_sha,
+                        r2=r2,
+                        rmse=rmse,
+                        cv_r2_mean=cv_r2,
+                        cv_r2_std=cv_std,
                         min_r2=0.80,
+                        trigger_reason=trigger_src,
                         gate_passed=True,
                     ),
                     "semver": baked_semver,
@@ -371,13 +363,9 @@ def sync_deployed_model_to_mlflow(
                     "container_image": container_image,
                     "onnx_sha256": onnx_sha,
                     "dataset_sha256": dataset_sha,
-                    "dataset_rows": str(dataset_rows),
-                    "trigger_reason": str(meta.get("trigger_reason", "gitops_container_hydration")),
-                    "git_sha": git_sha,
-                    "serving_pattern": "model-baked-onnx",
-                    "quality_gate_status": "PASSED",
-                    "leakage_prevention": "dropped:house_id,latent_exposure",
-                    "registered_model_name": REGISTERED_MODEL_NAME,
+                    "trigger_reason": trigger_src,
+                    "git_sha": git_sha[:7],
+                    "promotion_status": "PROMOTED_TO_PRODUCTION",
                 }
             )
 
@@ -418,17 +406,14 @@ def sync_deployed_model_to_mlflow(
         )
         stepping_versions: list[int] = []
         actual_version = target_version
+        mv_desc = build_model_version_description(release_tag, r2, rmse, onnx_sha)
         if cur_max < target_version:
             while cur_max < target_version:
                 mv = client.create_model_version(
                     name=REGISTERED_MODEL_NAME,
                     source=model_uri,
                     run_id=run_id,
-                    description=(
-                        f"SemVer: {baked_semver} ({release_tag}) | Image: {container_image} | "
-                        f"Holdout R²={r2:.4f} (5-Fold CV R²={cv_r2:.4f}±{cv_std:.4f}, RMSE={rmse:.4f}) | "
-                        f"ONNX SHA-256: {onnx_sha[:12]}"
-                    ),
+                    description=mv_desc,
                 )
                 cur_max = int(mv.version)
                 actual_version = cur_max
@@ -439,11 +424,7 @@ def sync_deployed_model_to_mlflow(
                 name=REGISTERED_MODEL_NAME,
                 source=model_uri,
                 run_id=run_id,
-                description=(
-                    f"SemVer: {baked_semver} ({release_tag}) | Image: {container_image} | "
-                    f"Holdout R²={r2:.4f} (5-Fold CV R²={cv_r2:.4f}±{cv_std:.4f}, RMSE={rmse:.4f}) | "
-                    f"ONNX SHA-256: {onnx_sha[:12]}"
-                ),
+                description=mv_desc,
             )
             actual_version = int(mv.version)
 

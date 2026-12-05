@@ -12,6 +12,25 @@
 # ==============================================================================
 # 1. Environment Loading & Unified Semantic Versioning (`v1.2.<N>-g<sha7>`)
 # ==============================================================================
+# Auto-detects `X.Y` major.minor prefix from Git `v*.*` tags -> Kustomize overlay `newTag` -> `VERSION`.
+detect_major_minor() {
+  local raw=""
+  if command -v git >/dev/null 2>&1 && [[ -d .git ]]; then
+    raw=$(git tag --list 'v[0-9]*.[0-9]*' --sort=-v:refname 2>/dev/null | head -n 1 || true)
+  fi
+  if [[ -z "${raw}" ]] && [[ -f "k8s/overlays/production/kustomization.yaml" ]]; then
+    raw=$(awk '/newTag:/ {gsub(/"/, "", $2); if ($2 != "latest") print $2; exit}' "k8s/overlays/production/kustomization.yaml" 2>/dev/null || true)
+  fi
+  if [[ -z "${raw}" ]] && [[ -f "VERSION" ]]; then
+    raw=$(tr -d '[:space:]' < VERSION)
+  fi
+  if [[ "${raw}" =~ ^v?([0-9]+\.[0-9]+) ]]; then
+    echo "${BASH_REMATCH[1]}"
+  else
+    echo "1.0"
+  fi
+}
+
 # Reads the registered MLflow model version from `artifacts/model_metadata.json` when MLflow HTTP is offline.
 read_metadata_version() {
   local meta_file="${1:-artifacts/model_metadata.json}"
@@ -91,6 +110,18 @@ load_project_env() {
   export MLFLOW_EXPERIMENT_NAME="${MLFLOW_EXPERIMENT_NAME:-donegal-mica-risk-prediction}"
   export MLFLOW_MODEL_NAME="${MLFLOW_MODEL_NAME:-donegal-mica-api}"
 
+  export INFRA_NAMESPACE="${INFRA_NAMESPACE:-mlops-infra}"
+  export PROMETHEUS_SCRAPE_INTERVAL="${PROMETHEUS_SCRAPE_INTERVAL:-2s}"
+  export GRAFANA_REFRESH_INTERVAL="${GRAFANA_REFRESH_INTERVAL:-2s}"
+  export GRAFANA_ADMIN_USER="${GRAFANA_ADMIN_USER:-admin}"
+  export GRAFANA_ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD:-admin}"
+  export ALERT_EVAL_INTERVAL="${ALERT_EVAL_INTERVAL:-10s}"
+  export ALERT_FOR_DURATION="${ALERT_FOR_DURATION:-10s}"
+  export ALERT_REPEAT_INTERVAL="${ALERT_REPEAT_INTERVAL:-15m}"
+  export RELAY_COOLDOWN_SECONDS="${RELAY_COOLDOWN_SECONDS:-300}"
+  export GITHUB_STATUS_CACHE_SECONDS="${GITHUB_STATUS_CACHE_SECONDS:-5}"
+  export LATENCY_SLO_SECONDS="${LATENCY_SLO_SECONDS:-0.005}"
+
   export CLEAN_CSV="${CLEAN_CSV:-data/processed/clean_mica.csv}"
   export RAW_CSV="${RAW_CSV:-data/raw/mica_houses.csv}"
   export ONNX_OUT="${ONNX_OUT:-artifacts/model.onnx}"
@@ -106,8 +137,8 @@ load_project_env() {
     EXPLICIT_IMAGE_TAG="${IMAGE_TAG}"
   fi
 
-  # Build unified SemVer (`1.2.<MLFLOW_VER>`) and `v1.2.<N>-g<sha7>` image tag.
-  MAJOR_MINOR="${MAJOR_MINOR:-$(if [[ -f VERSION ]]; then cut -d. -f1-2 VERSION | tr -d '[:space:]'; else echo 1.2; fi)}"
+  # Auto-detect unified SemVer (`<X.Y>.<MLFLOW_VER>`) and `v<X.Y>.<N>-g<sha7>` image tag.
+  MAJOR_MINOR="${MAJOR_MINOR:-$(detect_major_minor)}"
   MODEL_VER="${MODEL_VER:-$(read_metadata_version "${METADATA_OUT}")}"
   MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${SEMVER:-${MAJOR_MINOR}.${MODEL_VER}}"

@@ -30,10 +30,10 @@ from src.common.domain import (
     FEATURE_BOUNDS,
     FEATURE_ORDER,
     classify_risk_tier,
+    detect_major_minor,
 )
 from src.monitoring.metrics import (
     CANARY_LATENCY_GAUGE,
-    MLFLOW_PRODUCTION_VERSION_GAUGE,
     MODEL_ALIGNMENT_GAUGE,
     PREDICTION_LATENCY_SECONDS,
     PREDICTIONS_TOTAL,
@@ -72,7 +72,14 @@ class InferenceEngine:
     def get_serving_metadata(self, app: Flask) -> dict[str, str]:
         """Return fast in-memory container and ONNX model provenance without external HTTP calls."""
         env_name = str(app.config.get("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production")))
-        mm = str(app.config.get("MAJOR_MINOR", "1.2"))
+        mm = detect_major_minor(
+            str(
+                self._baked_meta.get("semver")
+                or app.config.get("APP_VERSION")
+                or os.environ.get("APP_VERSION")
+                or ""
+            )
+        )
         raw_ver = (
             self._baked_meta.get("registered_model_version")
             or self._baked_meta.get("model_version")
@@ -183,9 +190,6 @@ def create_api_blueprint(
     )
     MODEL_ALIGNMENT_GAUGE.set(1.0)
     try:
-        ver_tail = init_meta["model_version"].split(".")[-1]
-        if ver_tail.isdigit():
-            MLFLOW_PRODUCTION_VERSION_GAUGE.set(float(ver_tail))
         t0_ns = time.perf_counter_ns()
         engine.predict_score(CANARY_PAYLOAD)
         CANARY_LATENCY_GAUGE.set((time.perf_counter_ns() - t0_ns) / 1_000_000_000.0)

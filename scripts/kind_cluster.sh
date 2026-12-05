@@ -37,7 +37,7 @@ load_project_env
 ACTION="${1:-up}"
 # Official KinD-specific NGINX Ingress manifest (preconfigured for hostPort 80/443).
 INGRESS_NGINX_MANIFEST="https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml"
-CLUSTER_NAMESPACES=("ingress-nginx" "mlops-infra" "argocd" "${TESTING_NAMESPACE}" "${PRODUCTION_NAMESPACE}")
+CLUSTER_NAMESPACES=("ingress-nginx" "${INFRA_NAMESPACE}" "argocd" "${TESTING_NAMESPACE}" "${PRODUCTION_NAMESPACE}")
 
 # ==============================================================================
 # 1. Small Reusable Helpers
@@ -125,6 +125,12 @@ setup_tls_certificates() {
 #   - `github-repo-creds` (argocd): lets ArgoCD poll/sync the Git repository.
 #   - `github-ops-secret` (mlops-infra): lets the Grafana webhook relay dispatch Stage 2 CI.
 configure_argocd_repo_secret() {
+  ensure_namespaces "${INFRA_NAMESPACE}"
+  kubectl create secret generic grafana-admin-secret -n "${INFRA_NAMESPACE}" \
+    --from-literal=GRAFANA_ADMIN_USER="${GRAFANA_ADMIN_USER}" \
+    --from-literal=GRAFANA_ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD}" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
   local gh_pat="${GITHUB_PAT:-${GITHUB_TOKEN:-}}"
   if [[ -z "${gh_pat}" ]] && command -v gh >/dev/null 2>&1; then
     gh_pat=$(gh auth token 2>/dev/null || echo "")
@@ -145,8 +151,7 @@ stringData:
   username: ${GITHUB_USER}
   password: ${gh_pat}
 EOF
-  ensure_namespaces "mlops-infra"
-  kubectl create secret generic github-ops-secret -n mlops-infra \
+  kubectl create secret generic github-ops-secret -n "${INFRA_NAMESPACE}" \
     --from-literal=GITHUB_PAT="${gh_pat}" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }

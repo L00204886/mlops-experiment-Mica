@@ -22,6 +22,9 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from src.common.domain import detect_major_minor
+
+
 import numpy as np
 
 
@@ -66,25 +69,37 @@ PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {
     },
 }
 
-EXPERIMENT_DESCRIPTION_MD = """# Donegal Mica Structural Risk Prediction (`donegal-mica-risk-prediction`)
+def build_experiment_description(min_r2: float = 0.80) -> str:
+    """Return a concise Experiment overview rendered at the top of the MLflow Experiment page."""
+    return (
+        f"I.S. 465 Donegal Mica structural risk regression (`mica_risk_score` on a `0.0–10.0` scale). "
+        f"Enforces Pandera data contracts (`house_id` and `latent_exposure` leakage removed) and a "
+        f"holdout quality gate (`R² >= {min_r2:.2f}`) prior to ONNX (`opset=15`) container promotion."
+    )
 
-End-to-end MLOps experiment tracking **I.S. 465 Defective Concrete Blocks (Mica)** structural risk regression models (`mica_risk_score` scale `0.0` to `10.0`).
 
-### Governance & Pipeline Controls
-- **Target Leakage Prevention:** `house_id` and `latent_exposure` (unobservable laboratory core-sample mica content) are stripped during Stage 1 (`src/data/clean.py`) and verified absent prior to training.
-- **Data Contract:** Validated via `pandera` schema bounds and tracked via deterministic **SHA-256 dataset lineage hashes** and native `mlflow.data` inputs.
-- **Automated Quality Gate:** Candidate models must achieve holdout **$R^2 \\ge 0.80$** before ONNX compilation (`artifacts/model.onnx`) and Model-Baked container promotion.
-"""
+def build_registered_model_description(image_repo: str | None = None) -> str:
+    """Return a concise Registered Model description using the configured container repository."""
+    repo = image_repo or os.environ.get("IMAGE_NAME", "donegal-mica-api")
+    mm = detect_major_minor()
+    return (
+        f"Model-baked ONNX (`opset=15`) `RandomForestRegressor` packaged into `{repo}:v{mm}.<N>-g<sha7>` "
+        f"and promoted across Kubernetes `testing` (`@testing`) and `production` (`@production`) via ArgoCD GitOps."
+    )
 
-REGISTERED_MODEL_DESCRIPTION_MD = """# Donegal Mica Structural Risk Model (`donegal-mica-api`)
 
-Production `RandomForestRegressor` compiled to **ONNX (`opset=15`)** and baked into the **`l00204886/donegal-mica-api:v1.2.<VERSION>-g<GIT_SHA>`** container image for deterministic, sub-millisecond CPU inference on Kubernetes (KinD + ArgoCD GitOps).
+def build_model_version_description(
+    release_tag: str,
+    r2: float,
+    rmse: float,
+    onnx_sha: str,
+) -> str:
+    """Return a clean one-line summary for an individual MLflow Model Version."""
+    return f"{release_tag} — Holdout R²={r2:.4f}, RMSE={rmse:.4f} (ONNX SHA-256: {onnx_sha[:12]})"
 
-- **Unified Versioning (`v1.2.<VERSION>-g<GIT_SHA>`):** Both the MLflow Model Registry version and the Docker container image share the same Semantic Version (`v1.2.1`, `v1.2.2`, ...) and 7-char Git commit SHA.
-- **Aliases & Tags:** `@testing` (`testing` namespace candidate gate), `@production` (`production` namespace live serving), and SemVer tags (`semver`, `release`, `image`).
-- **Inputs (6 `float32` features):** `year_built`, `supplier_risk`, `distance_to_risk_zone_km`, `rainfall_index`, `distance_to_coast_km`, `crack_severity`
-- **Output (`float32`):** `mica_risk_score` (`[0.0, 10.0]`), mapped to `LOW` (`<4.0`), `MODERATE` (`4.0-6.99`), and `HIGH` (`>=7.0`, `remediation_priority=True`).
-"""
+
+EXPERIMENT_DESCRIPTION_MD = build_experiment_description()
+REGISTERED_MODEL_DESCRIPTION_MD = build_registered_model_description()
 
 
 def create_feature_importance_figure(feature_names: list[str], importances: np.ndarray) -> plt.Figure:
@@ -140,45 +155,26 @@ def create_diagnostics_figure(y_true: np.ndarray, y_pred: np.ndarray, r2: float,
 
 
 def build_run_markdown_card(
+    release_tag: str,
+    container_image: str,
     git_sha: str,
-    git_branch: str,
     dataset_sha: str,
-    metrics: dict[str, float],
-    feature_ranking: list[dict[str, Any]],
-    min_r2: float,
-    gate_passed: bool,
+    onnx_sha: str,
+    r2: float,
+    rmse: float,
+    cv_r2_mean: float,
+    cv_r2_std: float,
+    min_r2: float = 0.80,
+    trigger_reason: str = "ci_or_manual",
+    gate_passed: bool = True,
 ) -> str:
-    """Generate a formatted Markdown Model Card rendered on the MLflow Run overview tab."""
+    """Generate a concise, table-free executive summary rendered on the MLflow Run Overview tab."""
     status_badge = "PASSED" if gate_passed else "FAILED"
-    feature_rows = "\n".join(
-        f"| `{row['rank']}` | `{row['feature']}` | `{row['importance']:.4f}` |"
-        for row in feature_ranking
+    return (
+        f"### Release `{release_tag}`\n\n"
+        f"- **Container Image:** `{container_image}`\n"
+        f"- **Quality Gate (`R² >= {min_r2:.2f}`):** **{status_badge}** — "
+        f"Holdout `R² = {r2:.4f}`, `RMSE = {rmse:.4f}`, 5-Fold CV `R² = {cv_r2_mean:.4f} ± {cv_r2_std:.4f}`\n"
+        f"- **Trigger:** `{trigger_reason}`\n"
+        f"- **Provenance (SHA-256):** Git `{git_sha[:7]}` · Dataset `{dataset_sha[:12]}` · ONNX `{onnx_sha[:12]}`\n"
     )
-    return f"""## Donegal Mica Structural Risk Run Summary (`rf-onnx-{git_sha[:7]}`)
-
-- **Quality Gate Status (`R² >= {min_r2:.2f}`):** **{status_badge}** (`Holdout R² = {metrics['r2']:.4f}`)
-- **Git Commit / Branch:** `{git_sha}` (`{git_branch}`)
-- **Dataset SHA-256 Lineage:** `{dataset_sha}`
-- **Leakage Controls:** `house_id` and `latent_exposure` verified absent
-
-### 1. Evaluation, Cross-Validation & ONNX Parity Metrics
-
-| Metric | Value | Notes |
-| :--- | :---: | :--- |
-| **Holdout Test $R^2$** | `{metrics['r2']:.4f}` | Quality gate threshold `>= {min_r2:.2f}` |
-| **Holdout Test RMSE** | `{metrics['rmse']:.4f}` | Root Mean Squared Error (0-10 scale) |
-| **Holdout Test MAE** | `{metrics['mae']:.4f}` | Mean Absolute Error |
-| **Holdout Median AE** | `{metrics['median_ae']:.4f}` | Robust median error |
-| **Holdout Max Error** | `{metrics['max_error']:.4f}` | Worst-case holdout residual magnitude |
-| **Train $R^2$ / Generalization Gap** | `{metrics['train_r2']:.4f}` / `{metrics['generalization_gap_r2']:.4f}` | `train_r2 - test_r2` overfitting check |
-| **5-Fold CV $R^2$ (Mean ± Std)** | `{metrics['cv_5fold_r2_mean']:.4f} ± {metrics['cv_5fold_r2_std']:.4f}` | 5-Fold shuffled K-Fold validation |
-| **5-Fold CV RMSE (Mean)** | `{metrics['cv_5fold_rmse_mean']:.4f}` | Cross-validated RMSE |
-| **ONNX Runtime Max Abs Diff** | `{metrics['onnx_max_abs_diff']:.7f}` | Parity between `scikit-learn` and `onnxruntime` |
-| **ONNX Batch Latency (ms)** | `{metrics['onnx_test_batch_latency_ms']:.3f} ms` | CPUExecutionProvider batch inference time |
-
-### 2. Feature Importance Ranking
-
-| Rank | Feature | Gini Importance |
-| :---: | :--- | :---: |
-{feature_rows}
-"""
