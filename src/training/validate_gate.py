@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
+import socket
 import ssl
 import sys
 import time
@@ -189,14 +191,96 @@ def resolve_testing_requester(
 
 
 # ==============================================================================
-# 2. MLflow Registry Validation Telemetry & `@testing` -> `@production` Promotion
+# 2. MLflow Registry Validation Telemetry & Rollout-Synchronized Alias Promotion
 # ==============================================================================
+def _resolve_target_model_version(
+    client: MlflowClient,
+    model_name: str,
+    metadata_path: Path = DEFAULT_METADATA_PATH,
+) -> str | None:
+    """Resolve the MLflow Model Version matching `EXPLICIT_IMAGE_TAG`, `metadata_path`, or `@candidate`."""
+    explicit_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
+    meta_ver: str | None = None
+    meta_release = explicit_tag
+    if metadata_path.exists():
+        try:
+            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if meta.get("registered_model_version"):
+                meta_ver = str(meta["registered_model_version"])
+            if not meta_release and meta.get("release_tag"):
+                meta_release = str(meta["release_tag"]).strip()
+        except Exception:
+            pass
+
+    versions = list(client.search_model_versions(f"name='{model_name}'"))
+    if not versions:
+        return meta_ver
+
+    ver_ids = {str(v.version) for v in versions}
+    if meta_release:
+        m = re.match(r"^(v\d+\.\d+\.\d+)", meta_release)
+        want_semver = m.group(1) if m else ""
+        for v in sorted(versions, key=lambda x: int(x.version), reverse=True):
+            v_tags = getattr(v, "tags", None) or {}
+            if v_tags.get("release") == meta_release or (want_semver and v_tags.get("semver") == want_semver):
+                return str(v.version)
+
+    if meta_ver and meta_ver in ver_ids:
+        return meta_ver
+
+    try:
+        rm = client.get_registered_model(model_name)
+        alias_map = {a.alias: str(a.version) for a in getattr(rm, "aliases", []) or []}
+        if "candidate" in alias_map and alias_map["candidate"] in ver_ids:
+            return alias_map["candidate"]
+    except Exception:
+        pass
+
+    return str(max(int(v.version) for v in versions))
+
+
+def _set_registry_aliases(
+    metadata_path: Path = DEFAULT_METADATA_PATH,
+    aliases: tuple[str, ...] = ("testing",),
+    clear_aliases: tuple[str, ...] = (),
+) -> str | None:
+    """Atomically align MLflow Model Registry aliases the instant a Kubernetes rollout completes."""
+    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
+    configure_mlflow_tls(tracking_uri)
+    mlflow.set_tracking_uri(tracking_uri)
+    client = MlflowClient(tracking_uri=tracking_uri)
+
+    model_name = REGISTERED_MODEL_NAME
+    if metadata_path.exists():
+        try:
+            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+            model_name = meta.get("registered_model_name", model_name)
+        except Exception:
+            pass
+
+    try:
+        model_version = _resolve_target_model_version(client, model_name, metadata_path)
+        if model_version:
+            for alias in aliases:
+                client.set_registered_model_alias(model_name, alias, str(model_version))
+            for old_alias in clear_aliases:
+                try:
+                    client.delete_registered_model_alias(model_name, old_alias)
+                except Exception:
+                    pass
+        return model_version
+    except Exception as exc:
+        print(f"[validate_gate] Note: MLflow alias sync ({aliases}) skipped ({exc})")
+        return None
+
+
 def promote_model_in_mlflow(
     validation_report: dict[str, Any],
     metadata_path: Path = DEFAULT_METADATA_PATH,
     report_path: Path = DEFAULT_REPORT_PATH,
+    defer_production_alias: bool = False,
 ) -> dict[str, Any]:
-    """Log testing namespace validation metrics/report to MLflow and promote @testing -> @production."""
+    """Log testing namespace validation metrics/report to MLflow and update registry aliases."""
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
     configure_mlflow_tls(tracking_uri)
     mlflow.set_tracking_uri(tracking_uri)
@@ -204,15 +288,12 @@ def promote_model_in_mlflow(
 
     run_id: str | None = None
     model_name = REGISTERED_MODEL_NAME
-    model_version: str | None = None
 
     if metadata_path.exists():
         try:
             meta = json.loads(metadata_path.read_text(encoding="utf-8"))
             run_id = meta.get("run_id")
             model_name = meta.get("registered_model_name", model_name)
-            if meta.get("registered_model_version"):
-                model_version = str(meta["registered_model_version"])
         except Exception:
             pass
 
@@ -259,33 +340,142 @@ def promote_model_in_mlflow(
                     "testing_namespace_validation": "PASSED",
                     "testing_validation_target": validation_report["target_environment"],
                     "testing_validated_at_utc": validation_report["timestamp_utc"],
-                    "production_promotion_status": "PROMOTED_TO_PRODUCTION",
+                    "production_promotion_status": (
+                        "AWAITING_PRODUCTION_ROLLOUT"
+                        if defer_production_alias
+                        else "PROMOTED_TO_PRODUCTION"
+                    ),
                 }
             )
             if report_path.exists():
                 mlflow.log_artifact(str(report_path), artifact_path="validation")
 
-    # Resolve model version in MLflow Model Registry and promote alias @testing -> @production
-    try:
-        versions = client.search_model_versions(f"name='{model_name}'")
-        if versions and not model_version:
-            model_version = str(max(int(v.version) for v in versions))
-        elif versions and model_version not in {str(v.version) for v in versions}:
-            model_version = str(max(int(v.version) for v in versions))
-
-        if model_version:
-            client.set_registered_model_alias(model_name, "testing", str(model_version))
-            client.set_registered_model_alias(model_name, "production", str(model_version))
-    except Exception as exc:
-        print(f"[validate_gate] Note: MLflow Registry alias promotion skipped ({exc})")
+    target_aliases = ("testing",) if defer_production_alias else ("testing", "production")
+    clear_aliases = () if defer_production_alias else ("candidate",)
+    model_version = _set_registry_aliases(
+        metadata_path=metadata_path,
+        aliases=target_aliases,
+        clear_aliases=clear_aliases,
+    )
 
     return {
         "tracking_uri": tracking_uri,
         "run_id": run_id,
         "registered_model_name": model_name,
         "promoted_model_version": model_version,
-        "promoted_aliases": ["testing", "production"],
+        "promoted_aliases": list(target_aliases),
     }
+
+
+def finalize_production_rollout(
+    metadata_path: Path = DEFAULT_METADATA_PATH,
+) -> dict[str, Any]:
+    """Wait for live `production` pods to serve `expected_release_tag`, then flip MLflow `@production`."""
+    expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
+    run_id: str | None = None
+    if metadata_path.exists():
+        try:
+            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+            run_id = meta.get("run_id")
+            if not expected_release_tag and meta.get("release_tag"):
+                expected_release_tag = str(meta["release_tag"]).strip()
+        except Exception:
+            pass
+
+    prod_ns = os.environ.get("PRODUCTION_NAMESPACE", "production")
+    app_name = os.environ.get("APP_NAME", "donegal-mica-api")
+    app_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
+    ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
+    https_suffix = "" if ingress_https_port == "443" else f":{ingress_https_port}"
+    headless_host = f"{app_name}-headless.{prod_ns}.svc.cluster.local"
+
+    req_fn: Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]] | None = None
+    for base_url, hdr in (
+        (f"http://{app_name}.{prod_ns}.svc.cluster.local:5000", None),
+        (f"https://{app_host}{https_suffix}", None),
+        (f"https://localhost{https_suffix}", app_host),
+    ):
+        cand_fn = _make_http_requester(base_url, host_header=hdr)
+        try:
+            c, b = cand_fn("GET", "/health", None)
+            if c == 200 and isinstance(b, dict) and b.get("status") == "ok":
+                req_fn = cand_fn
+                break
+        except Exception:
+            continue
+
+    if req_fn is not None and expected_release_tag:
+        deadline = time.monotonic() + 90.0
+        logged_wait = False
+        live_versions: list[str] = []
+        while True:
+            live_versions = []
+            try:
+                infos = socket.getaddrinfo(headless_host, 5000, socket.AF_INET, socket.SOCK_STREAM)
+                pod_ips = sorted({item[4][0] for item in infos if item[4][0] != "127.0.0.1"})
+            except Exception:
+                pod_ips = []
+
+            if pod_ips:
+                all_matched = True
+                for ip in pod_ips:
+                    try:
+                        p_fn = _make_http_requester(f"http://{ip}:5000")
+                        d_code, d_body = p_fn("GET", "/health/deep", None)
+                        v_str = str(d_body.get("app_version") or "") if (d_code == 200 and isinstance(d_body, dict)) else ""
+                        live_versions.append(v_str or "starting")
+                        if v_str != expected_release_tag:
+                            all_matched = False
+                    except Exception:
+                        live_versions.append("starting")
+                        all_matched = False
+                if all_matched and len(pod_ips) >= 1:
+                    if logged_wait:
+                        print(f"  [SYNC] All {len(pod_ips)} production pod(s) serving '{expected_release_tag}'.")
+                    break
+            else:
+                try:
+                    d_code, d_body = req_fn("GET", "/health/deep", None)
+                    if d_code == 200 and isinstance(d_body, dict):
+                        v_str = str(d_body.get("app_version") or "")
+                        live_versions = [v_str]
+                        if v_str == expected_release_tag:
+                            if logged_wait:
+                                print(f"  [SYNC] Production endpoint serving '{expected_release_tag}'.")
+                            break
+                except Exception:
+                    pass
+
+            if time.monotonic() >= deadline:
+                print(
+                    f"[validate_gate] Note: Production rollout wait reached 90s "
+                    f"(expected '{expected_release_tag}', saw {live_versions}); finalizing alias."
+                )
+                break
+            if not logged_wait:
+                print(
+                    f"  [WAIT] Holding MLflow @production until production pods roll out "
+                    f"'{expected_release_tag}' (currently {live_versions})..."
+                )
+                logged_wait = True
+            time.sleep(0.5)
+
+    promoted_ver = _set_registry_aliases(
+        metadata_path=metadata_path,
+        aliases=("testing", "production"),
+        clear_aliases=("candidate",),
+    )
+    if run_id:
+        try:
+            tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
+            configure_mlflow_tls(tracking_uri)
+            MlflowClient(tracking_uri=tracking_uri).set_tag(
+                run_id, "production_promotion_status", "PROMOTED_TO_PRODUCTION"
+            )
+        except Exception:
+            pass
+    print(f"  [PASS] MLflow @production synchronized to v{promoted_ver} ({expected_release_tag}).")
+    return {"promoted_model_version": promoted_ver, "release_tag": expected_release_tag}
 
 
 # ==============================================================================
@@ -346,11 +536,20 @@ def run_testing_validation(
                 )
             if not logged_wait:
                 print(
-                    f"  [WAIT] Waiting for ArgoCD to roll out '{expected_release_tag}' in testing "
+                    f"  [WAIT] Holding MLflow @testing until ArgoCD rolls out '{expected_release_tag}' "
                     f"(currently '{live_ver}')..."
                 )
                 logged_wait = True
-            time.sleep(3.0)
+            time.sleep(0.5)
+
+    # Atomically flip `@testing` the instant the `testing` pod is serving the candidate container
+    if promote_mlflow and target_label.startswith("k8s-") and expected_release_tag:
+        try:
+            d_code, d_body = req_fn("GET", "/health/deep", None)
+            if d_code == 200 and isinstance(d_body, dict) and d_body.get("app_version") == expected_release_tag:
+                _set_registry_aliases(metadata_path=metadata_path, aliases=("testing",))
+        except Exception:
+            pass
 
     # -------------------------------------------------------------------------
     # Check 1: Liveness (/health) & Deep Canary Readiness (/health/deep)
@@ -494,10 +693,12 @@ def run_testing_validation(
     report_path.write_text(json.dumps(validation_report, indent=2), encoding="utf-8")
 
     if promote_mlflow:
+        defer_prod = os.environ.get("DEFER_PRODUCTION_ALIAS", "").lower() == "true"
         promotion_info = promote_model_in_mlflow(
             validation_report=validation_report,
             metadata_path=metadata_path,
             report_path=report_path,
+            defer_production_alias=defer_prod,
         )
         validation_report["mlflow_promotion"] = promotion_info
         report_path.write_text(json.dumps(validation_report, indent=2), encoding="utf-8")
@@ -555,7 +756,16 @@ def main() -> None:
         action="store_true",
         help="Skip MLflow Registry alias promotion",
     )
+    parser.add_argument(
+        "--finalize-production",
+        action="store_true",
+        help="Wait for live production pods to serve release_tag and atomically flip @production",
+    )
     args = parser.parse_args()
+
+    if args.finalize_production:
+        finalize_production_rollout(metadata_path=args.metadata_path)
+        return
 
     run_testing_validation(
         target_url=args.target_url,

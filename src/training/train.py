@@ -444,7 +444,16 @@ def train_and_export(
                 client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
                 client.set_model_version_tag(REGISTERED_MODEL_NAME, str(registered_version), k, v)
 
-            client.set_registered_model_alias(REGISTERED_MODEL_NAME, "testing", str(registered_version))
+            # Stage new model under `@candidate` so live `@testing` stays aligned with the running
+            # `testing` pod until Stage 3B/3C actually rolls the new container out to Kubernetes.
+            client.set_registered_model_alias(REGISTERED_MODEL_NAME, "candidate", str(registered_version))
+            try:
+                rm_info = client.get_registered_model(REGISTERED_MODEL_NAME)
+                existing_aliases = {a.alias for a in getattr(rm_info, "aliases", []) or []}
+            except Exception:
+                existing_aliases = set()
+            if "testing" not in existing_aliases:
+                client.set_registered_model_alias(REGISTERED_MODEL_NAME, "testing", str(registered_version))
     except Exception as exc:
         print(f"[train] Note: Model Registry metadata enrichment skipped ({exc})")
 
