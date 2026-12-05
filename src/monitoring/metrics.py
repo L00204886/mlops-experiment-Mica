@@ -13,7 +13,7 @@ Responsibilities:
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import math
 import os
@@ -34,6 +34,9 @@ from src.common.domain import FEATURE_ORDER
 
 
 DEFAULT_DRIFT_THRESHOLD = float(os.environ.get("DRIFT_THRESHOLD", "0.30"))
+DEFAULT_DRIFT_WINDOW_SIZE = int(os.environ.get("DRIFT_WINDOW_SIZE", "300"))
+DEFAULT_DRIFT_MIN_SAMPLES = int(os.environ.get("DRIFT_MIN_SAMPLES", "100"))
+DEFAULT_DRIFT_LOOKBACK_DAYS = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
 
 
 # ==============================================================================
@@ -134,14 +137,29 @@ def two_sample_ks_statistic(
 
 def load_csv_columns(
     csv_path: Path,
+    lookback_days: int | None = None,
 ) -> tuple[dict[str, list[float]], list[dict[str, Any]]]:
-    """Read feature arrays and raw rows from CSV using stdlib `csv.DictReader`."""
+    """Read feature arrays and raw rows from CSV using stdlib `csv.DictReader`, optionally filtering by age."""
     cols: dict[str, list[float]] = {c: [] for c in FEATURE_ORDER}
     rows: list[dict[str, Any]] = []
     if not csv_path.exists():
         return cols, rows
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=lookback_days)
+        if lookback_days and lookback_days > 0
+        else None
+    )
     with csv_path.open("r", encoding="utf-8") as f:
         for row in csv.DictReader(f):
+            if cutoff is not None and row.get("timestamp_utc"):
+                try:
+                    ts = datetime.fromisoformat(row["timestamp_utc"].replace("Z", "+00:00"))
+                    if ts.tzinfo is None:
+                        ts = ts.replace(tzinfo=timezone.utc)
+                    if ts < cutoff:
+                        continue
+                except ValueError:
+                    pass
             rows.append(row)
             for c in FEATURE_ORDER:
                 if c in row and row[c] not in ("", None):
@@ -167,18 +185,24 @@ def evaluate_live_drift_gauges(
     reference_path: Path,
     inference_log_path: Path,
     active_scenario: str = "normal",
-    window_size: int = 35,
+    window_size: int | None = None,
+    min_samples: int | None = None,
+    lookback_days: int | None = None,
 ) -> dict[str, Any]:
-    """Compare active inference log window against `reference_data.csv` and update gauges."""
+    """Compare active rolling inference window (`last 30d`, `N=300`, `min>=100`) against `reference_data.csv`."""
+    eff_window = window_size if window_size is not None else int(os.environ.get("DRIFT_WINDOW_SIZE", str(DEFAULT_DRIFT_WINDOW_SIZE)))
+    eff_min = min_samples if min_samples is not None else int(os.environ.get("DRIFT_MIN_SAMPLES", str(DEFAULT_DRIFT_MIN_SAMPLES)))
+    eff_days = lookback_days if lookback_days is not None else int(os.environ.get("DRIFT_LOOKBACK_DAYS", str(DEFAULT_DRIFT_LOOKBACK_DAYS)))
+
     ref_cols, ref_rows = load_csv_columns(reference_path)
-    cur_cols, cur_rows = load_csv_columns(inference_log_path)
-    has_sufficient_logs = len(cur_rows) >= 10
+    cur_cols, cur_rows = load_csv_columns(inference_log_path, lookback_days=eff_days)
+    has_sufficient_logs = len(cur_rows) >= eff_min
     feature_details: dict[str, Any] = {}
     drifted_count = 0
 
     for col in FEATURE_ORDER:
         r_arr = np.asarray(ref_cols.get(col, []), dtype=np.float64)
-        c_list = cur_cols.get(col, [])[-window_size:] if has_sufficient_logs else []
+        c_list = cur_cols.get(col, [])[-eff_window:] if has_sufficient_logs else []
         c_arr = np.asarray(c_list, dtype=np.float64) if len(c_list) > 0 else r_arr
 
         if len(r_arr) > 0 and len(c_arr) > 0 and has_sufficient_logs:
@@ -205,7 +229,7 @@ def evaluate_live_drift_gauges(
     DATASET_DRIFT_GAUGE.set(1.0 if drift_detected else 0.0)
 
     tier_counts = {"HIGH": 0, "MODERATE": 0, "LOW": 0}
-    recent_rows = cur_rows[-window_size:]
+    recent_rows = cur_rows[-eff_window:]
     for r in recent_rows:
         t = r.get("risk_tier", "")
         if t in tier_counts:
@@ -222,6 +246,10 @@ def evaluate_live_drift_gauges(
         "reference_rows": len(ref_rows),
         "current_rows": len(recent_rows),
         "total_logged_predictions": len(cur_rows),
+        "window_size": eff_window,
+        "min_samples": eff_min,
+        "lookback_days": eff_days,
+        "sample_gate_ready": has_sufficient_logs,
         "drift_threshold": DEFAULT_DRIFT_THRESHOLD,
         "drifted_count": drifted_count,
         "total_features": total_features,

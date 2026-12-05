@@ -317,15 +317,15 @@
       syncVal('crack_severity', ' / 10');
 
       document.getElementById('activePresetLabel').textContent = label;
-      submitPrediction();
+      submitPrediction('ui-preset');
     }
 
     function handleFormSubmit(event) {
       event.preventDefault();
-      submitPrediction();
+      submitPrediction('organic');
     }
 
-    async function submitPrediction() {
+    async function submitPrediction(source = 'organic') {
       const payload = {
         year_built: parseFloat(document.getElementById('year_built').value),
         supplier_risk: parseFloat(document.getElementById('supplier_risk').value),
@@ -338,7 +338,10 @@
       try {
         const res = await fetch('/predict', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Traffic-Source': source,
+          },
           body: JSON.stringify(payload),
         });
         const data = await res.json();

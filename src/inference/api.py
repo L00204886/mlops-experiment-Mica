@@ -267,6 +267,9 @@ def create_api_blueprint(
             return jsonify({"error": f"Inference failure: {exc}"}), 503
         elapsed = time.perf_counter() - start_time
 
+        traffic_source = request.headers.get("X-Traffic-Source", "organic").strip().lower() or "organic"
+        is_synthetic = is_gate_probe or traffic_source in {"ui-preset", "ci-validation-gate", "synthetic"}
+
         risk_tier, remediation_priority = classify_risk_tier(score)
         if not is_gate_probe:
             PREDICTIONS_TOTAL.labels(risk_tier=risk_tier).inc()
@@ -274,7 +277,8 @@ def create_api_blueprint(
             LAST_PREDICTED_SCORE.set(score)
             for col, val in validated_features.items():
                 FEATURE_GAUGES[col].set(val)
-            engine.append_log(validated_features, score, risk_tier, remediation_priority)
+            if not is_synthetic:
+                engine.append_log(validated_features, score, risk_tier, remediation_priority)
         serving_meta = engine.get_serving_metadata(app)
         return (
             jsonify(
@@ -283,6 +287,8 @@ def create_api_blueprint(
                     "risk_tier": risk_tier,
                     "remediation_priority": remediation_priority,
                     "latency_ms": round(elapsed * 1000.0, 3),
+                    "traffic_source": "ci-validation-gate" if is_gate_probe else traffic_source,
+                    "drift_logged": not is_synthetic,
                     "model_version": serving_meta["model_version"],
                     "container_version": serving_meta["container_version"],
                     "serving_metadata": serving_meta,

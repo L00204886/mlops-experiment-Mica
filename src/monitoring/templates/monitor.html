@@ -78,7 +78,7 @@
             Guided Donegal Property Traffic &amp; Drift Simulator
           </h2>
           <p class="text-xs text-slate-400">
-            Click any scenario card below to send 35 property requests through the live ONNX model and watch MLflow &amp; ArgoCD respond when drift &ge; 30%.
+            Click any scenario card below to replay a 300-property monthly Donegal survey cohort through ONNX Runtime (~45 ms) against the production guardrails (<code>N=300</code> window, <code>min&ge;100</code>, <code>30d</code> lookback).
           </p>
         </div>
 
@@ -461,12 +461,16 @@
       if (drift.drift_detected) {
         driftEl.className = "text-2xl font-bold text-rose-400 mt-2";
         document.getElementById("kpiDriftSub").textContent = "CRITICAL: Drift >= 30% Gate Triggered!";
+      } else if (drift.sample_gate_ready === false) {
+        driftEl.className = "text-2xl font-bold text-emerald-400 mt-2";
+        document.getElementById("kpiDriftSub").textContent =
+          `Warming Up (${drift.total_logged_predictions || 0}/${drift.min_samples || 100} min organic samples • ${drift.lookback_days || 30}d window)`;
       } else if ((drift.drifted_count || 0) > 0) {
         driftEl.className = "text-2xl font-bold text-amber-400 mt-2";
         document.getElementById("kpiDriftSub").textContent = "MILD WARNING: Below 30% Retrain Gate";
       } else {
         driftEl.className = "text-2xl font-bold text-emerald-400 mt-2";
-        document.getElementById("kpiDriftSub").textContent = "Gate Status: STABLE (0% Drift)";
+        document.getElementById("kpiDriftSub").textContent = `Gate Status: STABLE (${drift.window_size || 300}-row / ${drift.lookback_days || 30}d window)`;
       }
 
       const firingCount = data.firing_alerts_count || 0;
@@ -571,13 +575,12 @@
       if (pipelineAnimating) return;
       const autoHeal = document.getElementById("autoRetrainToggle").checked;
 
-      showBanner(`Running Scenario '${scenario.toUpperCase()}': sending 35 Donegal property evaluations through ONNX Runtime...`, "info");
+      showBanner(`Running Scenario '${scenario.toUpperCase()}': replaying 300-property Donegal survey cohort through ONNX Runtime...`, "info");
       const res = await fetch("/api/monitor/inject-drift", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           scenario: scenario,
-          samples: 35,
           auto_retrain: autoHeal,
           step_by_step_ui: true
         })

@@ -16,6 +16,7 @@ Pipeline Role:
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,9 @@ from src.common.domain import FEATURE_COLUMNS
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
 DEFAULT_CURRENT_PATH = Path("data/inference_logs.csv")
 DEFAULT_REPORT_PATH = Path("artifacts/drift_report.html")
+DEFAULT_WINDOW_SIZE = int(os.environ.get("DRIFT_WINDOW_SIZE", "300"))
+DEFAULT_MIN_SAMPLES = int(os.environ.get("DRIFT_MIN_SAMPLES", "100"))
+DEFAULT_LOOKBACK_DAYS = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
 
 
 # ==============================================================================
@@ -43,7 +47,7 @@ DEFAULT_REPORT_PATH = Path("artifacts/drift_report.html")
 def generate_current_sample(
     reference_df: pd.DataFrame,
     simulate_drift: bool = False,
-    n_samples: int = 120,
+    n_samples: int = DEFAULT_WINDOW_SIZE,
     seed: int = 99,
 ) -> pd.DataFrame:
     """Build an active feature window when live CSV logs are absent or `--simulate-drift` is set.
@@ -108,13 +112,17 @@ def run_drift_check(
 
     reference_df = pd.read_csv(reference_path)[FEATURE_COLUMNS]
 
-    # Prefer real logged production traffic when at least 15 predictions exist;
+    # Prefer real logged production traffic within the rolling lookback window when >= DRIFT_MIN_SAMPLES exist;
     # otherwise fall back to `generate_current_sample()`.
     current_df: pd.DataFrame | None = None
     if not simulate_drift and current_path is not None and current_path.exists():
         loaded_df = pd.read_csv(current_path)
-        if len(loaded_df) >= 15 and all(col in loaded_df.columns for col in FEATURE_COLUMNS):
-            current_df = loaded_df[FEATURE_COLUMNS].copy()
+        if "timestamp_utc" in loaded_df.columns and DEFAULT_LOOKBACK_DAYS > 0:
+            ts_col = pd.to_datetime(loaded_df["timestamp_utc"], utc=True, errors="coerce")
+            cutoff = datetime.now(timezone.utc) - timedelta(days=DEFAULT_LOOKBACK_DAYS)
+            loaded_df = loaded_df[ts_col.isna() | (ts_col >= cutoff)]
+        if len(loaded_df) >= DEFAULT_MIN_SAMPLES and all(col in loaded_df.columns for col in FEATURE_COLUMNS):
+            current_df = loaded_df[FEATURE_COLUMNS].tail(DEFAULT_WINDOW_SIZE).copy()
 
     if current_df is None:
         current_df = generate_current_sample(
