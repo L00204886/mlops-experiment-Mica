@@ -154,10 +154,21 @@ def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> N
     assert deep_res.status_code == 200
     assert deep_res.get_json()["status"] == "healthy"
 
-    # Valid inference request vs. out-of-bounds contract rejection
+    # Synthetic UI preset click returns 200 OK without polluting drift CSV logs
+    log_csv = pipeline_artifacts["base_dir"] / "inference_logs.csv"
+    preset_res = client.post(
+        "/predict", json=CANARY_PAYLOAD, headers={"X-Traffic-Source": "ui-preset"}
+    )
+    assert preset_res.status_code == 200
+    assert preset_res.get_json()["drift_logged"] is False
+    assert not log_csv.exists()
+
+    # Organic inference request logs normally vs. out-of-bounds contract rejection
     pred_res = client.post("/predict", json=CANARY_PAYLOAD)
     assert pred_res.status_code == 200
+    assert pred_res.get_json()["drift_logged"] is True
     assert 0.0 <= pred_res.get_json()["mica_risk_score"] <= 10.0
+    assert log_csv.exists() and len(pd.read_csv(log_csv)) == 1
 
     bad_res = client.post("/predict", json={"year_built": 1800})
     assert bad_res.status_code == 400

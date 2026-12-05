@@ -85,6 +85,9 @@ load_project_env() {
   export RANDOM_SEED="${RANDOM_SEED:-42}"
   export MIN_R2="${MIN_R2:-0.80}"
   export DRIFT_THRESHOLD="${DRIFT_THRESHOLD:-0.30}"
+  export DRIFT_WINDOW_SIZE="${DRIFT_WINDOW_SIZE:-300}"
+  export DRIFT_MIN_SAMPLES="${DRIFT_MIN_SAMPLES:-100}"
+  export DRIFT_LOOKBACK_DAYS="${DRIFT_LOOKBACK_DAYS:-30}"
   export MLFLOW_EXPERIMENT_NAME="${MLFLOW_EXPERIMENT_NAME:-donegal-mica-risk-prediction}"
   export MLFLOW_MODEL_NAME="${MLFLOW_MODEL_NAME:-donegal-mica-api}"
 

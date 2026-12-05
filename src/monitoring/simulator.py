@@ -24,6 +24,7 @@ import numpy as np
 
 from src.common.domain import CANARY_PAYLOAD, FEATURE_ORDER, classify_risk_tier
 from src.monitoring.metrics import (
+    DEFAULT_DRIFT_WINDOW_SIZE,
     FEATURE_GAUGES,
     LAST_PREDICTED_SCORE,
     PREDICTION_LATENCY_SECONDS,
@@ -206,7 +207,8 @@ def create_simulator_controller(
         body = request.get_json(silent=True) or {}
         is_peer = bool(body.get("peer_sync", False))
         scenario = str(body.get("scenario", "severe")).lower()
-        n_samples = int(min(max(int(body.get("samples", 35)), 15), 100))
+        default_cohort = int(os.environ.get("DRIFT_WINDOW_SIZE", str(DEFAULT_DRIFT_WINDOW_SIZE)))
+        n_samples = int(min(max(int(body.get("samples", default_cohort)), 15), 1000))
         is_prod = str(app.config.get("APP_ENVIRONMENT", "production")) == "production"
         if "auto_retrain" in body and is_prod:
             app.config["AUTO_RETRAIN_ENABLED"] = bool(body["auto_retrain"])
@@ -318,7 +320,7 @@ def create_simulator_controller(
     def monitor_reset_drift() -> tuple[Response, int]:
         body = request.get_json(silent=True) or {}
         is_peer = bool(body.get("peer_sync", False))
-        ops.seed_baseline_window(n_rows=35)
+        ops.seed_baseline_window()
         app.config["ACTIVE_SCENARIO"] = "normal"
         if isinstance(body.get("pipeline_state"), dict):
             app.config["PIPELINE_STATE"] = body["pipeline_state"]

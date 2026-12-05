@@ -77,6 +77,7 @@ check_env() {
   [MLOps Thresholds]
     DATA_ROWS / SEED       = ${DATA_ROWS} / ${RANDOM_SEED}
     MIN_R2 / DRIFT_GATE    = ${MIN_R2} / ${DRIFT_THRESHOLD}
+    DRIFT_WINDOW / MIN / D = ${DRIFT_WINDOW_SIZE} / ${DRIFT_MIN_SAMPLES} / ${DRIFT_LOOKBACK_DAYS}d
 ==============================================================================
 EOF
 }
@@ -141,7 +142,7 @@ sync_github_secrets() {
 
   echo "[configure_env] Syncing variables and secrets to GitHub repository ${GITHUB_REPO}..."
   local var_name
-  for var_name in GITOPS_BRANCH IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
+  for var_name in GITOPS_BRANCH IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD DRIFT_WINDOW_SIZE DRIFT_MIN_SAMPLES DRIFT_LOOKBACK_DAYS MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
     gh variable set "${var_name}" --body "${!var_name}" --repo "${GITHUB_REPO}"
   done
 

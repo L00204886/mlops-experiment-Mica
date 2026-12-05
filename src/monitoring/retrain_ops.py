@@ -32,6 +32,7 @@ from src.common.domain import (
     classify_risk_tier,
 )
 from src.monitoring.metrics import (
+    DEFAULT_DRIFT_WINDOW_SIZE,
     MLFLOW_PRODUCTION_VERSION_GAUGE,
     MODEL_ALIGNMENT_GAUGE,
     RETRAIN_TRIGGERS_TOTAL,
@@ -650,12 +651,16 @@ class RetrainCoordinator:
             "gitops_production": gitops_res,
         }
 
-    def seed_baseline_window(self, n_rows: int = 35) -> None:
+    def seed_baseline_window(self, n_rows: int | None = None) -> None:
+        target_rows = n_rows if n_rows is not None else int(os.environ.get("DRIFT_WINDOW_SIZE", str(DEFAULT_DRIFT_WINDOW_SIZE)))
         _, ref_rows = load_csv_columns(self.app.config["REFERENCE_DATA_PATH"])
+        if not ref_rows:
+            return
         log_path: Path = self.app.config["INFERENCE_LOG_PATH"]
         if log_path.exists():
             log_path.unlink()
-        for row in ref_rows[:n_rows]:
+        for idx in range(target_rows):
+            row = ref_rows[idx % len(ref_rows)]
             try:
                 sample = {col: float(row[col]) for col in FEATURE_ORDER}
                 score = self.predict_score_fn(sample)
@@ -724,7 +729,7 @@ class RetrainCoordinator:
             # `stage` is "promote_production", "promote_prod", or "full"
             dispatch_info = app.config.get("LAST_DISPATCH_INFO", {})
             if resolve_drift:
-                self.seed_baseline_window(n_rows=35)
+                self.seed_baseline_window()
                 app.config["ACTIVE_SCENARIO"] = "normal"
             post_drift_share = self.refresh_drift(True)["drift_share"]
             now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -795,7 +800,7 @@ class RetrainCoordinator:
         prom_res = self.mlflow_promote_to_production() if resolve_drift else {}
 
         if resolve_drift:
-            self.seed_baseline_window(n_rows=35)
+            self.seed_baseline_window()
             app.config["ACTIVE_SCENARIO"] = "normal"
             post_drift_share = self.refresh_drift(True)["drift_share"]
             promoted_v = prom_res.get("promoted_version", f"v{cand_res.get('candidate_version', '2')}")
