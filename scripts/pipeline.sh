@@ -208,15 +208,22 @@ sync_gitops_overlay() {
 # ==============================================================================
 # 2. Stages 1 & 2: Ingestion/Cleaning, Hybrid Runner Routing & Training
 # ==============================================================================
-# Stage 1: Synthesizes raw Donegal Mica records (`generate.py`) and enforces leakage drop + Pandera contract (`clean.py`).
+# Stage 1: Synthesizes raw Donegal Mica records (`generate.py` — harvesting live `production` pod logs on drift)
+# and enforces leakage drop + Pandera contract (`clean.py`).
 run_ingest_clean() {
   ensure_venv_if_needed
-  local py cohort="${DRIFT_COHORT_ROWS:-0}"
+  local py cohort="${DRIFT_COHORT_ROWS:-0}" live_args=()
   py=$(resolve_python)
-  if [[ "${TRIGGER_REASON:-}" == *drift* ]] && [[ "${cohort}" -eq 0 ]]; then
-    cohort=120
+  if [[ "${TRIGGER_REASON:-}" == *drift* ]] || [[ "${INGEST_LIVE_LOGS:-false}" == "true" ]]; then
+    [[ "${cohort}" -eq 0 ]] && cohort=120
+    live_args=(--ingest-live-logs --max-live-rows "${DRIFT_WINDOW_SIZE}")
   fi
-  "${py}" src/data/generate.py --output "${RAW_CSV}" --rows "${DATA_ROWS}" --seed "${RANDOM_SEED}" --drift-cohort "${cohort}"
+  "${py}" src/data/generate.py \
+    --output "${RAW_CSV}" \
+    --rows "${DATA_ROWS}" \
+    --seed "${RANDOM_SEED}" \
+    --drift-cohort "${cohort}" \
+    "${live_args[@]+"${live_args[@]}"}"
   "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
 }
 

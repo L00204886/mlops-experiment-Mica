@@ -16,13 +16,26 @@ Pipeline Role:
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import os
 from pathlib import Path
+import socket
+import ssl
+import sys
+from typing import Any
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
 import pandas as pd
 
+from src.common.domain import FEATURE_BOUNDS, FEATURE_ORDER
+
 
 DEFAULT_OUTPUT_PATH = Path("data/raw/mica_houses.csv")
+DEFAULT_METADATA_FILENAME = "ingestion_metadata.json"
 
 
 # ==============================================================================
@@ -58,15 +71,120 @@ def _timeline_era_multiplier(year_built: np.ndarray) -> np.ndarray:
 
 
 # ==============================================================================
-# 2. Synthetic Feature Generation & Dirty-Data Defect Injection
+# 2. Live Production Inference Log Harvester (Headless DNS -> HTTPS Ingress)
+# ==============================================================================
+def _sanitize_live_row(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate a harvested `/logs/recent` feature dict against canonical `FEATURE_BOUNDS`."""
+    cleaned: dict[str, Any] = {"timestamp_utc": str(raw.get("timestamp_utc") or "")}
+    for col in FEATURE_ORDER:
+        low, high = FEATURE_BOUNDS[col]
+        try:
+            val = float(raw[col])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not math.isfinite(val) or not (low <= val <= high):
+            return None
+        cleaned[col] = int(round(val)) if col == "year_built" else val
+    return cleaned
+
+
+def fetch_live_inference_features(
+    max_rows: int = 300,
+) -> tuple[list[dict[str, Any]], str]:
+    """Harvest up to `max_rows` recent organic feature vectors across `production` replicas.
+
+    Resolution order:
+    1. In-cluster headless DNS (`donegal-mica-api-headless.<prod_ns>.svc.cluster.local:5000`)
+       on the KinD runner pod, querying every replica IP directly.
+    2. Local HTTPS Ingress (`https://<APP_HOST>/logs/recent`) with `Connection: close`
+       round-robin across pods when invoked from a developer laptop.
+    """
+    prod_ns = os.environ.get("PRODUCTION_NAMESPACE", "production")
+    app_name = os.environ.get("APP_NAME", "donegal-mica-api")
+    app_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
+    https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
+    https_suffix = "" if https_port == "443" else f":{https_port}"
+    headless_host = f"{app_name}-headless.{prod_ns}.svc.cluster.local"
+
+    # Tier 1: Direct per-pod scrape via Kubernetes Headless Service A-records
+    try:
+        infos = socket.getaddrinfo(headless_host, 5000, socket.AF_INET, socket.SOCK_STREAM)
+        pod_ips = sorted({item[4][0] for item in infos if item[4][0] != "127.0.0.1"})
+    except Exception:
+        pod_ips = []
+
+    if pod_ips:
+        harvested: list[dict[str, Any]] = []
+        pods_reached = 0
+        for ip in pod_ips:
+            req = urllib.request.Request(
+                f"http://{ip}:5000/logs/recent?limit={max_rows}",
+                headers={"Accept": "application/json"},
+                method="GET",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                pods_reached += 1
+                for item in payload.get("rows") or []:
+                    if isinstance(item, dict):
+                        valid = _sanitize_live_row(item)
+                        if valid is not None:
+                            harvested.append(valid)
+            except Exception:
+                continue
+        if harvested:
+            harvested.sort(key=lambda r: r["timestamp_utc"])
+            return harvested[-max_rows:], f"k8s_headless_pods({pods_reached})"
+
+    # Tier 2: Local HTTPS Ingress fallback (`Connection: close` samples each replica once by pod name)
+    ca_path = Path("certs/rootCA.pem")
+    ssl_ctx = (
+        ssl.create_default_context(cafile=str(ca_path))
+        if ca_path.exists()
+        else ssl._create_unverified_context()
+    )
+    by_pod: dict[str, list[dict[str, Any]]] = {}
+    for idx in range(6):
+        req = urllib.request.Request(
+            f"https://{app_host}{https_suffix}/logs/recent?limit={max_rows}",
+            headers={"Accept": "application/json", "Connection": "close"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2.5, context=ssl_ctx) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            pod_key = str(payload.get("pod") or f"pod-{idx}")
+            if pod_key not in by_pod:
+                pod_rows: list[dict[str, Any]] = []
+                for item in payload.get("rows") or []:
+                    if isinstance(item, dict):
+                        valid = _sanitize_live_row(item)
+                        if valid is not None:
+                            pod_rows.append(valid)
+                by_pod[pod_key] = pod_rows
+        except Exception:
+            break
+
+    merged = [row for rows in by_pod.values() for row in rows]
+    if merged:
+        merged.sort(key=lambda r: r["timestamp_utc"])
+        return merged[-max_rows:], f"https_ingress_pods({len(by_pod)})"
+
+    return [], ""
+
+
+# ==============================================================================
+# 3. Synthetic Feature Generation, Oracle Labeling & Dirty-Data Defect Injection
 # ==============================================================================
 def generate_mica_dataset(
     n_houses: int = 500,
     seed: int = 42,
     inject_defects: bool = True,
     drift_cohort: int = 0,
+    live_feature_rows: list[dict[str, Any]] | None = None,
 ) -> pd.DataFrame:
-    """Generate `n_houses` Donegal property records plus an optional newly surveyed coastal drift cohort."""
+    """Generate `n_houses` Donegal property records plus harvested live traffic or a synthetic drift cohort."""
     rng = np.random.default_rng(seed)
 
     house_id = np.arange(1, n_houses + 1, dtype=int)
@@ -195,15 +313,73 @@ def generate_mica_dataset(
         )
         df = pd.concat([df, df.iloc[dup_indices].copy()], ignore_index=True)
 
+    # Append real harvested `/predict` feature vectors (`X`) while preserving all 6 observed
+    # features verbatim and computing ground-truth `mica_risk_score` (`y`) via the I.S. 465
+    # structural oracle (preventing `y_hat` self-training feedback collapse).
+    valid_live = [
+        clean_r
+        for raw_r in (live_feature_rows or [])
+        if (clean_r := _sanitize_live_row(raw_r)) is not None
+    ]
+    if valid_live:
+        n_live = len(valid_live)
+        l_rng = np.random.default_rng(seed + 2000 + n_live)
+        start_id = int(df["house_id"].max()) + 1 if len(df) > 0 else 1
+        l_ids = np.arange(start_id, start_id + n_live, dtype=int)
+        l_years = np.array([int(r["year_built"]) for r in valid_live], dtype=int)
+        l_supplier = np.array([float(r["supplier_risk"]) for r in valid_live], dtype=float)
+        l_dist_zone = np.array([float(r["distance_to_risk_zone_km"]) for r in valid_live], dtype=float)
+        l_rain = np.array([float(r["rainfall_index"]) for r in valid_live], dtype=float)
+        l_dist_coast = np.array([float(r["distance_to_coast_km"]) for r in valid_live], dtype=float)
+        l_crack = np.array([float(r["crack_severity"]) for r in valid_live], dtype=float)
+
+        l_era = _timeline_era_multiplier(l_years)
+        l_prox = np.exp(-l_dist_zone / 28.0)
+        l_coast = np.exp(-l_dist_coast / 22.0)
+        l_latent = np.clip(
+            0.48 * l_era
+            + 0.32 * l_supplier
+            + 0.20 * l_prox
+            + l_rng.normal(0.0, 0.04, size=n_live),
+            0.0,
+            1.0,
+        )
+        l_score = np.clip(
+            3.6 * (l_crack / 10.0)
+            + 2.4 * l_supplier
+            + 1.8 * l_era
+            + 1.3 * l_prox
+            + 0.55 * l_rain
+            + 0.35 * l_coast
+            + 0.30 * l_latent
+            + l_rng.normal(0.0, 0.18, size=n_live),
+            0.0,
+            10.0,
+        )
+        live_df = pd.DataFrame(
+            {
+                "house_id": l_ids,
+                "year_built": l_years,
+                "supplier_risk": np.round(l_supplier, 4),
+                "distance_to_risk_zone_km": np.round(l_dist_zone, 2),
+                "rainfall_index": np.round(l_rain, 4),
+                "distance_to_coast_km": np.round(l_dist_coast, 2),
+                "latent_exposure": np.round(l_latent, 4),
+                "crack_severity": np.round(l_crack, 2),
+                "mica_risk_score": np.round(l_score, 2),
+            }
+        )
+        df = pd.concat([df, live_df], ignore_index=True)
+
     return df
 
 
 # ==============================================================================
-# 3. CLI Entrypoint
+# 4. CLI Entrypoint
 # ==============================================================================
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate synthetic Donegal Mica raw dataset with quality defects."
+        description="Generate Donegal Mica raw dataset, optionally harvesting live production inference logs."
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_PATH)
     parser.add_argument("--rows", type=int, default=500)
@@ -212,22 +388,59 @@ def main() -> None:
         "--drift-cohort",
         type=int,
         default=0,
-        help="Optional count of newly surveyed 1999-2006 coastal properties appended on drift retrain",
+        help="Fallback synthetic 1999-2006 coastal cohort size when live pods have 0 reachable logs",
+    )
+    parser.add_argument(
+        "--ingest-live-logs",
+        action="store_true",
+        help="Harvest organic feature rows from live production pods (/logs/recent) and label via I.S. 465 oracle",
+    )
+    parser.add_argument(
+        "--max-live-rows",
+        type=int,
+        default=int(os.environ.get("DRIFT_WINDOW_SIZE", "300")),
+        help="Maximum organic live rows merged into the baseline dataset (default: DRIFT_WINDOW_SIZE=300)",
     )
     args = parser.parse_args()
+
+    live_rows: list[dict[str, Any]] = []
+    effective_cohort = args.drift_cohort
+    ingestion_source = "synthetic_baseline"
+
+    if args.ingest_live_logs:
+        live_rows, live_src = fetch_live_inference_features(max_rows=max(1, args.max_live_rows))
+        if live_rows:
+            ingestion_source = live_src
+            effective_cohort = 0
+        elif effective_cohort > 0:
+            ingestion_source = "synthetic_drift_cohort_fallback"
+    elif effective_cohort > 0:
+        ingestion_source = "synthetic_drift_cohort"
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     df = generate_mica_dataset(
         n_houses=args.rows,
         seed=args.seed,
         inject_defects=True,
-        drift_cohort=args.drift_cohort,
+        drift_cohort=effective_cohort,
+        live_feature_rows=live_rows,
     )
     df.to_csv(args.output, index=False)
 
+    meta_path = args.output.parent / DEFAULT_METADATA_FILENAME
+    meta_payload = {
+        "ingestion_source": ingestion_source,
+        "baseline_rows": args.rows,
+        "live_rows_ingested": len(live_rows),
+        "synthetic_drift_rows": effective_cohort,
+        "unique_houses": int(df["house_id"].nunique()),
+    }
+    meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+
     print(
         f"[data.generate] Wrote {len(df)} total rows "
-        f"({df['house_id'].nunique()} unique houses, drift_cohort={args.drift_cohort}, "
+        f"({df['house_id'].nunique()} unique houses, source={ingestion_source}, "
+        f"live_rows={len(live_rows)}, drift_cohort={effective_cohort}, "
         f"{df['rainfall_index'].isna().sum()} missing rainfall_index, "
         f"{(df['crack_severity'] < 0).sum()} negative crack_severity) "
         f"to {args.output}"

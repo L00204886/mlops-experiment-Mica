@@ -199,6 +199,22 @@ def train_and_export(
     major_minor = detect_major_minor()
     image_repo_name = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
 
+    # Resolve Stage 1 ingestion provenance (`k8s_headless_pods` / `https_ingress_pods` / `synthetic_baseline`)
+    ingestion_source = "synthetic_baseline"
+    live_rows_ingested = 0
+    cand_meta_paths = [clean_path.parent / "ingestion_metadata.json"]
+    if clean_path == DEFAULT_CLEAN_PATH:
+        cand_meta_paths.append(Path(os.environ.get("RAW_CSV", "data/raw/mica_houses.csv")).parent / "ingestion_metadata.json")
+    for imp in cand_meta_paths:
+        if imp.exists():
+            try:
+                im = json.loads(imp.read_text(encoding="utf-8"))
+                ingestion_source = str(im.get("ingestion_source") or ingestion_source)
+                live_rows_ingested = int(im.get("live_rows_ingested") or 0)
+                break
+            except Exception:
+                pass
+
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
     configure_mlflow_tls(tracking_uri)
     mlflow.set_tracking_uri(tracking_uri)
@@ -251,6 +267,8 @@ def train_and_export(
                 "total_rows": len(df),
                 "train_rows": len(X_train),
                 "test_rows": len(X_test),
+                "ingestion_source": ingestion_source,
+                "live_rows_ingested": live_rows_ingested,
                 "features": ",".join(FEATURE_COLUMNS),
                 "target_column": TARGET_COLUMN,
                 "onnx_target_opset": 15,
@@ -344,6 +362,7 @@ def train_and_export(
                 "onnx_sha256": onnx_sha256,
                 "git_sha": git_sha[:7],
                 "trigger_reason": trigger_reason,
+                "ingestion_source": ingestion_source,
                 "promotion_status": "STAGED_CANDIDATE",
             }
         )

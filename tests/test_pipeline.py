@@ -29,6 +29,7 @@ from src.common.domain import CANARY_PAYLOAD, FEATURE_COLUMNS
 from src.data.clean import (
     CLEAN_MICA_SCHEMA,
     LEAKAGE_AND_ID_COLUMNS,
+    clean_and_validate,
     run_cleaning_pipeline,
 )
 from src.data.generate import generate_mica_dataset
@@ -127,6 +128,19 @@ def test_data_generation_and_cleaning(pipeline_artifacts: dict[str, Any]) -> Non
         assert col not in clean_df.columns
     CLEAN_MICA_SCHEMA.validate(clean_df)
 
+    # Verify live harvested `/predict` feature rows preserve observed X verbatim and pass Pandera cleaning
+    augmented_raw = generate_mica_dataset(
+        n_houses=ENV_CFG["data_rows"],
+        seed=ENV_CFG["seed"],
+        inject_defects=True,
+        live_feature_rows=[{"timestamp_utc": "2026-12-05T21:00:00+00:00", **CANARY_PAYLOAD}],
+    )
+    augmented_clean = clean_and_validate(augmented_raw)
+    assert len(augmented_clean) == ENV_CFG["data_rows"] + 1
+    last_row = augmented_clean.iloc[-1]
+    for col, expected_val in CANARY_PAYLOAD.items():
+        assert float(last_row[col]) == pytest.approx(float(expected_val), abs=1e-2)
+
 
 def test_model_training_and_onnx_export(pipeline_artifacts: dict[str, Any]) -> None:
     """Stage 2: Verify model passes `MIN_R2` gate and exports numerically identical ONNX binary."""
@@ -169,6 +183,17 @@ def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> N
     assert pred_res.get_json()["drift_logged"] is True
     assert 0.0 <= pred_res.get_json()["mica_risk_score"] <= 10.0
     assert log_csv.exists() and len(pd.read_csv(log_csv)) == 1
+
+    # `/logs/recent` exports only organic feature vectors (stripping y_hat predictions)
+    logs_res = client.get("/logs/recent?limit=50")
+    assert logs_res.status_code == 200
+    logs_payload = logs_res.get_json()
+    assert logs_payload["count"] == 1
+    exported_row = logs_payload["rows"][0]
+    for col in FEATURE_COLUMNS:
+        assert col in exported_row
+    assert "mica_risk_score" not in exported_row
+    assert "risk_tier" not in exported_row
 
     bad_res = client.post("/predict", json={"year_built": 1800})
     assert bad_res.status_code == 400
