@@ -15,7 +15,8 @@
 #
 # Subcommands:
 #   up | deploy | bootstrap : Create/verify cluster, TLS, infra, testing & prod
-#   recreate | reset        : Delete existing cluster and rebuild from scratch
+#   recreate | reset        : Delete existing cluster and rebuild from scratch (preserving .mlflow-data)
+#   mlflow-reset            : Wipe .mlflow-data history and re-hydrate only the active @production model
 #   start                   : Resume stopped KinD Docker containers cleanly
 #   stop                    : Pause KinD containers without deleting cluster state
 #   delete | clean          : Destroy the KinD cluster completely
@@ -189,7 +190,8 @@ ensure_cluster_topology() {
   fi
 
   if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
-    echo "[kind_cluster] Creating 3-node KinD cluster '${CLUSTER_NAME}'..."
+    mkdir -p .mlflow-data
+    echo "[kind_cluster] Creating 3-node KinD cluster '${CLUSTER_NAME}' (persisting MLflow in ./.mlflow-data)..."
     kind create cluster --config kind-config.yaml
   fi
   ensure_namespaces "${CLUSTER_NAMESPACES[@]}"
@@ -244,67 +246,14 @@ resolve_gitops_overlay_tag() {
   echo "${tag}"
 }
 
-# Ensures KinD MLflow Registry matches the deployed Last Known Good Container version (`vN` `@production`)
-# so the Predictor UI & `/health/deep` start `ALIGNED` and future retrains increment cleanly to `N + 1`.
+# Hydrates the deployed Last Known Good Container into MLflow as a single rich run (`v1.2.N-gSHA`)
+# (or reuses `.mlflow-data` history if already present) and purges any legacy `bootstrap-sync-*` runs.
 align_mlflow_to_deployed_version() {
   ensure_venv_if_needed
   local py
   py=$(resolve_python)
-  SSL_CERT_FILE="${PWD}/certs/rootCA.pem" MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" APP_HOST="${APP_HOST}" "${py}" -c '
-import json, os, re, ssl, urllib.request
-from src.common.domain import EXPERIMENT_NAME, REGISTERED_MODEL_NAME
-from src.training.reporting import REGISTERED_MODEL_DESCRIPTION_MD, configure_mlflow_tls
-import mlflow
-from mlflow.tracking import MlflowClient
-
-app_host = os.environ["APP_HOST"]
-tracking_uri = os.environ["MLFLOW_TRACKING_URI"]
-configure_mlflow_tls(tracking_uri)
-mlflow.set_tracking_uri(tracking_uri)
-client = MlflowClient(tracking_uri=tracking_uri)
-
-ctx = ssl.create_default_context(cafile="certs/rootCA.pem") if os.path.exists("certs/rootCA.pem") else ssl._create_unverified_context()
-with urllib.request.urlopen(f"https://{app_host}/health/deep", timeout=5, context=ctx) as resp:
-    deep = json.loads(resp.read().decode("utf-8"))
-
-prov = deep.get("model_provenance", {})
-baked_ver = str(prov.get("baked_model_version", "v1.2.1"))
-m = re.search(r"(\d+)$", baked_ver)
-target_v = int(m.group(1)) if m else 1
-rel_tag = str(prov.get("release_tag") or deep.get("app_version") or f"{baked_ver}-local")
-img = str(prov.get("container_image") or f"l00204886/donegal-mica-api:{rel_tag}")
-sha = str(prov.get("onnx_sha256") or "")
-
-exp = mlflow.set_experiment(EXPERIMENT_NAME)
-try:
-    client.get_registered_model(REGISTERED_MODEL_NAME)
-except Exception:
-    client.create_registered_model(REGISTERED_MODEL_NAME, description=REGISTERED_MODEL_DESCRIPTION_MD)
-
-existing = [int(v.version) for v in client.search_model_versions(f"name=\x27{REGISTERED_MODEL_NAME}\x27")]
-max_v = max(existing) if existing else 0
-
-while max_v < target_v:
-    next_v = max_v + 1
-    with mlflow.start_run(experiment_id=exp.experiment_id, run_name=f"bootstrap-sync-v{next_v}") as run:
-        mlflow.log_params({"source": "gitops_last_known_good_sync", "target_version": next_v})
-        mlflow.log_metrics({"r2": 0.9454, "cv_5fold_r2_mean": 0.9697})
-        mv = client.create_model_version(
-            name=REGISTERED_MODEL_NAME,
-            source=f"runs:/{run.info.run_id}/model",
-            run_id=run.info.run_id,
-            description=f"Synced from Last Known Good Container {img}",
-        )
-        max_v = int(mv.version)
-
-for k, v in (("semver", baked_ver), ("release", rel_tag), ("image", img), ("onnx_sha256", sha)):
-    if v:
-        client.set_model_version_tag(REGISTERED_MODEL_NAME, str(target_v), k, v)
-        client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
-
-client.set_registered_model_alias(REGISTERED_MODEL_NAME, "production", str(target_v))
-print(f"[kind_cluster:mlflow] Aligned MLflow Registry @production -> v{target_v} ({rel_tag})")
-' || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
+  SSL_CERT_FILE="${PWD}/certs/rootCA.pem" MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" APP_HOST="${APP_HOST}" \
+    "${py}" src/training/sync_mlflow.py || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
 }
 
 # Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or builds monotonic `v1.2.<floor+1>` if missing/regressed).
@@ -410,23 +359,47 @@ start_cluster() {
   bash scripts/k8s_status.sh info
 }
 
-# Deletes the KinD cluster if it currently exists.
+# Deletes the KinD cluster if it currently exists (preserving `.mlflow-data` on host).
 delete_cluster() {
   if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+    # Snapshot in-pod `/mlflow` once if upgrading from an older pre-mount cluster without `.mlflow-data/mlflow.db`.
+    if [[ ! -f ".mlflow-data/mlflow.db" ]] && is_k8s_cluster_reachable; then
+      local mpod
+      mpod=$(kubectl get pods -n mlops-infra -l app=mlflow-tracking -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+      if [[ -n "${mpod}" ]]; then
+        mkdir -p .mlflow-data
+        kubectl cp "mlops-infra/${mpod}:/mlflow/." .mlflow-data >/dev/null 2>&1 || true
+      fi
+    fi
     kind delete cluster --name "${CLUSTER_NAME}"
+  fi
+}
+
+# Wipes `.mlflow-data` history and re-hydrates only the active `@production` container run.
+reset_mlflow_history() {
+  echo "[kind_cluster:mlflow] Resetting local MLflow storage (.mlflow-data)..."
+  rm -rf .mlflow-data
+  mkdir -p .mlflow-data
+  if is_k8s_cluster_reachable && kubectl get deployment mlflow-tracking -n mlops-infra >/dev/null 2>&1; then
+    docker exec "${CLUSTER_NAME}-control-plane" sh -c "rm -rf /var/local-mlflow/*" >/dev/null 2>&1 || true
+    kubectl rollout restart deployment/mlflow-tracking -n mlops-infra
+    wait_rollout "mlops-infra" "mlflow-tracking" "120s"
+    wait_https_health "${MLFLOW_HOST}" "/health"
+    align_mlflow_to_deployed_version
   fi
 }
 
 case "${ACTION}" in
   up|deploy|bootstrap) up_cluster ;;
   recreate|reset)      delete_cluster; up_cluster ;;
+  mlflow-reset)        reset_mlflow_history ;;
   start)               start_cluster ;;
   stop)                stop_cluster ;;
   delete|clean)        delete_cluster ;;
   tls|certs)           setup_tls_certificates ;;
   register-runner)     register_in_cluster_runner ;;
   *)
-    echo "Usage: bash scripts/kind_cluster.sh {up|recreate|start|stop|delete|tls|register-runner}"
+    echo "Usage: bash scripts/kind_cluster.sh {up|recreate|mlflow-reset|start|stop|delete|tls|register-runner}"
     exit 1
     ;;
 esac

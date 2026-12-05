@@ -13,6 +13,7 @@ env/
 certs/
 
 # MLflow & Local Runtime Logs
+.mlflow-data/
 mlruns/
 mlartifacts/
 data/inference_logs.csv
