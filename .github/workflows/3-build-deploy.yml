@@ -99,6 +99,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: mica-onnx-model-artifacts
+          path: artifacts
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
@@ -176,6 +177,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: mica-stage3-candidate
+          path: artifacts
 
       - name: Stage 3C - Execute 5-Check Testing Validation & Promote MLflow (@testing -> @production)
         run: make validate-testing
@@ -188,4 +190,7 @@ jobs:
           retention-days: 30
 
       - name: Stage 3D - Gated Promotion to Production Namespace (gitops)
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: make promote-production

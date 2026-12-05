@@ -31,16 +31,28 @@ ACTION="${1:-help}"
 # ==============================================================================
 # 1. Shared Kustomize & GitOps Helpers
 # ==============================================================================
-# Stamps unified `IMAGE_NAME`, `IMAGE_TAG` (`v1.2.N-gSHA`), and `mlops.atu.ie/*` SemVer labels into an overlay.
-update_kustomize_version_fields() {
+# Reads the `newTag` value from a Kustomize `kustomization.yaml` file.
+read_overlay_tag() {
   local kfile="$1"
   [[ -f "${kfile}" ]] || return 0
+  awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' "${kfile}" 2>/dev/null || true
+}
+
+# Stamps `IMAGE_NAME`, `tag_val`, and matching `vX.Y.Z` SemVer labels 1:1 into an overlay.
+update_kustomize_version_fields() {
+  local kfile="$1"
+  local tag_val="${2:-${IMAGE_TAG}}"
+  local semver_val="v${SEMVER}"
+  [[ -f "${kfile}" ]] || return 0
+  if [[ "${tag_val}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+    semver_val="v${BASH_REMATCH[1]}"
+  fi
   sed -i.bak -E \
     -e "s|newName: .*|newName: ${IMAGE_NAME}|g" \
-    -e "s|newTag: .*|newTag: \"${IMAGE_TAG}\"|g" \
-    -e "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${IMAGE_TAG}\"|g" \
-    -e "s|mlops\.atu\.ie/semver: .*|mlops.atu.ie/semver: \"v${SEMVER}\"|g" \
-    -e "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"v${SEMVER}\"|g" \
+    -e "s|newTag: .*|newTag: \"${tag_val}\"|g" \
+    -e "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${tag_val}\"|g" \
+    -e "s|mlops\.atu\.ie/semver: .*|mlops.atu.ie/semver: \"${semver_val}\"|g" \
+    -e "s|mlops\.atu\.ie/model-version: .*|mlops.atu.ie/model-version: \"${semver_val}\"|g" \
     "${kfile}"
   rm -f "${kfile}.bak"
 }
@@ -61,15 +73,16 @@ with urllib.request.urlopen(req, timeout=5) as r:
 ' "${repo}" "${tag}" >/dev/null 2>&1
 }
 
-# Syncs `k8s/base` + target overlay (`testing` or `production`) into a temporary `git worktree`
-# tracking `origin/${GITOPS_BRANCH}` (keeping `main` clean), then rolls out to KinD if reachable.
+# Syncs full `k8s/base` + `k8s/overlays` structure from `main` into `origin/${GITOPS_BRANCH}`,
+# preserving the Last Known Good `production` tag during Stage 3B until Stage 3D promotes it.
 sync_gitops_overlay() {
-  local env="$1" root_dir="." wt_dir=""
+  local env="$1" root_dir="." wt_dir="" prev_test_tag="" prev_prod_tag=""
   local app_name="${ARGOCD_APP_NAME}" ns="${PRODUCTION_NAMESPACE}" host="${APP_HOST}"
   [[ "${env}" == "testing" ]] && { app_name="${ARGOCD_TEST_APP_NAME}"; ns="${TESTING_NAMESPACE}"; host="${APP_TEST_HOST}"; }
 
   if [[ -n "${EXPLICIT_IMAGE_TAG:-}" ]]; then
     IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
+    derive_semver_from_tag "${IMAGE_TAG}"
     if ! verify_image_tag_exists "${IMAGE_NAME}" "${IMAGE_TAG}"; then
       echo "[pipeline:${env}] ERROR: Explicit tag '${IMAGE_NAME}:${IMAGE_TAG}' not found locally or on Docker Hub; aborting GitOps update to prevent ImagePullBackOff." >&2
       exit 1
@@ -80,18 +93,34 @@ sync_gitops_overlay() {
     wt_dir=$(mktemp -d "${TMPDIR:-/tmp}/mica-gitops-XXXXXX")
     trap '[[ -n "${wt_dir:-}" ]] && { git worktree remove --force "${wt_dir}" >/dev/null 2>&1 || rm -rf "${wt_dir}"; }; trap - RETURN' RETURN
     git worktree add --detach "${wt_dir}" FETCH_HEAD >/dev/null 2>&1
-    cp -R k8s/base/. "${wt_dir}/k8s/base/"
+
+    # Capture active `testing` & Last Known Good `production` tags on `gitops` before syncing YAML structure from `main`.
+    prev_test_tag=$(read_overlay_tag "${wt_dir}/k8s/overlays/testing/kustomization.yaml")
+    prev_prod_tag=$(read_overlay_tag "${wt_dir}/k8s/overlays/production/kustomization.yaml")
+
+    rm -rf "${wt_dir}/k8s/base" "${wt_dir}/k8s/overlays"
+    mkdir -p "${wt_dir}/k8s"
+    cp -R k8s/base k8s/overlays "${wt_dir}/k8s/"
     root_dir="${wt_dir}"
+  else
+    prev_test_tag=$(read_overlay_tag "${root_dir}/k8s/overlays/testing/kustomization.yaml")
+    prev_prod_tag=$(read_overlay_tag "${root_dir}/k8s/overlays/production/kustomization.yaml")
   fi
 
-  # Pin `production` to the exact `newTag` validated in `testing` unless caller explicitly pinned `IMAGE_TAG`.
-  if [[ "${env}" == "production" ]] && [[ -z "${EXPLICIT_IMAGE_TAG:-}" ]]; then
-    local testing_tag
-    testing_tag=$(awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' "${root_dir}/k8s/overlays/testing/kustomization.yaml" 2>/dev/null || true)
-    [[ -n "${testing_tag}" ]] && IMAGE_TAG="${testing_tag}"
+  if [[ "${env}" == "testing" ]]; then
+    # Keep `production` pinned to its Last Known Good tag while `testing` evaluates the candidate.
+    if [[ -n "${prev_prod_tag}" ]] && [[ "${prev_prod_tag}" != "latest" ]]; then
+      update_kustomize_version_fields "${root_dir}/k8s/overlays/production/kustomization.yaml" "${prev_prod_tag}"
+    fi
+  elif [[ "${env}" == "production" ]]; then
+    if [[ -n "${prev_test_tag}" ]] && [[ "${prev_test_tag}" != "latest" ]]; then
+      update_kustomize_version_fields "${root_dir}/k8s/overlays/testing/kustomization.yaml" "${prev_test_tag}"
+      [[ -z "${EXPLICIT_IMAGE_TAG:-}" ]] && IMAGE_TAG="${prev_test_tag}"
+    fi
+    derive_semver_from_tag "${IMAGE_TAG}"
   fi
 
-  update_kustomize_version_fields "${root_dir}/k8s/overlays/${env}/kustomization.yaml"
+  update_kustomize_version_fields "${root_dir}/k8s/overlays/${env}/kustomization.yaml" "${IMAGE_TAG}"
   command -v kubectl >/dev/null 2>&1 && kubectl kustomize "${root_dir}/k8s/overlays/${env}" >/dev/null
 
   if [[ -n "${wt_dir}" ]]; then
@@ -280,10 +309,17 @@ run_validate_testing() {
     --report-out "${VALIDATION_REPORT_OUT}"
 }
 
-# Stage 3D: Promotes the exact validated `testing` `newTag` to `gitops` (`k8s/overlays/production`) and rolls out 2 replicas.
+# Stage 3D: Promotes the exact validated `testing` `newTag` to `gitops` (`k8s/overlays/production`) and aliases `:production` on Docker Hub.
 run_promote_production() {
   sync_mlflow_metadata
   sync_gitops_overlay "production"
+
+  # Maintain `:production` channel alias on Docker Hub pointing to the Last Known Good Container.
+  if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]] && docker buildx version >/dev/null 2>&1; then
+    echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USER_LOWER}" --password-stdin >/dev/null 2>&1 || true
+    docker buildx imagetools create -t "${IMAGE_NAME}:production" "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1 && \
+      echo "[pipeline:production] Updated Docker Hub last-known-good alias ${IMAGE_NAME}:production -> ${IMAGE_TAG}" || true
+  fi
 }
 
 # ==============================================================================
