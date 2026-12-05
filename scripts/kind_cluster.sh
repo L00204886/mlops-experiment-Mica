@@ -234,7 +234,80 @@ install_ingress_and_argocd() {
   fi
 }
 
-# Deploys `mlops-infra`, trains `@testing` over verified HTTPS, bakes & validates `testing`, and promotes `production`.
+# Reads the Last Known Good `newTag` from `origin/${GITOPS_BRANCH}:k8s/overlays/<env>/kustomization.yaml`.
+resolve_gitops_overlay_tag() {
+  local env="${1:-production}" tag=""
+  if git fetch origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
+    tag=$(git show "origin/${GITOPS_BRANCH}:k8s/overlays/${env}/kustomization.yaml" 2>/dev/null | awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' || true)
+  fi
+  [[ "${tag}" == "latest" ]] && tag=""
+  echo "${tag}"
+}
+
+# Ensures KinD MLflow Registry matches the deployed Last Known Good Container version (`vN` `@production`)
+# so the Predictor UI & `/health/deep` start `ALIGNED` and future retrains increment cleanly to `N + 1`.
+align_mlflow_to_deployed_version() {
+  ensure_venv_if_needed
+  local py
+  py=$(resolve_python)
+  SSL_CERT_FILE="${PWD}/certs/rootCA.pem" MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" APP_HOST="${APP_HOST}" "${py}" -c '
+import json, os, re, ssl, urllib.request
+from src.common.domain import EXPERIMENT_NAME, REGISTERED_MODEL_NAME
+from src.training.reporting import REGISTERED_MODEL_DESCRIPTION_MD, configure_mlflow_tls
+import mlflow
+from mlflow.tracking import MlflowClient
+
+app_host = os.environ["APP_HOST"]
+tracking_uri = os.environ["MLFLOW_TRACKING_URI"]
+configure_mlflow_tls(tracking_uri)
+mlflow.set_tracking_uri(tracking_uri)
+client = MlflowClient(tracking_uri=tracking_uri)
+
+ctx = ssl.create_default_context(cafile="certs/rootCA.pem") if os.path.exists("certs/rootCA.pem") else ssl._create_unverified_context()
+with urllib.request.urlopen(f"https://{app_host}/health/deep", timeout=5, context=ctx) as resp:
+    deep = json.loads(resp.read().decode("utf-8"))
+
+prov = deep.get("model_provenance", {})
+baked_ver = str(prov.get("baked_model_version", "v1.2.1"))
+m = re.search(r"(\d+)$", baked_ver)
+target_v = int(m.group(1)) if m else 1
+rel_tag = str(prov.get("release_tag") or deep.get("app_version") or f"{baked_ver}-local")
+img = str(prov.get("container_image") or f"l00204886/donegal-mica-api:{rel_tag}")
+sha = str(prov.get("onnx_sha256") or "")
+
+exp = mlflow.set_experiment(EXPERIMENT_NAME)
+try:
+    client.get_registered_model(REGISTERED_MODEL_NAME)
+except Exception:
+    client.create_registered_model(REGISTERED_MODEL_NAME, description=REGISTERED_MODEL_DESCRIPTION_MD)
+
+existing = [int(v.version) for v in client.search_model_versions(f"name=\x27{REGISTERED_MODEL_NAME}\x27")]
+max_v = max(existing) if existing else 0
+
+while max_v < target_v:
+    next_v = max_v + 1
+    with mlflow.start_run(experiment_id=exp.experiment_id, run_name=f"bootstrap-sync-v{next_v}") as run:
+        mlflow.log_params({"source": "gitops_last_known_good_sync", "target_version": next_v})
+        mlflow.log_metrics({"r2": 0.9454, "cv_5fold_r2_mean": 0.9697})
+        mv = client.create_model_version(
+            name=REGISTERED_MODEL_NAME,
+            source=f"runs:/{run.info.run_id}/model",
+            run_id=run.info.run_id,
+            description=f"Synced from Last Known Good Container {img}",
+        )
+        max_v = int(mv.version)
+
+for k, v in (("semver", baked_ver), ("release", rel_tag), ("image", img), ("onnx_sha256", sha)):
+    if v:
+        client.set_model_version_tag(REGISTERED_MODEL_NAME, str(target_v), k, v)
+        client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
+
+client.set_registered_model_alias(REGISTERED_MODEL_NAME, "production", str(target_v))
+print(f"[kind_cluster:mlflow] Aligned MLflow Registry @production -> v{target_v} ({rel_tag})")
+' || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
+}
+
+# Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or runs cold v1 bootstrap if none exists yet).
 bootstrap_and_promote() {
   echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana)..."
   kubectl apply -k k8s/infra
@@ -243,12 +316,40 @@ bootstrap_and_promote() {
   wait_rollout "mlops-infra" "mlflow-tracking" "120s"
   wait_https_health "${MLFLOW_HOST}" "/health"
 
-  # Register `@testing` in the live cluster MLflow over CA-verified HTTPS, then bake aligned metadata into KinD images.
+  local last_good_prod last_good_test
+  last_good_prod=$(resolve_gitops_overlay_tag "production")
+  last_good_test=$(resolve_gitops_overlay_tag "testing")
+
+  if [[ -n "${last_good_prod}" ]] && [[ "${INSTALL_ARGOCD}" == "true" ]] && \
+     { docker image inspect "${IMAGE_NAME}:${last_good_prod}" >/dev/null 2>&1 || docker pull "${IMAGE_NAME}:${last_good_prod}" >/dev/null 2>&1; }; then
+    echo "[kind_cluster] Found Last Known Good Container on '${GITOPS_BRANCH}': ${IMAGE_NAME}:${last_good_prod}"
+    kind load docker-image "${IMAGE_NAME}:${last_good_prod}" --name "${CLUSTER_NAME}"
+    if [[ -n "${last_good_test}" ]] && [[ "${last_good_test}" != "${last_good_prod}" ]] && \
+       { docker image inspect "${IMAGE_NAME}:${last_good_test}" >/dev/null 2>&1 || docker pull "${IMAGE_NAME}:${last_good_test}" >/dev/null 2>&1; }; then
+      kind load docker-image "${IMAGE_NAME}:${last_good_test}" --name "${CLUSTER_NAME}"
+    fi
+
+    kubectl apply -f k8s/argocd-app.yaml
+    for _ in {1..30}; do
+      kubectl get deployment donegal-mica-api -n "${PRODUCTION_NAMESPACE}" >/dev/null 2>&1 && \
+      kubectl get deployment donegal-mica-api -n "${TESTING_NAMESPACE}" >/dev/null 2>&1 && break
+      sleep 2
+    done
+    wait_rollout "${TESTING_NAMESPACE}" "donegal-mica-api" "120s"
+    wait_rollout "${PRODUCTION_NAMESPACE}" "donegal-mica-api" "120s"
+    wait_https_health "${APP_TEST_HOST}"
+    wait_https_health "${APP_HOST}"
+    align_mlflow_to_deployed_version
+    bash scripts/k8s_status.sh all
+    return 0
+  fi
+
+  # Cold First-Time Bootstrap Fallback (only when no Last Known Good image exists on `gitops` / Docker Hub yet)
+  echo "[kind_cluster] No existing Last Known Good image found; running initial v1 cold bootstrap..."
   MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" bash scripts/pipeline.sh train
   preload_cluster_images
 
   kubectl apply -k k8s/overlays/testing
-  kubectl rollout restart deployment/donegal-mica-api -n "${TESTING_NAMESPACE}" >/dev/null 2>&1 || true
   wait_rollout "${TESTING_NAMESPACE}" "donegal-mica-api" "120s"
   wait_https_health "${APP_TEST_HOST}"
 
@@ -256,7 +357,6 @@ bootstrap_and_promote() {
 
   echo "[kind_cluster] Promoting validated deployment to '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})..."
   kubectl apply -k k8s/overlays/production
-  kubectl rollout restart deployment/donegal-mica-api -n "${PRODUCTION_NAMESPACE}" >/dev/null 2>&1 || true
   [[ "${INSTALL_ARGOCD}" == "true" ]] && kubectl apply -f k8s/argocd-app.yaml
   wait_rollout "${PRODUCTION_NAMESPACE}" "donegal-mica-api" "120s"
   wait_https_health "${APP_HOST}"

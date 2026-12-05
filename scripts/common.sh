@@ -191,11 +191,22 @@ resolve_mlflow_uri() {
   fi
 }
 
+# Extracts `SEMVER` (`X.Y.Z`) and `MODEL_VER` (`Z`) directly from a `vX.Y.Z*` image tag.
+derive_semver_from_tag() {
+  local tag="$1"
+  if [[ "${tag}" =~ ^v([0-9]+\.[0-9]+\.([0-9]+)) ]]; then
+    SEMVER="${BASH_REMATCH[1]}"
+    MODEL_VER="${BASH_REMATCH[2]}"
+    export SEMVER MODEL_VER
+  fi
+}
+
 # Queries live MLflow (if reachable) for the `@testing` / `@production` version,
 # then updates `artifacts/model_metadata.json` and exports SemVer variables.
 sync_mlflow_metadata() {
-  local live_ver="" mlflow_base
+  local live_ver="" meta_ver="" mlflow_base
   mlflow_base=$(resolve_mlflow_uri)
+  meta_ver=$(read_metadata_version "${METADATA_OUT}")
 
   if [[ "${mlflow_base}" == http* ]]; then
     live_ver=$(curl -kfsS --max-time 2 "${mlflow_base}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME}" 2>/dev/null | python3 -c '
@@ -211,16 +222,16 @@ except Exception:
 ' 2>/dev/null || echo "")
   fi
 
-  [[ -z "${live_ver}" ]] && live_ver=$(read_metadata_version "${METADATA_OUT}")
+  if [[ -n "${live_ver}" && -n "${meta_ver}" && "${live_ver}" =~ ^[0-9]+$ && "${meta_ver}" =~ ^[0-9]+$ ]]; then
+    (( meta_ver > live_ver )) && live_ver="${meta_ver}"
+  fi
+  [[ -z "${live_ver}" ]] && live_ver="${meta_ver}"
   [[ -n "${live_ver}" ]] && MODEL_VER="${live_ver}"
   MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
   if [[ -n "${EXPLICIT_IMAGE_TAG:-}" ]]; then
     IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
-    if [[ "${EXPLICIT_IMAGE_TAG}" =~ ^v([0-9]+\.[0-9]+\.([0-9]+)) ]]; then
-      SEMVER="${BASH_REMATCH[1]}"
-      MODEL_VER="${BASH_REMATCH[2]}"
-    fi
+    derive_semver_from_tag "${EXPLICIT_IMAGE_TAG}"
   else
     IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
   fi
