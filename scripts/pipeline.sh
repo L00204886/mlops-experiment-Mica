@@ -57,20 +57,71 @@ update_kustomize_version_fields() {
   rm -f "${kfile}.bak"
 }
 
-# Verifies an explicit `IMAGE_TAG` exists on Docker Hub (or local Docker) before writing it to `gitops`.
-verify_image_tag_exists() {
-  local repo="$1" tag="$2"
-  docker image inspect "${repo}:${tag}" >/dev/null 2>&1 && return 0
-  python3 -c '
-import json, sys, urllib.request
-repo, tag = sys.argv[1], sys.argv[2]
-tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
-tok = json.loads(urllib.request.urlopen(tok_url, timeout=5).read())["token"]
-accept = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"
-req = urllib.request.Request(f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}", headers={"Authorization": f"Bearer {tok}", "Accept": accept})
-with urllib.request.urlopen(req, timeout=5) as r:
-    sys.exit(0 if r.status == 200 else 1)
-' "${repo}" "${tag}" >/dev/null 2>&1
+# Verifies `<repo>:<tag>` exists on Docker Hub (or locally when `req_platforms` is empty)
+# and, when `req_platforms` is set (e.g. `linux/amd64,linux/arm64`), confirms every
+# requested OS/architecture exists in the remote OCI manifest index before GitOps rollout.
+verify_remote_image_manifest() {
+  local repo="$1" tag="$2" req_platforms="${3:-}"
+  if [[ -z "${req_platforms}" ]] && docker image inspect "${repo}:${tag}" >/dev/null 2>&1; then
+    return 0
+  fi
+  python3 - "${repo}" "${tag}" "${req_platforms}" <<'PY'
+import json, sys, time, urllib.request
+
+repo, tag, raw_req = sys.argv[1], sys.argv[2], sys.argv[3]
+required = {p.strip() for p in raw_req.split(",") if p.strip()}
+accept = ", ".join([
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+])
+
+last_err = "unknown error"
+for attempt in range(4):
+    try:
+        tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
+        tok = json.loads(urllib.request.urlopen(tok_url, timeout=5).read())["token"]
+        req = urllib.request.Request(
+            f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}",
+            headers={"Authorization": f"Bearer {tok}", "Accept": accept},
+        )
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.loads(r.read())
+
+        if not required:
+            sys.exit(0)
+
+        found = set()
+        if isinstance(data.get("manifests"), list):
+            for m in data["manifests"]:
+                plat = m.get("platform") or {}
+                os_name, arch = plat.get("os"), plat.get("architecture")
+                if os_name and arch and arch != "unknown":
+                    found.add(f"{os_name}/{arch}")
+        elif isinstance(data.get("config"), dict) and data["config"].get("digest"):
+            cfg_req = urllib.request.Request(
+                f"https://registry-1.docker.io/v2/{repo}/blobs/{data['config']['digest']}",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            with urllib.request.urlopen(cfg_req, timeout=5) as cr:
+                cfg = json.loads(cr.read())
+            if cfg.get("os") and cfg.get("architecture"):
+                found.add(f"{cfg['os']}/{cfg['architecture']}")
+
+        missing = sorted(required - found)
+        if not missing:
+            print(f"[pipeline:manifest] Verified {repo}:{tag} platforms: {sorted(found)}")
+            sys.exit(0)
+        last_err = f"missing platform(s) {missing} in {repo}:{tag} (found: {sorted(found)})"
+    except Exception as exc:
+        last_err = str(exc)
+    if attempt < 3:
+        time.sleep(1.5)
+
+print(f"[pipeline:manifest] ERROR: Remote manifest check failed for {repo}:{tag}: {last_err}", file=sys.stderr)
+sys.exit(1)
+PY
 }
 
 # Syncs full `k8s/base` + `k8s/overlays` structure from `main` into `origin/${GITOPS_BRANCH}`,
@@ -83,8 +134,13 @@ sync_gitops_overlay() {
   if [[ -n "${EXPLICIT_IMAGE_TAG:-}" ]]; then
     IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
     derive_semver_from_tag "${IMAGE_TAG}"
-    if ! verify_image_tag_exists "${IMAGE_NAME}" "${IMAGE_TAG}"; then
-      echo "[pipeline:${env}] ERROR: Explicit tag '${IMAGE_NAME}:${IMAGE_TAG}' not found locally or on Docker Hub; aborting GitOps update to prevent ImagePullBackOff." >&2
+    if ! verify_remote_image_manifest "${IMAGE_NAME}" "${IMAGE_TAG}" "${DOCKER_PLATFORMS:-}"; then
+      echo "[pipeline:${env}] ERROR: Explicit tag '${IMAGE_NAME}:${IMAGE_TAG}' failed manifest verification; aborting GitOps update to prevent ImagePullBackOff." >&2
+      exit 1
+    fi
+  elif [[ "${env}" == "testing" ]] && [[ -n "${DOCKER_PLATFORMS:-}" ]]; then
+    if ! verify_remote_image_manifest "${IMAGE_NAME}" "${IMAGE_TAG}" "${DOCKER_PLATFORMS}"; then
+      echo "[pipeline:${env}] ERROR: Candidate '${IMAGE_NAME}:${IMAGE_TAG}' failed multi-arch verification (${DOCKER_PLATFORMS}); aborting GitOps update to prevent ImagePullBackOff." >&2
       exit 1
     fi
   fi
@@ -239,7 +295,9 @@ run_docker_build_push() {
   local platforms="${DOCKER_PLATFORMS:-linux/amd64,linux/arm64}"
 
   # Build native-arch image and pre-load KinD when running locally so pods start immediately.
-  if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  local kind_clusters=""
+  command -v kind >/dev/null 2>&1 && kind_clusters=$(kind get clusters 2>/dev/null || true)
+  if [[ $'\n'"${kind_clusters}"$'\n' == *$'\n'"${CLUSTER_NAME}"$'\n'* ]]; then
     echo "[pipeline:docker] Building local image and loading into KinD cluster '${CLUSTER_NAME}'..."
     docker build \
       -f docker/Dockerfile \
@@ -253,9 +311,24 @@ run_docker_build_push() {
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
     echo "[pipeline:docker] Logging in to Docker Hub as ${DOCKERHUB_USER_LOWER}..."
     echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USER_LOWER}" --password-stdin
-    if docker buildx inspect 2>/dev/null | grep -qE "Driver:[[:space:]]*docker-container"; then
+
+    # Capture `docker buildx inspect` into a variable instead of piping to `grep -q`
+    # so `set -o pipefail` never false-negatives on `SIGPIPE` (`exit 141`).
+    local inspect_out="" builder_args=()
+    [[ -n "${BUILDX_BUILDER:-}" ]] && builder_args=(--builder "${BUILDX_BUILDER}")
+    inspect_out=$(docker buildx inspect "${builder_args[@]}" 2>/dev/null || true)
+    if [[ "${platforms}" == *,* ]] && [[ ! "${inspect_out}" =~ Driver:[[:space:]]*docker-container ]]; then
+      echo "[pipeline:docker] Bootstrapping multi-arch buildx docker-container builder ('mica-multiarch')..."
+      docker buildx use mica-multiarch >/dev/null 2>&1 || \
+        docker buildx create --name mica-multiarch --driver docker-container --use --bootstrap >/dev/null
+      builder_args=()
+      inspect_out=$(docker buildx inspect 2>/dev/null || true)
+    fi
+
+    if [[ "${inspect_out}" =~ Driver:[[:space:]]*docker-container ]]; then
       echo "[pipeline:docker] Building & pushing multi-arch (${platforms}) tags ${IMAGE_NAME}:{${IMAGE_TAG},${semver_tag},latest}..."
       docker buildx build \
+        "${builder_args[@]}" \
         --platform "${platforms}" \
         --cache-from "type=registry,ref=${IMAGE_NAME}:buildcache" \
         --cache-to "type=registry,ref=${IMAGE_NAME}:buildcache,mode=max" \
@@ -265,6 +338,11 @@ run_docker_build_push() {
         -t "${IMAGE_NAME}:${semver_tag}" \
         -t "${IMAGE_NAME}:latest" \
         .
+      verify_remote_image_manifest "${IMAGE_NAME}" "${IMAGE_TAG}" "${platforms}"
+    elif [[ "${platforms}" == *,* ]]; then
+      echo "[pipeline:docker] ERROR: Multi-arch platforms (${platforms}) requested, but no 'docker-container' buildx builder is active." >&2
+      echo "${inspect_out}" >&2
+      exit 1
     else
       if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
         docker build \
@@ -277,6 +355,7 @@ run_docker_build_push() {
       docker push "${IMAGE_NAME}:${IMAGE_TAG}"
       docker push "${IMAGE_NAME}:${semver_tag}"
       docker push "${IMAGE_NAME}:latest"
+      verify_remote_image_manifest "${IMAGE_NAME}" "${IMAGE_TAG}" "${platforms}"
     fi
   else
     if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
@@ -371,9 +450,10 @@ case "${ACTION}" in
   deploy-testing)     run_deploy_testing ;;
   validate-testing)   run_validate_testing ;;
   promote-production) run_promote_production ;;
+  verify-manifest)    verify_remote_image_manifest "${2:-${IMAGE_NAME}}" "${3:-${IMAGE_TAG}}" "${4:-${DOCKER_PLATFORMS:-}}" ;;
   drift-check)        run_drift_check ;;
   *)
-    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|drift-check}"
+    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|verify-manifest|drift-check}"
     exit 1
     ;;
 esac
