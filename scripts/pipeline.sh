@@ -314,10 +314,21 @@ run_validate_testing() {
     --report-out "${VALIDATION_REPORT_OUT}"
 }
 
-# Stage 3D: Promotes the exact validated `testing` `newTag` to `gitops` (`k8s/overlays/production`) and aliases `:production` on Docker Hub.
+# Stage 3D: Promotes the exact validated `testing` `newTag` to `gitops` (`k8s/overlays/production`), waits for `production` rollout, and flips MLflow `@production`.
 run_promote_production() {
   sync_mlflow_metadata
   sync_gitops_overlay "production"
+
+  ensure_venv_if_needed
+  local py tracking_uri ca_env=""
+  py=$(resolve_python)
+  tracking_uri=$(resolve_mlflow_uri)
+  if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
+    ca_env="${PWD}/certs/rootCA.pem"
+  fi
+  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
+    --finalize-production \
+    --metadata-path "${METADATA_OUT}"
 
   # Maintain `:production` channel alias on Docker Hub pointing to the Last Known Good Container.
   if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]] && docker buildx version >/dev/null 2>&1; then

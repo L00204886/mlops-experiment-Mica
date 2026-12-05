@@ -179,7 +179,9 @@ jobs:
           name: mica-stage3-candidate
           path: artifacts
 
-      - name: Stage 3C - Execute 5-Check Testing Validation & Promote MLflow (@testing -> @production)
+      - name: Stage 3C - Execute 5-Check Testing Validation & Align MLflow @testing
+        env:
+          DEFER_PRODUCTION_ALIAS: "true"
         run: make validate-testing
 
       - name: Upload Testing Namespace Validation Report
