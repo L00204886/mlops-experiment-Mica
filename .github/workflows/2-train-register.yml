@@ -73,6 +73,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Only runs on GitHub-hosted `ubuntu-latest` VMs (which provide `/opt/hostedtoolcache`
       # and GitHub's pip wheel cache). Skipped on the self-hosted KinD runner pod, where
@@ -84,6 +86,10 @@ jobs:
           python-version: "3.11"
           cache: "pip"
           cache-dependency-path: "requirements/*.txt"
+
+      - name: Install Python Dependencies (Cloud Runner)
+        if: ${{ contains(needs.select-runner.outputs.runs_on, 'ubuntu-latest') }}
+        run: make install
 
       # Pulls `clean_mica.csv` produced by the exact Stage 1 run that triggered us
       # (when dispatched on drift, `TRIGGER_REASON` causes `make train` to augment with `--drift-cohort`).

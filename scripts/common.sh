@@ -146,7 +146,9 @@ ensure_venv_if_needed() {
   local venv_target=".venv"
   if [[ -d "/tmp/runner" ]]; then
     venv_target="/tmp/mica-runner-venv"
-    [[ -x "${venv_target}/bin/python" ]] && ln -sfn "${venv_target}" .venv
+    if [[ -x "${venv_target}/bin/python" ]]; then
+      ln -sfn "${venv_target}" .venv
+    fi
   fi
   local py
   py=$(resolve_python)
@@ -162,7 +164,9 @@ ensure_venv_if_needed() {
       uv venv --python 3.11 "${venv_target}"
       uv pip install -r requirements/pipeline.txt --python "${venv_target}/bin/python"
     fi
-    [[ "${venv_target}" != ".venv" ]] && ln -sfn "${venv_target}" .venv
+    if [[ "${venv_target}" != ".venv" ]]; then
+      ln -sfn "${venv_target}" .venv
+    fi
   fi
 }
 
@@ -199,6 +203,45 @@ derive_semver_from_tag() {
     MODEL_VER="${BASH_REMATCH[2]}"
     export SEMVER MODEL_VER
   fi
+}
+
+# Computes the highest published `vX.Y.<N>` patch integer across `origin/${GITOPS_BRANCH}` and Docker Hub tags.
+resolve_published_version_floor() {
+  git fetch origin "+refs/heads/${GITOPS_BRANCH}:refs/remotes/origin/${GITOPS_BRANCH}" >/dev/null 2>&1 || true
+  python3 - "${IMAGE_NAME}" "${MAJOR_MINOR}" "${GITOPS_BRANCH}" <<'PY' 2>/dev/null || echo "0"
+import json, re, subprocess, sys, urllib.request
+
+repo, mm, gitops_branch = sys.argv[1], sys.argv[2], sys.argv[3]
+pat = re.compile(rf"v?{re.escape(mm)}\.(\d+)")
+max_v = 0
+
+for env in ("production", "testing"):
+    try:
+        out = subprocess.check_output(
+            ["git", "show", f"origin/{gitops_branch}:k8s/overlays/{env}/kustomization.yaml"],
+            stderr=subprocess.DEVNULL, text=True,
+        )
+        for m in pat.finditer(out):
+            max_v = max(max_v, int(m.group(1)))
+    except Exception:
+        pass
+
+try:
+    tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
+    tok = json.loads(urllib.request.urlopen(tok_url, timeout=4).read())["token"]
+    req = urllib.request.Request(
+        f"https://registry-1.docker.io/v2/{repo}/tags/list",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    for t in json.loads(urllib.request.urlopen(req, timeout=4).read()).get("tags") or []:
+        m = pat.match(t)
+        if m:
+            max_v = max(max_v, int(m.group(1)))
+except Exception:
+    pass
+
+print(max_v)
+PY
 }
 
 # Queries live MLflow (if reachable) for the `@testing` / `@production` version,
