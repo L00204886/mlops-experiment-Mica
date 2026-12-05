@@ -23,7 +23,9 @@ from typing import Any
 def detect_major_minor(hint: str = "") -> str:
     """Auto-detect `X.Y` SemVer prefix from `hint`, `APP_VERSION`, metadata, Git tags, or `VERSION`."""
     repo_root = Path(__file__).resolve().parents[2]
+    # Tier 1: Explicit caller hint, `MAJOR_MINOR` env override, or K8s Downward API `APP_VERSION`
     candidates = [hint, os.environ.get("MAJOR_MINOR", ""), os.environ.get("APP_VERSION", "")]
+    # Tier 2: Baked container provenance (`artifacts/model_metadata.json`) inside serving pods
     meta_file = repo_root / "artifacts" / "model_metadata.json"
     if meta_file.exists():
         try:
@@ -35,6 +37,7 @@ def detect_major_minor(hint: str = "") -> str:
         m = re.match(r"^v?(\d+\.\d+)", str(item).strip())
         if m:
             return m.group(1)
+    # Tier 3: Highest semantic Git tag (`vX.Y*`) when running in a local/CI Git checkout
     if (repo_root / ".git").exists():
         try:
             tags = subprocess.check_output(
@@ -49,6 +52,7 @@ def detect_major_minor(hint: str = "") -> str:
                     return m.group(1)
         except Exception:
             pass
+    # Tier 4: Repository `VERSION` file fallback -> safe default `"1.0"`
     ver_file = repo_root / "VERSION"
     if ver_file.exists():
         m = re.match(r"^v?(\d+\.\d+)", ver_file.read_text(encoding="utf-8").strip())

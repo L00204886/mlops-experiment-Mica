@@ -2,7 +2,8 @@
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
 # Template owned by `main`. Live release tags (`newTag`, `version`, `semver`)
-# are stamped onto `origin/gitops` by `scripts/pipeline.sh` (Stages 3B & 3D).
+# are stamped onto `origin/gitops` by `scripts/pipeline.sh` (Stage 3D) ONLY after
+# Stage 3C passes; inherits 2 anti-affinity replicas at `https://mica-prod.localtest.me`.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

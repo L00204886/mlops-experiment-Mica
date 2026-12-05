@@ -28,6 +28,9 @@ from src.common.domain import detect_major_minor
 import numpy as np
 
 
+# ==============================================================================
+# 1. TLS CA Configuration & Pandera Data Contract Governance Metadata
+# ==============================================================================
 def configure_mlflow_tls(tracking_uri: str) -> None:
     """Configure verified mkcert CA trust for HTTPS MLflow, or quiet explicit insecure opt-in."""
     if os.environ.get("MLFLOW_TRACKING_INSECURE_TLS", "").lower() in ("true", "1"):
@@ -69,6 +72,9 @@ PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {
     },
 }
 
+# ==============================================================================
+# 2. Concise MLflow Experiment, Registered Model & Version Descriptions
+# ==============================================================================
 def build_experiment_description(min_r2: float = 0.80) -> str:
     """Return a concise Experiment overview rendered at the top of the MLflow Experiment page."""
     return (
@@ -102,6 +108,9 @@ EXPERIMENT_DESCRIPTION_MD = build_experiment_description()
 REGISTERED_MODEL_DESCRIPTION_MD = build_registered_model_description()
 
 
+# ==============================================================================
+# 3. Diagnostic Matplotlib Figures & Run Overview Markdown Card
+# ==============================================================================
 def create_feature_importance_figure(feature_names: list[str], importances: np.ndarray) -> plt.Figure:
     """Build a horizontal bar chart of RandomForest Gini feature importances."""
     order = np.argsort(importances)

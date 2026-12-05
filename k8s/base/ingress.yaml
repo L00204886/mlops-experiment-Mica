@@ -1,6 +1,9 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# NGINX HTTPS (:443) Ingress terminating `mkcert` TLS (`localtest-tls`).
+# Intentionally omits sticky session cookies so external requests round-robin 50/50
+# across both anti-affinity `production` replicas (`testing` patches host -> `mica-test.localtest.me`).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

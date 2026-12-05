@@ -8,7 +8,7 @@
 # Keeps `.env` as the single source of truth across local dev, Kubernetes/KinD,
 # Kustomize, ArgoCD, and GitHub Actions variables/secrets.
 #
-# Subcommands: {init|check|configure|github-secrets}
+# Subcommands: {init|check|configure|github-secrets|github-rules|github-rules-off}
 # ==============================================================================
 
 set -euo pipefail
@@ -329,7 +329,7 @@ sync_manifests() {
 # ==============================================================================
 # 3. Push Variables & Secrets to GitHub Actions (`gh` CLI)
 # ==============================================================================
-# Pushes the 8 MLOps repository variables and Docker Hub credentials to GitHub Actions via `gh`.
+# Pushes the 12 MLOps repository variables and Docker Hub/GitHub PAT secrets to GitHub Actions via `gh`.
 sync_github_secrets() {
   load_project_env
   if ! command -v gh >/dev/null 2>&1; then
@@ -348,7 +348,7 @@ sync_github_secrets() {
   fi
   if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
     gh secret set DOCKERHUB_TOKEN --body "${DOCKERHUB_TOKEN}" --repo "${GITHUB_REPO}"
-    echo "[configure_env] Synced DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, and 9 variables to ${GITHUB_REPO}."
+    echo "[configure_env] Synced DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, and 12 variables to ${GITHUB_REPO}."
   else
     echo "[configure_env] Note: DOCKERHUB_TOKEN is empty in .env; skipped secret update."
   fi

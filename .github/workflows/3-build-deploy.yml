@@ -6,19 +6,17 @@
 # ==============================================================================
 # End-to-End State Changes Across This Workflow:
 #   - Stage 3A (Docker Hub) : Builds slim 5-package `docker/Dockerfile` (baking
-#                             `model.onnx`) and pushes `v1.2.<N>-g<sha7>`, `v1.2.<N>`,
-#                             and `latest` to Docker Hub.
-#   - Stage 3B (`testing`)  : Syncs `k8s/overlays/testing/kustomization.yaml`
-#                             (`newTag` + SemVer labels) onto the dedicated `gitops`
-#                             branch via an isolated `git worktree` so ArgoCD rolls
-#                             out ONLY the `testing` pod (`main` stays 100% clean).
-#   - Stage 3C (Gate + MLflow): Runs 5 checks (`validate_gate.py`). On pass, writes
-#                             `testing_validation_report.json`, logs gate metrics to
-#                             MLflow, and transitions alias `@testing` -> `@production`.
-#                             On failure, aborts BEFORE `production` is ever touched.
-#   - Stage 3D (`production`): Copies the exact validated `newTag` from `testing` into
-#                             `k8s/overlays/production/kustomization.yaml` on `gitops`,
-#                             so ArgoCD updates the 2 `production` pods.
+#                             `model.onnx`) via multi-arch `docker buildx` (`linux/amd64,linux/arm64`)
+#                             and verifies both platforms exist in the Docker Hub OCI manifest.
+#   - Stage 3B (`testing`)  : Verifies the remote multi-arch manifest and syncs
+#                             `k8s/overlays/testing/kustomization.yaml` (`newTag` + SemVer labels)
+#                             onto `origin/gitops` so ArgoCD (15s poll) rolls out ONLY `testing`.
+#   - Stage 3C (Gate + MLflow): Waits for `testing` pod rollout, flips `@testing`, and runs 5
+#                             validation checks (`validate_gate.py`). On failure, aborts BEFORE
+#                             `production` is ever touched.
+#   - Stage 3D (`production`): Promotes the exact validated `newTag` to `origin/gitops`
+#                             (`overlays/production`), waits via headless DNS until both anti-affinity
+#                             `production` replicas serve the new tag, and flips `@production`.
 # ==============================================================================
 
 name: "3 - Build Model-Baked Container, Validate in Testing & Promote to Production"
@@ -32,7 +30,7 @@ on:
       - completed
     branches:
       - main
-  # Also triggered on-demand (or by `/monitor` drift auto-healing) with explicit version/tag.
+  # Also supports manual release pinning or rollback with an explicit version/tag.
   workflow_dispatch:
     inputs:
       model_version:

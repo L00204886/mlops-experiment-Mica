@@ -1,6 +1,7 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# Standard ClusterIP Service backing NGINX Ingress and in-cluster Stage 3C gate requests
 apiVersion: v1
 kind: Service
 metadata:
@@ -17,7 +18,9 @@ spec:
       targetPort: 5000
       protocol: TCP
 ---
-# Headless service exposing individual Pod A-records for Prometheus per-pod DNS scraping & peer drift sync
+# Headless Service (`clusterIP: None`) returning individual Pod A-records in DNS so Stage 3D
+# (`validate_gate.py --finalize-production`) verifies every `production` replica IP serves the
+# promoted container tag before flipping MLflow `@production`.
 apiVersion: v1
 kind: Service
 metadata:

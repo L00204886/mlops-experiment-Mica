@@ -1,6 +1,9 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# Infrastructure Kustomize bundle applied by `make kind-up`:
+# deploys MLflow Registry (`mlflow.yaml`), ArgoCD TLS Ingress (`argocd-ingress.yaml`),
+# and Prometheus + Grafana Unified Alerting + Auto-Heal Relay (`monitoring.yaml`).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

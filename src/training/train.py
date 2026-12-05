@@ -12,8 +12,9 @@ Pipeline Role:
   model to ONNX (`opset=15`, `artifacts/model.onnx`) and asserting numerical parity
   between `scikit-learn` and `onnxruntime` (`CPUExecutionProvider`).
 - Logs rich lineage (parameters, holdout + CV metrics, dataset SHA-256, `mlflow.data`,
-  diagnostic plots, and `ModelSignature`) to MLflow and registers the candidate model
-  version under `donegal-mica-api` with `@testing` alias and visible SemVer tags.
+  diagnostic plots, and `ModelSignature`) to MLflow and stages the new model version
+  under `donegal-mica-api` with the `@candidate` alias and visible SemVer tags (so live
+  `@testing` / `@production` aliases flip only when each Kubernetes rollout completes).
 """
 
 from __future__ import annotations
@@ -380,7 +381,7 @@ def train_and_export(
         mlflow.log_artifact(str(onnx_path), artifact_path="onnx")
         mlflow.log_artifact(str(reference_path), artifact_path="drift_baseline")
 
-    # 10. Set Registered Model Description, Monotonic Version Floor, `@testing` Alias & SemVer Tags
+    # 10. Set Registered Model Description, Monotonic Version Floor, `@candidate` Alias & SemVer Tags
     min_model_ver = int(os.environ.get("MIN_MODEL_VER", "0") or "0")
     registered_version = getattr(model_info, "registered_model_version", None)
     try:
@@ -396,6 +397,7 @@ def train_and_export(
                 registered_version = str(max(int(v.version) for v in versions))
 
         # Advance ephemeral (`./mlruns`) or fresh KinD registries past the published GitOps/Docker Hub floor
+        # (`MIN_MODEL_VER`) by creating/deleting stepping versions so `v1.2.<N>` stays strictly monotonic.
         if min_model_ver > 0 and int(registered_version or 0) <= min_model_ver:
             target_ver = min_model_ver + 1
             cur_ver = int(registered_version or 0)

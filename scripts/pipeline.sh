@@ -9,13 +9,14 @@
 # Subcommands:
 #   - ingest-clean       : Stage 1 raw synthesis (`generate.py`) + Pandera cleaning (`clean.py`)
 #   - select-runner      : Output JSON runner array for GitHub Actions (KinD vs ubuntu-latest)
-#   - train              : Stage 2 training, MLflow @testing registration, R2 >= 0.80 gate & ONNX export
+#   - train              : Stage 2 training, MLflow `@candidate` registration, R2 >= 0.80 gate & ONNX export
 #   - ensure-artifacts   : Ensure model.onnx and reference_data.csv exist before container build or drift check
-#   - docker-build-push  : Stage 3A slim Docker build and Docker Hub push (v1.2.N-gSHA, v1.2.N, latest)
+#   - docker-build-push  : Stage 3A slim multi-arch Docker build + Docker Hub OCI manifest verification
 #   - deploy-testing     : Stage 3B push candidate newTag to `gitops` branch (`k8s/overlays/testing`) & deploy to testing
-#   - validate-testing   : Stage 3C run 5-check validation on testing namespace & promote MLflow -> @production
-#   - promote-production : Stage 3D promote validated testing newTag to `gitops` branch (`k8s/overlays/production`)
-#   - drift-retrain      : Stage 4 Evidently drift monitor and automated Stage 2 dispatch
+#   - validate-testing   : Stage 3C run 5-check validation on testing namespace & align MLflow `@testing`
+#   - promote-production : Stage 3D promote validated newTag to `gitops` (`production`), verify pods & flip `@production`
+#   - verify-manifest    : Verify remote Docker Hub OCI manifest contains all required OS/CPU platforms
+#   - drift-check        : Stage 4 offline Evidently HTML drift report (`artifacts/drift_report.html`)
 # ==============================================================================
 
 set -euo pipefail
@@ -145,6 +146,8 @@ sync_gitops_overlay() {
     fi
   fi
 
+  # Check out `origin/gitops` in a temporary detached `git worktree` so Stage 3B/3D commits
+  # never pollute `main` or trigger infinite GitHub Actions push loops.
   if [[ "${COMMIT_AND_PUSH:-true}" == "true" ]] && git fetch origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
     wt_dir=$(mktemp -d "${TMPDIR:-/tmp}/mica-gitops-XXXXXX")
     trap '[[ -n "${wt_dir:-}" ]] && { git worktree remove --force "${wt_dir}" >/dev/null 2>&1 || rm -rf "${wt_dir}"; }; trap - RETURN' RETURN
@@ -249,7 +252,7 @@ run_select_runner() {
   fi
 }
 
-# Stage 2: Trains RandomForest, enforces Gate 1 (`R2 >= MIN_R2`), registers `@testing` in MLflow, and exports `model.onnx` + `reference_data.csv`.
+# Stage 2: Trains RandomForest, enforces Gate 1 (`R2 >= MIN_R2`), stages `@candidate` in MLflow, and exports `model.onnx` + `reference_data.csv`.
 run_train() {
   ensure_venv_if_needed
   local py tracking_uri ca_env="" floor="0"

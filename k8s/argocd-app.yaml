@@ -1,6 +1,15 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# ArgoCD Dual-Environment GitOps Applications (`k8s/argocd-app.yaml`)
+# ==============================================================================
+# Both Applications watch the dedicated `gitops` state branch (polled every 15s via
+# `argocd-cm` `timeout.reconciliation: 15s`) rather than `main`, decoupling application
+# source-code commits from declarative Kubernetes rollout state:
+#   1. `donegal-mica-testing`    -> `k8s/overlays/testing`    (updated in Stage 3B)
+#   2. `donegal-mica-production` -> `k8s/overlays/production` (updated in Stage 3D only after 5-check gate passes)
+# `prune: true` + `selfHeal: true` automatically reconcile manual cluster drift back to Git.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

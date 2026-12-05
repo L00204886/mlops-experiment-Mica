@@ -1,6 +1,19 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# Observability & Closed-Loop Auto-Heal Stack (`k8s/infra/monitoring.yaml`)
+# ==============================================================================
+# Synchronized from `.env` via `make configure` (`scripts/configure_env.sh`):
+#   1. Prometheus (2s pod SD): Scrapes ONLY `Running + Ready + non-terminating`
+#      serving pods in `production` & `testing` plus the auto-heal relay (:9095).
+#   2. Grafana Unified Alerting (`MicaDataDriftAutoHeal`): Evaluates `mica_drift_share`
+#      every 10s (`for: 10s`, `> 0.299`) and POSTs firing alerts to `127.0.0.1:9095/webhook`.
+#   3. `github-dispatch-relay` Sidecar: Isolates `GITHUB_PAT` strictly inside `mlops-infra`
+#      (zero CI tokens in serving pods), enforces a 300s single-flight cooldown lock,
+#      dispatches `2-train-register.yml`, and exports live `WF1/WF2/WF3` status gauges.
+# ==============================================================================
+# 1. Prometheus Read-Only Pod Discovery RBAC & ConfigMap
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -212,6 +225,7 @@ spec:
                 port:
                   number: 9090
 ---
+# 2. Grafana Datasource, Unified Alerting, Auto-Heal Webhook Relay & 10-Panel Dashboard
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -338,7 +352,15 @@ data:
             type: threshold
   relay.py: |
     #!/usr/bin/env python3
-    """Minimal Grafana Webhook -> GitHub Actions Dispatch Relay & Pipeline Exporter (mlops-infra only)."""
+    """Minimal Grafana Webhook -> GitHub Actions Dispatch Relay & Pipeline Exporter (mlops-infra only).
+
+    Responsibilities:
+    1. Receives POST `/webhook` from Grafana Unified Alerting (`MicaDataDriftAutoHeal`),
+       guards against duplicate triggers via a 300s single-flight lock, and dispatches
+       `2-train-register.yml` (`trigger_reason=drift_grafana_webhook_auto_heal`).
+    2. Polls GitHub Actions REST API (5s TTL cache + 10s optimistic QUEUED state on dispatch)
+       so Prometheus/Grafana render live `WF1 / WF2 / WF3` pipeline tiles without browser tokens.
+    """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import json, os, threading, time, urllib.request
 
@@ -360,16 +382,18 @@ data:
     }
 
     def _encode_run_state(run: dict) -> int:
+        """Map GitHub workflow run status/conclusion to Grafana Stat threshold codes (0..3)."""
         st = str(run.get("status") or "")
         if st == "in_progress":
-            return 3
+            return 3  # RUNNING (blue)
         if st in ("queued", "waiting", "requested", "pending"):
-            return 2
+            return 2  # QUEUED (yellow)
         if st == "completed":
-            return 1 if run.get("conclusion") == "success" else 0
+            return 1 if run.get("conclusion") == "success" else 0  # 1=SUCCESS (green), 0=FAILED (red)
         return 1
 
     def _get_workflow_states() -> dict[str, int]:
+        """Return latest WF1/WF2/WF3 state codes on `GIT_BRANCH` with 5s rate-limit caching."""
         now = time.monotonic()
         with LOCK:
             cached_age = now - STATE["gh_cache_ts"]
@@ -1700,6 +1724,7 @@ data:
       "version": 9
     }
 ---
+# 3. Grafana + Auto-Heal Webhook Sidecar Deployment, Service & HTTPS Ingress
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -1774,6 +1799,8 @@ spec:
             - name: grafana-dashboards-json
               mountPath: /var/lib/grafana/dashboards/donegal-mica-mlops.json
               subPath: donegal-mica-mlops.json
+        # Sidecar listening on 127.0.0.1:9095/webhook (for Grafana Alerting) and :9095/metrics
+        # (for Prometheus), keeping `GITHUB_PAT` isolated inside `mlops-infra`.
         - name: github-dispatch-relay
           image: python:3.11-slim
           imagePullPolicy: IfNotPresent

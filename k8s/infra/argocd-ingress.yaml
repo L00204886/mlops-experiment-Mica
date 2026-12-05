@@ -1,6 +1,8 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# Terminates trusted `mkcert` HTTPS (:443) at NGINX Ingress (`https://argocd.localtest.me`)
+# and forwards internally over HTTP (`server.insecure=true`) to avoid TLS redirect loops.
 apiVersion: v1
 kind: Namespace
 metadata:

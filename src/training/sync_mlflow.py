@@ -70,6 +70,9 @@ import onnxruntime as ort
 import pandas as pd
 
 
+# ==============================================================================
+# 1. Live Container Provenance Probe & Baked Artifact Extraction
+# ==============================================================================
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -135,6 +138,9 @@ def _extract_container_artifacts(container_image: str, dest_dir: Path) -> Path:
     return extracted
 
 
+# ==============================================================================
+# 2. Legacy Placeholder Cleanup & Single-Run MLflow Registry Hydration
+# ==============================================================================
 def _purge_bootstrap_runs(client: MlflowClient, experiment_id: str) -> int:
     """Delete any legacy `bootstrap-sync-v*` runs and associated dummy model versions."""
     runs = client.search_runs(
