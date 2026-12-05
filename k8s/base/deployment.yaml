@@ -58,6 +58,12 @@ spec:
               value: "/app/artifacts/model.onnx"
             - name: INFERENCE_LOG_PATH
               value: "/app/data/inference_logs.csv"
+            - name: DRIFT_WINDOW_SIZE
+              value: "300"
+            - name: DRIFT_MIN_SAMPLES
+              value: "100"
+            - name: DRIFT_LOOKBACK_DAYS
+              value: "30"
             - name: APP_VERSION
               valueFrom:
                 fieldRef:
