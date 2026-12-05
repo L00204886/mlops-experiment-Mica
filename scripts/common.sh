@@ -285,8 +285,11 @@ sync_mlflow_metadata() {
   mlflow_base=$(resolve_mlflow_uri)
   meta_ver=$(read_metadata_version "${METADATA_OUT}")
 
-  if [[ "${mlflow_base}" == http* ]]; then
-    live_ver=$(curl -kfsS --max-time 2 "${mlflow_base}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME}" 2>/dev/null | python3 -c '
+  if [[ -n "${meta_ver}" ]]; then
+    MODEL_VER="${meta_ver}"
+  else
+    if [[ "${mlflow_base}" == http* ]]; then
+      live_ver=$(curl -kfsS --max-time 2 "${mlflow_base}/api/2.0/mlflow/registered-models/get?name=${MLFLOW_MODEL_NAME}" 2>/dev/null | python3 -c '
 import json, sys
 try:
     rm = json.load(sys.stdin).get("registered_model", {})
@@ -297,13 +300,9 @@ try:
 except Exception:
     pass
 ' 2>/dev/null || echo "")
+    fi
+    [[ -n "${live_ver}" ]] && MODEL_VER="${live_ver}"
   fi
-
-  if [[ -n "${live_ver}" && -n "${meta_ver}" && "${live_ver}" =~ ^[0-9]+$ && "${meta_ver}" =~ ^[0-9]+$ ]]; then
-    (( meta_ver > live_ver )) && live_ver="${meta_ver}"
-  fi
-  [[ -z "${live_ver}" ]] && live_ver="${meta_ver}"
-  [[ -n "${live_ver}" ]] && MODEL_VER="${live_ver}"
   MODEL_VER="${MODEL_VER:-1}"
   SEMVER="${MAJOR_MINOR}.${MODEL_VER}"
   if [[ -n "${EXPLICIT_IMAGE_TAG:-}" ]]; then

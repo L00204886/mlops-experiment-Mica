@@ -52,9 +52,9 @@ permissions:
   contents: write
   actions: read
 
-# Queue back-to-back CD runs in order so pushes to `origin/gitops` never race.
+# Share one pipeline lock across WF2 & WF3 (WF3 starts after WF2 completes and holds the lock until production rolls out).
 concurrency:
-  group: stage3-cd-gitops
+  group: mlops-release-pipeline
   cancel-in-progress: false
 
 jobs:

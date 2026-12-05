@@ -937,7 +937,7 @@ data:
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "description": "Model version currently holding the @production alias in MLflow Model Registry.",
+          "description": "Live SemVer currently assigned to @production and @testing in MLflow Model Registry.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -955,7 +955,28 @@ data:
               },
               "unit": "none"
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "orange",
+                          "value": null
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
           },
           "gridPos": {
             "x": 0,
@@ -965,7 +986,7 @@ data:
           },
           "id": 10,
           "options": {
-            "colorMode": "value",
+            "colorMode": "background",
             "graphMode": "none",
             "justifyMode": "center",
             "orientation": "vertical",
@@ -982,13 +1003,13 @@ data:
             {
               "expr": "max by (registry_semver) (mica_build_info{environment=\"production\"} and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "instant": true,
-              "legendFormat": "@production  {{registry_semver}}",
+              "legendFormat": "@production: {{registry_semver}}",
               "refId": "A"
             },
             {
               "expr": "max by (registry_semver) (mica_build_info{environment=\"testing\"} and on(pod) (up{job=\"donegal-mica-pods\"} == 1))",
               "instant": true,
-              "legendFormat": "@testing  {{registry_semver}}",
+              "legendFormat": "@testing: {{registry_semver}}",
               "refId": "B"
             }
           ],
@@ -1676,7 +1697,7 @@ data:
       },
       "title": "Donegal Mica MLOps Health, Drift, Provenance & Kubernetes Dashboard",
       "uid": "donegal-mica-mlops",
-      "version": 8
+      "version": 9
     }
 ---
 apiVersion: apps/v1
