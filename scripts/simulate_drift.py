@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
+"""External Coastal-Surge Drift Traffic Client (`scripts/simulate_drift.py`).
+
+Sends 300 realistic high-risk Inishowen coastal property requests (`POST /predict`)
+to `https://mica-prod.localtest.me` so Prometheus & Grafana detect >= 30% feature
+drift across both `production` replicas and trigger closed-loop auto-healing.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import random
+import ssl
+import sys
+import time
+import urllib.request
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    ca_path = Path("certs/rootCA.pem")
+    if ca_path.exists():
+        return ssl.create_default_context(cafile=str(ca_path))
+    return ssl._create_unverified_context()
+
+
+def _make_coastal_surge_payload(rng: random.Random) -> bytes:
+    return json.dumps(
+        {
+            "year_built": rng.randint(2001, 2007),
+            "supplier_risk": round(rng.uniform(0.85, 0.98), 3),
+            "distance_to_risk_zone_km": round(rng.uniform(1.0, 7.5), 2),
+            "rainfall_index": round(rng.uniform(0.80, 0.95), 3),
+            "distance_to_coast_km": round(rng.uniform(0.5, 4.5), 2),
+            "crack_severity": round(rng.uniform(7.0, 9.8), 2),
+        }
+    ).encode("utf-8")
+
+
+def main() -> None:
+    host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
+    grafana_host = os.environ.get("GRAFANA_HOST", "grafana.localtest.me")
+    url = os.environ.get("TARGET_URL", f"https://{host}/predict")
+    n_requests = int(os.environ.get("DRIFT_SAMPLES", "300"))
+
+    rng = random.Random(2004)
+    payloads = [_make_coastal_surge_payload(rng) for _ in range(n_requests)]
+    ssl_ctx = _build_ssl_context()
+
+    def _send(body: bytes) -> bool:
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json", "Connection": "close"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=ssl_ctx) as resp:
+            resp.read()
+            return resp.status == 200
+
+    t0 = time.perf_counter()
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            ok = sum(1 for passed in pool.map(_send, payloads) if passed)
+    except Exception as exc:
+        print(f"[simulate-drift] ERROR reaching {url}: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    elapsed = time.perf_counter() - t0
+    print(f"[simulate-drift] Sent {ok}/{n_requests} coastal-surge predictions to {url} in {elapsed:.2f}s ({ok / max(elapsed, 0.01):.0f} req/s).")
+    print(f"[simulate-drift] Watch Grafana turn RED -> fire webhook -> auto-heal via ArgoCD: https://{grafana_host}")
+
+
+if __name__ == "__main__":
+    main()
