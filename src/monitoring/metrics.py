@@ -60,11 +60,6 @@ CONTRACT_VIOLATIONS_TOTAL = Counter(
     "mica_contract_violations_total",
     "Total number of HTTP 400 feature contract violations rejected",
 )
-RETRAIN_TRIGGERS_TOTAL = Counter(
-    "mica_retrain_triggers_total",
-    "Total number of closed-loop retraining pipeline executions",
-    ["mode"],
-)
 LAST_PREDICTED_SCORE = Gauge(
     "mica_last_predicted_score",
     "Most recent predicted Donegal mica_risk_score (0-10)",
@@ -158,8 +153,6 @@ def set_build_info_gauge(
 # series instead of `null` (preventing Grafana from falling back to terminated pod history).
 for _tier in ("LOW", "MODERATE", "HIGH"):
     PREDICTIONS_TOTAL.labels(risk_tier=_tier)
-for _mode in ("auto_drift_threshold", "manual_operator", "closed_loop_auto_heal"):
-    RETRAIN_TRIGGERS_TOTAL.labels(mode=_mode)
 
 
 # ==============================================================================

@@ -25,7 +25,7 @@ export PYTHON_BIN := $(PYTHON)
 .PHONY: help env-init env-check configure github-secrets github-rules github-rules-off \
         install ingest-clean train test \
         docker-build-push deploy-testing validate-testing promote-production \
-        drift-check drift-retrain all \
+        drift-check drift-retrain simulate-drift all \
         kind-up kind-recreate mlflow-reset kind-start kind-stop kind-delete \
         k8s-status dockerhub-status
 
@@ -81,6 +81,9 @@ drift-check: ## Stage 4A: Run Evidently drift check locally (simulated shift, no
 
 drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 if drift >= 30%
 	bash scripts/pipeline.sh drift-retrain
+
+simulate-drift: ## Send 300 coastal-surge POST /predict requests to production to trigger Grafana Auto-Heal
+	$(PYTHON) scripts/simulate_drift.py
 
 all: ingest-clean train test validate-testing drift-check ## Run full local MLOps pipeline + pytest + gate + drift check
 

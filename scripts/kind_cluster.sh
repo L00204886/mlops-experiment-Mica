@@ -119,13 +119,13 @@ setup_tls_certificates() {
 }
 
 # ==============================================================================
-# 3. GitHub Credentials (ArgoCD + Simulator) & Self-Hosted KinD Runner
+# 3. GitHub Credentials (ArgoCD + Grafana Relay) & Self-Hosted KinD Runner
 # ==============================================================================
-# Injects GitHub credentials into the cluster:
+# Injects GitHub credentials into infrastructure namespaces only:
 #   - `github-repo-creds` (argocd): lets ArgoCD poll/sync the Git repository.
-#   - `github-ops-secret` (testing/prod): lets the `/monitor` Simulator commit tags & dispatch CI.
+#   - `github-ops-secret` (mlops-infra): lets the Grafana webhook relay dispatch Stage 2 CI.
 configure_argocd_repo_secret() {
-  local gh_pat="${GITHUB_TOKEN:-}"
+  local gh_pat="${GITHUB_PAT:-${GITHUB_TOKEN:-}}"
   if [[ -z "${gh_pat}" ]] && command -v gh >/dev/null 2>&1; then
     gh_pat=$(gh auth token 2>/dev/null || echo "")
   fi
@@ -145,12 +145,10 @@ stringData:
   username: ${GITHUB_USER}
   password: ${gh_pat}
 EOF
-  local ns
-  for ns in "${TESTING_NAMESPACE}" "${PRODUCTION_NAMESPACE}"; do
-    kubectl create secret generic github-ops-secret -n "${ns}" \
-      --from-literal=GITHUB_PAT="${gh_pat}" \
-      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  done
+  ensure_namespaces "mlops-infra"
+  kubectl create secret generic github-ops-secret -n mlops-infra \
+    --from-literal=GITHUB_PAT="${gh_pat}" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
 # Mints a short-lived runner registration token via `gh api` and deploys `github-runner.yaml`.

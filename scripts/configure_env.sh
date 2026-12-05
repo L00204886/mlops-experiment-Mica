@@ -94,10 +94,9 @@ sync_manifests() {
   sed_inplace "k8s/argocd-app.yaml" \
     "s|repoURL: .*|repoURL: https://github.com/${GITHUB_REPO}.git|g" \
     "s|targetRevision: .*|targetRevision: ${GITOPS_BRANCH}|g"
-  sed_inplace "k8s/base/deployment.yaml" \
+  sed_inplace "k8s/infra/monitoring.yaml" \
     "/name: GITHUB_REPO/{n;s|value: .*|value: \"${GITHUB_REPO}\"|;}" \
-    "/name: GIT_BRANCH/{n;s|value: .*|value: \"${GIT_BRANCH}\"|;}" \
-    "/name: GITOPS_BRANCH/{n;s|value: .*|value: \"${GITOPS_BRANCH}\"|;}"
+    "/name: GIT_BRANCH/{n;s|value: .*|value: \"${GIT_BRANCH}\"|;}"
   sed_inplace "k8s/infra/github-runner.yaml" \
     "/name: REPO_URL/{n;s|value: .*|value: \"https://github.com/${GITHUB_REPO}\"|;}" \
     "/name: RUNNER_NAME/{n;s|value: .*|value: \"${RUNNER_NAME}\"|;}" \

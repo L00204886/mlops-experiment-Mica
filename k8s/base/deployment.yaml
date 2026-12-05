@@ -74,20 +74,6 @@ spec:
                   fieldPath: metadata.labels['app.kubernetes.io/environment']
             - name: MLFLOW_TRACKING_URI
               value: "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
-            - name: TESTING_SERVICE_URL
-              value: "http://donegal-mica-api.testing.svc.cluster.local:5000"
-            - name: GITHUB_REPO
-              value: "L00204886/mlops-experiment-Mica"
-            - name: GIT_BRANCH
-              value: "main"
-            - name: GITOPS_BRANCH
-              value: "gitops"
-            - name: GITHUB_PAT
-              valueFrom:
-                secretKeyRef:
-                  name: github-ops-secret
-                  key: GITHUB_PAT
-                  optional: true
           livenessProbe:
             httpGet:
               path: /health

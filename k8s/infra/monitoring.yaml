@@ -102,6 +102,11 @@ data:
             action: replace
             target_label: mlflow_alias
 
+      - job_name: "grafana-auto-heal-relay"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["grafana.mlops-infra.svc.cluster.local:9095"]
+
       - job_name: "prometheus"
         static_configs:
           - targets: ["localhost:9090"]
@@ -285,6 +290,173 @@ data:
         options:
           path: /var/lib/grafana/dashboards
 
+  alerting.yml: |
+    apiVersion: 1
+    contactPoints:
+      - orgId: 1
+        name: donegal-mica-webhook
+        receivers:
+          - uid: mica_auto_heal_wh
+            type: webhook
+            disableResolveMessage: false
+            settings:
+              url: http://127.0.0.1:9095/webhook
+              httpMethod: POST
+    policies:
+      - orgId: 1
+        receiver: donegal-mica-webhook
+        group_by: ["alertname", "environment"]
+        group_wait: 0s
+        group_interval: 5s
+        repeat_interval: 15m
+    groups:
+      - orgId: 1
+        name: donegal-mica-auto-heal
+        folder: Donegal Mica Alerts
+        interval: 10s
+        rules:
+          - uid: mica_drift_auto_heal
+            title: MicaDataDriftAutoHeal
+            condition: C
+            for: 10s
+            noDataState: OK
+            execErrState: OK
+            annotations:
+              summary: "Production Donegal Mica feature drift >= 30% — dispatching Stage 2 retraining"
+            labels:
+              severity: critical
+              environment: production
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  expr: max(mica_drift_share{environment="production"} and on(pod) (up{job="donegal-mica-pods"} == 1)) or vector(0)
+                  instant: true
+                  intervalMs: 1000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 0
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  reducer: last
+                  refId: B
+                  type: reduce
+              - refId: C
+                relativeTimeRange:
+                  from: 0
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params: [0.299]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [C]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: B
+                  refId: C
+                  type: threshold
+
+  relay.py: |
+    #!/usr/bin/env python3
+    """Minimal Grafana Webhook -> GitHub Actions Dispatch Relay (mlops-infra only)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json, os, threading, time, urllib.request
+
+    COOLDOWN_S = 300.0
+    LOCK = threading.Lock()
+    STATE = {"dispatches": 0, "last_ts": -COOLDOWN_S}
+
+    class RelayHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def _reply(self, code: int, body: str, ctype: str = "application/json") -> None:
+            data = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            if self.path == "/metrics":
+                in_cd = 1 if (time.monotonic() - STATE["last_ts"]) < COOLDOWN_S else 0
+                lines = (
+                    "# TYPE mica_retrain_triggers_total counter\n"
+                    f'mica_retrain_triggers_total{{environment="production",mode="grafana_alert_webhook"}} {STATE["dispatches"]}\n'
+                    "# TYPE mica_relay_cooldown_active gauge\n"
+                    f'mica_relay_cooldown_active{{environment="production"}} {in_cd}\n'
+                )
+                return self._reply(200, lines, "text/plain; version=0.0.4")
+            self._reply(200, '{"status":"ok"}')
+
+        def do_POST(self) -> None:
+            n = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n > 0 else {}
+            if payload.get("status") != "firing":
+                print(f"[relay] Alert state={payload.get('status')} (no dispatch needed)", flush=True)
+                return self._reply(200, '{"action":"ignored_non_firing"}')
+            token = os.environ.get("GITHUB_PAT", "").strip()
+            repo = os.environ.get("GITHUB_REPO", "L00204886/mlops-experiment-Mica")
+            branch = os.environ.get("GIT_BRANCH", "main")
+            with LOCK:
+                now = time.monotonic()
+                if (now - STATE["last_ts"]) < COOLDOWN_S:
+                    print("[relay] Single-flight 5m cooldown active; skipping duplicate webhook", flush=True)
+                    return self._reply(200, '{"action":"cooldown_skipped"}')
+                if not token:
+                    print("[relay] WARNING: GITHUB_PAT missing in mlops-infra", flush=True)
+                    return self._reply(200, '{"action":"missing_pat"}')
+                req = urllib.request.Request(
+                    f"https://api.github.com/repos/{repo}/actions/workflows/2-train-register.yml/dispatches",
+                    data=json.dumps({
+                        "ref": branch,
+                        "inputs": {"trigger_reason": "drift_grafana_webhook_auto_heal", "runner_mode": "auto"},
+                    }).encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/vnd.github+json",
+                        "Content-Type": "application/json",
+                        "User-Agent": "donegal-mica-grafana-relay",
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=6) as resp:
+                        code = resp.status
+                    if code in (200, 201, 204):
+                        STATE["last_ts"] = now
+                        STATE["dispatches"] += 1
+                        print(f"[relay] Dispatched 2-train-register.yml (#{STATE['dispatches']})", flush=True)
+                        return self._reply(200, '{"action":"dispatched"}')
+                except Exception as exc:
+                    print(f"[relay] GitHub dispatch failed: {exc}", flush=True)
+            self._reply(502, '{"action":"dispatch_error"}')
+
+    if __name__ == "__main__":
+        print("[relay] Listening on 0.0.0.0:9095", flush=True)
+        ThreadingHTTPServer(("0.0.0.0", 9095), RelayHandler).serve_forever()
+
   donegal-mica-mlops.json: |
     {
       "annotations": {
@@ -301,13 +473,6 @@ data:
           "title": "Predictor UI (Prod)",
           "type": "link",
           "url": "https://mica-prod.localtest.me"
-        },
-        {
-          "icon": "sliders-v-alt",
-          "targetBlank": true,
-          "title": "Drift Simulator (/monitor)",
-          "type": "link",
-          "url": "https://mica-prod.localtest.me/monitor"
         },
         {
           "icon": "shield",
@@ -1342,7 +1507,7 @@ data:
             "colorMode": "value",
             "graphMode": "none",
             "justifyMode": "center",
-            "orientation": "vertical",
+            "orientation": "horizontal",
             "reduceOptions": {
               "calcs": [
                 "lastNotNull"
@@ -1356,23 +1521,17 @@ data:
             {
               "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\"}) or vector(0)",
               "instant": true,
-              "legendFormat": "Total Retrains",
+              "legendFormat": "Grafana Webhook Dispatches",
               "refId": "A"
             },
             {
-              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\", mode=\"auto_drift_threshold\"}) or vector(0)",
+              "expr": "max(mica_relay_cooldown_active{environment=\"$environment\"}) or vector(0)",
               "instant": true,
-              "legendFormat": "Auto Drift",
+              "legendFormat": "5m Cooldown Lock",
               "refId": "B"
-            },
-            {
-              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\", mode=~\"closed_loop_auto_heal|manual_operator\"}) or vector(0)",
-              "instant": true,
-              "legendFormat": "Operator / Heal",
-              "refId": "C"
             }
           ],
-          "title": "Retraining Dispatches by Mode ($environment)",
+          "title": "Grafana Auto-Heal Webhook ($environment)",
           "type": "stat"
         },
         {
@@ -2065,7 +2224,7 @@ data:
       },
       "title": "Donegal Mica MLOps Health, Drift, Provenance & Kubernetes Dashboard",
       "uid": "donegal-mica-mlops",
-      "version": 3
+      "version": 4
     }
 ---
 apiVersion: apps/v1
@@ -2101,6 +2260,8 @@ spec:
               value: "/var/lib/grafana/dashboards/donegal-mica-mlops.json"
             - name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL
               value: "1s"
+            - name: GF_UNIFIED_ALERTING_ENABLED
+              value: "true"
             - name: GF_SECURITY_ALLOW_EMBEDDING
               value: "true"
           ports:
@@ -2126,9 +2287,47 @@ spec:
             - name: grafana-dashboards-prov
               mountPath: /etc/grafana/provisioning/dashboards/dashboards.yml
               subPath: dashboards.yml
+            - name: grafana-alerting-prov
+              mountPath: /etc/grafana/provisioning/alerting/alerting.yml
+              subPath: alerting.yml
             - name: grafana-dashboards-json
               mountPath: /var/lib/grafana/dashboards/donegal-mica-mlops.json
               subPath: donegal-mica-mlops.json
+        - name: github-dispatch-relay
+          image: python:3.11-slim
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-u", "/etc/grafana-relay/relay.py"]
+          env:
+            - name: GITHUB_REPO
+              value: "L00204886/mlops-experiment-Mica"
+            - name: GIT_BRANCH
+              value: "main"
+            - name: GITHUB_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: github-ops-secret
+                  key: GITHUB_PAT
+                  optional: true
+          ports:
+            - containerPort: 9095
+              name: relay
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9095
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "48Mi"
+            limits:
+              cpu: "100m"
+              memory: "96Mi"
+          volumeMounts:
+            - name: grafana-relay-script
+              mountPath: /etc/grafana-relay/relay.py
+              subPath: relay.py
       volumes:
         - name: grafana-datasources
           configMap:
@@ -2136,7 +2335,13 @@ spec:
         - name: grafana-dashboards-prov
           configMap:
             name: grafana-provisioning
+        - name: grafana-alerting-prov
+          configMap:
+            name: grafana-provisioning
         - name: grafana-dashboards-json
+          configMap:
+            name: grafana-provisioning
+        - name: grafana-relay-script
           configMap:
             name: grafana-provisioning
 ---
@@ -2155,6 +2360,9 @@ spec:
     - name: http
       port: 3000
       targetPort: 3000
+    - name: relay
+      port: 9095
+      targetPort: 9095
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
