@@ -87,6 +87,10 @@ jobs:
           cache: "pip"
           cache-dependency-path: "requirements/*.txt"
 
+      - name: Install Python Dependencies (Cloud Runner)
+        if: ${{ contains(needs.select-runner.outputs.runs_on, 'ubuntu-latest') }}
+        run: make install
+
       # Executes `scripts/pipeline.sh drift-retrain` -> `src/monitoring/drift_cli.py`:
       # - Runs Evidently with `--no-exit-code` so the HTML report always saves, parses
       #   `drift_detected`, and dispatches `2-train-register.yml` when drift >= 30%.

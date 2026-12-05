@@ -237,7 +237,7 @@ install_ingress_and_argocd() {
 # Reads the Last Known Good `newTag` from `origin/${GITOPS_BRANCH}:k8s/overlays/<env>/kustomization.yaml`.
 resolve_gitops_overlay_tag() {
   local env="${1:-production}" tag=""
-  if git fetch origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
+  if git fetch origin "+refs/heads/${GITOPS_BRANCH}:refs/remotes/origin/${GITOPS_BRANCH}" >/dev/null 2>&1; then
     tag=$(git show "origin/${GITOPS_BRANCH}:k8s/overlays/${env}/kustomization.yaml" 2>/dev/null | awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' || true)
   fi
   [[ "${tag}" == "latest" ]] && tag=""
@@ -307,7 +307,7 @@ print(f"[kind_cluster:mlflow] Aligned MLflow Registry @production -> v{target_v}
 ' || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
 }
 
-# Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or runs cold v1 bootstrap if none exists yet).
+# Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or builds monotonic `v1.2.<floor+1>` if missing/regressed).
 bootstrap_and_promote() {
   echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana)..."
   kubectl apply -k k8s/infra
@@ -316,9 +316,18 @@ bootstrap_and_promote() {
   wait_rollout "mlops-infra" "mlflow-tracking" "120s"
   wait_https_health "${MLFLOW_HOST}" "/health"
 
-  local last_good_prod last_good_test
+  local last_good_prod last_good_test floor prod_ver=0
   last_good_prod=$(resolve_gitops_overlay_tag "production")
   last_good_test=$(resolve_gitops_overlay_tag "testing")
+  floor=$(resolve_published_version_floor)
+  if [[ "${last_good_prod}" =~ ^v[0-9]+\.[0-9]+\.([0-9]+) ]]; then
+    prod_ver="${BASH_REMATCH[1]}"
+  fi
+
+  if [[ -n "${last_good_prod}" ]] && (( prod_ver < floor )); then
+    echo "[kind_cluster] Skipping regressed tag '${last_good_prod}' on '${GITOPS_BRANCH}' (patch ${prod_ver} < published floor ${floor}); building monotonic v${MAJOR_MINOR}.$((floor + 1))..."
+    last_good_prod=""
+  fi
 
   if [[ -n "${last_good_prod}" ]] && [[ "${INSTALL_ARGOCD}" == "true" ]] && \
      { docker image inspect "${IMAGE_NAME}:${last_good_prod}" >/dev/null 2>&1 || docker pull "${IMAGE_NAME}:${last_good_prod}" >/dev/null 2>&1; }; then
@@ -344,21 +353,19 @@ bootstrap_and_promote() {
     return 0
   fi
 
-  # Cold First-Time Bootstrap Fallback (only when no Last Known Good image exists on `gitops` / Docker Hub yet)
-  echo "[kind_cluster] No existing Last Known Good image found; running initial v1 cold bootstrap..."
+  # Cold / Monotonic Recovery Bootstrap (when no non-regressed Last Known Good image exists yet)
+  echo "[kind_cluster] Running monotonic local build & promotion (v${MAJOR_MINOR}.$((floor + 1)))..."
   MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" bash scripts/pipeline.sh train
-  preload_cluster_images
+  bash scripts/pipeline.sh docker-build-push
 
-  kubectl apply -k k8s/overlays/testing
-  wait_rollout "${TESTING_NAMESPACE}" "donegal-mica-api" "120s"
+  bash scripts/pipeline.sh deploy-testing
   wait_https_health "${APP_TEST_HOST}"
 
   MLFLOW_TRACKING_URI="https://${MLFLOW_HOST}" bash scripts/pipeline.sh validate-testing
 
   echo "[kind_cluster] Promoting validated deployment to '${PRODUCTION_NAMESPACE}' (https://${APP_HOST})..."
-  kubectl apply -k k8s/overlays/production
+  bash scripts/pipeline.sh promote-production
   [[ "${INSTALL_ARGOCD}" == "true" ]] && kubectl apply -f k8s/argocd-app.yaml
-  wait_rollout "${PRODUCTION_NAMESPACE}" "donegal-mica-api" "120s"
   wait_https_health "${APP_HOST}"
   bash scripts/k8s_status.sh all
 }

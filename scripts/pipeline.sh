@@ -196,7 +196,7 @@ run_select_runner() {
 # Stage 2: Trains RandomForest, enforces Gate 1 (`R2 >= MIN_R2`), registers `@testing` in MLflow, and exports `model.onnx` + `reference_data.csv`.
 run_train() {
   ensure_venv_if_needed
-  local py tracking_uri ca_env=""
+  local py tracking_uri ca_env="" floor="0"
   py=$(resolve_python)
 
   if [[ ! -f "${CLEAN_CSV}" ]] || [[ "${TRIGGER_REASON:-}" == *drift* ]]; then
@@ -209,8 +209,9 @@ run_train() {
   if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
     ca_env="${PWD}/certs/rootCA.pem"
   fi
-  echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2})..."
-  MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
+  floor=$(resolve_published_version_floor)
+  echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2}, published floor=${floor})..."
+  MIN_MODEL_VER="${MIN_MODEL_VER:-${floor}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
     --input "${CLEAN_CSV}" \
     --onnx-out "${ONNX_OUT}" \
     --reference-out "${REFERENCE_OUT}" \

@@ -380,7 +380,8 @@ def train_and_export(
         mlflow.log_artifact(str(onnx_path), artifact_path="onnx")
         mlflow.log_artifact(str(reference_path), artifact_path="drift_baseline")
 
-    # 10. Set Registered Model Description, `@testing` Alias, and 3 Visible SemVer Tags
+    # 10. Set Registered Model Description, Monotonic Version Floor, `@testing` Alias & SemVer Tags
+    min_model_ver = int(os.environ.get("MIN_MODEL_VER", "0") or "0")
     registered_version = getattr(model_info, "registered_model_version", None)
     try:
         client = MlflowClient(tracking_uri=tracking_uri)
@@ -390,6 +391,27 @@ def train_and_export(
             versions = client.search_model_versions(f"name='{REGISTERED_MODEL_NAME}'")
             if versions:
                 registered_version = str(max(int(v.version) for v in versions))
+
+        # Advance ephemeral (`./mlruns`) or fresh KinD registries past the published GitOps/Docker Hub floor
+        if min_model_ver > 0 and int(registered_version or 0) <= min_model_ver:
+            target_ver = min_model_ver + 1
+            cur_ver = int(registered_version or 0)
+            placeholder_vers: list[int] = [cur_ver] if cur_ver > 0 else []
+            while cur_ver < target_ver:
+                mv = client.create_model_version(
+                    name=REGISTERED_MODEL_NAME,
+                    source=model_info.model_uri,
+                    run_id=run_id,
+                )
+                cur_ver = int(mv.version)
+                if cur_ver < target_ver:
+                    placeholder_vers.append(cur_ver)
+            registered_version = str(cur_ver)
+            for old_v in placeholder_vers:
+                try:
+                    client.delete_model_version(name=REGISTERED_MODEL_NAME, version=str(old_v))
+                except Exception:
+                    pass
 
         if registered_version:
             semver_display = f"v{major_minor}.{registered_version}"
@@ -420,6 +442,9 @@ def train_and_export(
             client.set_registered_model_alias(REGISTERED_MODEL_NAME, "testing", str(registered_version))
     except Exception as exc:
         print(f"[train] Note: Model Registry metadata enrichment skipped ({exc})")
+
+    if min_model_ver > 0 and int(registered_version or 0) <= min_model_ver:
+        registered_version = str(min_model_ver + 1)
 
     ver_str = str(registered_version or "1")
     release_tag = f"v{major_minor}.{ver_str}-g{git_sha[:7]}"
