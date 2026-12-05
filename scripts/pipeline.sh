@@ -339,49 +339,24 @@ run_promote_production() {
 }
 
 # ==============================================================================
-# 4. Stage 4: Evidently Drift Check & Automated Retrain Dispatch
+# 4. Stage 4: Offline Evidently HTML Drift Report (`make drift-check`)
 # ==============================================================================
-# Stage 4: Runs Evidently `DataDriftPreset` monitor (`drift_cli.py`) and dispatches `2-train-register.yml` when drift >= threshold.
-run_drift_retrain() {
+# Generates standalone Evidently `DataDriftPreset` HTML report (`artifacts/drift_report.html`).
+# Live continuous retraining is triggered directly by Grafana's `MicaDataDriftAutoHeal` webhook.
+run_drift_check() {
   ensure_venv_if_needed
-  local py simulate_drift trigger_workflow sim_flag summary_json drift_detected drifted_share
+  local py sim_flag=""
   py=$(resolve_python)
-  simulate_drift="${SIMULATE_DRIFT:-true}"
-  trigger_workflow="${TRIGGER_WORKFLOW:-false}"
-
   run_ensure_artifacts
-  sim_flag=""
-  [[ "${simulate_drift}" == "true" ]] && sim_flag="--simulate-drift"
+  [[ "${SIMULATE_DRIFT:-true}" == "true" ]] && sim_flag="--simulate-drift"
 
-  echo "[pipeline:drift] Running Evidently drift detection (SIMULATE_DRIFT=${simulate_drift}, threshold=${DRIFT_THRESHOLD})..."
-  # `--no-exit-code` ensures `artifacts/drift_report.html` is saved & uploaded even when drift trips.
-  summary_json=$(
-    "${py}" src/monitoring/drift_cli.py \
-      --reference-csv "${REFERENCE_OUT}" \
-      --report-html "${REPORT_HTML}" \
-      --threshold "${DRIFT_THRESHOLD}" \
-      ${sim_flag} \
-      --no-exit-code
-  )
-  echo "${summary_json}"
-
-  drift_detected=$("${py}" -c "import json, sys; print('true' if json.loads(sys.stdin.read()).get('drift_detected') else 'false')" <<< "${summary_json}")
-  drifted_share=$("${py}" -c "import json, sys; print(json.loads(sys.stdin.read()).get('drifted_columns_share', 0.0))" <<< "${summary_json}")
-  echo "[pipeline:drift] drift_detected=${drift_detected} | drifted_columns_share=${drifted_share}"
-
-  # Dispatch Stage 2 retraining via `gh` CLI when installed, falling back to GitHub REST API on minimal runners.
-  if [[ "${drift_detected}" == "true" ]] && [[ "${trigger_workflow}" == "true" ]]; then
-    local repo="${GITHUB_REPOSITORY:-${GITHUB_REPO}}"
-    if command -v gh >/dev/null 2>&1 && [[ -n "${GH_TOKEN:-}" ]]; then
-      gh workflow run 2-train-register.yml --ref "${GIT_BRANCH}" -f trigger_reason="automated_drift_retrain_share_${drifted_share}"
-    elif [[ -n "${GH_TOKEN:-}" ]]; then
-      curl -fsSL -X POST \
-        -H "Accept: application/vnd.github+json" \
-        -H "Authorization: Bearer ${GH_TOKEN}" \
-        "https://api.github.com/repos/${repo}/actions/workflows/2-train-register.yml/dispatches" \
-        -d "{\"ref\":\"${GIT_BRANCH}\",\"inputs\":{\"trigger_reason\":\"automated_drift_retrain_share_${drifted_share}\"}}"
-    fi
-  fi
+  echo "[pipeline:drift] Generating Evidently HTML drift report (SIMULATE_DRIFT=${SIMULATE_DRIFT:-true}, threshold=${DRIFT_THRESHOLD})..."
+  "${py}" src/monitoring/drift_cli.py \
+    --reference-csv "${REFERENCE_OUT}" \
+    --report-html "${REPORT_HTML}" \
+    --threshold "${DRIFT_THRESHOLD}" \
+    ${sim_flag} \
+    --no-exit-code
 }
 
 # ==============================================================================
@@ -396,9 +371,9 @@ case "${ACTION}" in
   deploy-testing)     run_deploy_testing ;;
   validate-testing)   run_validate_testing ;;
   promote-production) run_promote_production ;;
-  drift-retrain)      run_drift_retrain ;;
+  drift-check)        run_drift_check ;;
   *)
-    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|drift-retrain}"
+    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|drift-check}"
     exit 1
     ;;
 esac

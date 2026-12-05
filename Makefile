@@ -25,7 +25,7 @@ export PYTHON_BIN := $(PYTHON)
 .PHONY: help env-init env-check configure github-secrets github-rules github-rules-off \
         install ingest-clean train test \
         docker-build-push deploy-testing validate-testing promote-production \
-        drift-check drift-retrain simulate-drift all \
+        drift-check simulate-drift all \
         kind-up kind-recreate mlflow-reset kind-start kind-stop kind-delete \
         k8s-status dockerhub-status
 
@@ -76,11 +76,8 @@ validate-testing: ## Stage 3C: Run 5-check validation gate on 'testing' & promot
 promote-production: ## Stage 3D: Promote validated newTag to gitops branch (k8s/overlays/production)
 	bash scripts/pipeline.sh promote-production
 
-drift-check: ## Stage 4A: Run Evidently drift check locally (simulated shift, no CI dispatch)
-	SIMULATE_DRIFT="true" TRIGGER_WORKFLOW="false" bash scripts/pipeline.sh drift-retrain
-
-drift-retrain: ## Stage 4B: Run Evidently drift check in CI and dispatch Stage 2 if drift >= 30%
-	bash scripts/pipeline.sh drift-retrain
+drift-check: ## Stage 4: Generate offline Evidently HTML drift report (artifacts/drift_report.html)
+	bash scripts/pipeline.sh drift-check
 
 simulate-drift: ## Send 300 coastal-surge POST /predict requests to production to trigger Grafana Auto-Heal
 	$(PYTHON) scripts/simulate_drift.py

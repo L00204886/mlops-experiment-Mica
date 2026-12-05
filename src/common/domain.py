@@ -129,11 +129,6 @@ VALIDATION_SCENARIOS: list[dict[str, Any]] = [
     },
 ]
 
-# Subset of named payload dicts used by in-cluster `/monitor` validation checks
-GOLDEN_SCENARIOS: dict[str, dict[str, float]] = {
-    item["name"]: item["payload"] for item in VALIDATION_SCENARIOS[:3]
-}
-
 
 # ==============================================================================
 # 4. Risk Tier & Remediation Priority Mapping
