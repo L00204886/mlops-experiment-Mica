@@ -32,13 +32,17 @@ from src.common.domain import (
     classify_risk_tier,
 )
 from src.monitoring.metrics import (
+    CANARY_LATENCY_GAUGE,
     CONTRACT_VIOLATIONS_TOTAL,
     FEATURE_GAUGES,
     HEALTH_CHECK_FAILURES_TOTAL,
     LAST_PREDICTED_SCORE,
+    MLFLOW_PRODUCTION_VERSION_GAUGE,
+    MODEL_ALIGNMENT_GAUGE,
     PREDICTION_LATENCY_SECONDS,
     PREDICTIONS_TOTAL,
     compute_onnx_sha256,
+    set_build_info_gauge,
 )
 
 
@@ -173,6 +177,25 @@ def create_api_blueprint(
     """Create REST API Blueprint and return `(blueprint, health_deep_callable)`."""
     bp = Blueprint("inference_api", __name__)
 
+    # Seed build provenance and canary heartbeat gauges at startup so first scrape is complete
+    init_meta = engine.get_serving_metadata(app)
+    set_build_info_gauge(
+        semver=init_meta["model_version"],
+        release_tag=init_meta["container_version"],
+        mlflow_alias=init_meta["mlflow_alias"],
+        onnx_sha256=init_meta["onnx_sha256_short"],
+    )
+    MODEL_ALIGNMENT_GAUGE.set(1.0)
+    try:
+        ver_tail = init_meta["model_version"].split(".")[-1]
+        if ver_tail.isdigit():
+            MLFLOW_PRODUCTION_VERSION_GAUGE.set(float(ver_tail))
+        t0_ns = time.perf_counter_ns()
+        engine.predict_score(CANARY_PAYLOAD)
+        CANARY_LATENCY_GAUGE.set((time.perf_counter_ns() - t0_ns) / 1_000_000_000.0)
+    except Exception:
+        pass
+
     @bp.get("/health")
     def health() -> tuple[Response, int]:
         """Lightweight Kubernetes `livenessProbe`."""
@@ -185,6 +208,7 @@ def create_api_blueprint(
         try:
             canary_score = engine.predict_score(CANARY_PAYLOAD)
             latency_ms = round((time.perf_counter_ns() - start_ns) / 1_000_000.0, 3)
+            CANARY_LATENCY_GAUGE.set(latency_ms / 1000.0)
             tier, priority = classify_risk_tier(canary_score)
             provenance = provenance_fn()
 

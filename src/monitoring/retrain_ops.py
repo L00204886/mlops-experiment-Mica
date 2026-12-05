@@ -38,6 +38,7 @@ from src.monitoring.metrics import (
     RETRAIN_TRIGGERS_TOTAL,
     compute_onnx_sha256,
     load_csv_columns,
+    set_build_info_gauge,
 )
 
 
@@ -416,6 +417,12 @@ class RetrainCoordinator:
         versions_match = (baked_ver == registry_ver) or not mf.get("connected", False)
         is_aligned = bool(sha_verified and versions_match)
         MODEL_ALIGNMENT_GAUGE.set(1.0 if is_aligned else 0.0)
+        set_build_info_gauge(
+            semver=baked_ver,
+            release_tag=release_tag,
+            mlflow_alias=target_alias,
+            onnx_sha256=live_sha,
+        )
 
         return {
             "alignment_status": "ALIGNED" if is_aligned else "VERSION_DRIFT",

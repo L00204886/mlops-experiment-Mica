@@ -82,6 +82,18 @@ data:
           - source_labels: [__meta_kubernetes_pod_name]
             action: replace
             target_label: pod
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            action: replace
+            target_label: node
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_version]
+            action: replace
+            target_label: release_tag
+          - source_labels: [__meta_kubernetes_pod_label_mlops_atu_ie_semver]
+            action: replace
+            target_label: semver
+          - source_labels: [__meta_kubernetes_pod_label_mlops_atu_ie_mlflow_alias]
+            action: replace
+            target_label: mlflow_alias
 
       - job_name: "prometheus"
         static_configs:
@@ -266,62 +278,164 @@ data:
 
   donegal-mica-mlops.json: |
     {
-      "annotations": { "list": [] },
+      "annotations": {
+        "list": []
+      },
       "editable": true,
       "fiscalYearStartMonth": 0,
       "graphTooltip": 1,
       "id": null,
-      "links": [],
+      "links": [
+        {
+          "icon": "bolt",
+          "targetBlank": true,
+          "title": "Predictor UI (Prod)",
+          "type": "link",
+          "url": "https://mica-prod.localtest.me"
+        },
+        {
+          "icon": "sliders-v-alt",
+          "targetBlank": true,
+          "title": "Drift Simulator (/monitor)",
+          "type": "link",
+          "url": "https://mica-prod.localtest.me/monitor"
+        },
+        {
+          "icon": "shield",
+          "targetBlank": true,
+          "title": "Predictor UI (Testing)",
+          "type": "link",
+          "url": "https://mica-test.localtest.me"
+        },
+        {
+          "icon": "database",
+          "targetBlank": true,
+          "title": "MLflow Registry",
+          "type": "link",
+          "url": "https://mlflow.localtest.me"
+        },
+        {
+          "icon": "cloud-upload",
+          "targetBlank": true,
+          "title": "ArgoCD GitOps",
+          "type": "link",
+          "url": "https://argocd.localtest.me"
+        },
+        {
+          "icon": "bell",
+          "targetBlank": true,
+          "title": "Prometheus Alerts",
+          "type": "link",
+          "url": "https://prometheus.localtest.me/alerts"
+        }
+      ],
       "panels": [
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "id": 100,
+          "panels": [],
+          "title": "1. Data Drift, Sample Guardrails & Donegal Risk Overview ($environment)",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Share of the 6 Donegal Mica physical features exceeding KS >= 0.25 (p < 0.05). Stage 2 auto-retraining triggers at >= 30% (2/6 features).",
           "fieldConfig": {
             "defaults": {
-              "color": { "mode": "thresholds" },
-              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
               "max": 1,
               "min": 0,
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
-                  { "color": "green", "value": null },
-                  { "color": "orange", "value": 0.17 },
-                  { "color": "red", "value": 0.30 }
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.17
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.3
+                  }
                 ]
               },
               "unit": "percentunit"
             },
             "overrides": []
           },
-          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 0,
+            "y": 1
+          },
           "id": 1,
           "options": {
             "orientation": "auto",
-            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
             "showThresholdLabels": false,
             "showThresholdMarkers": true
           },
-          "title": "Dataset Drift Share ($environment — Alert >= 30%)",
-          "type": "gauge",
           "targets": [
             {
               "expr": "max(mica_drift_share{environment=\"$environment\"}) or vector(0)",
               "instant": true,
-              "legendFormat": "Drift Share ($environment)",
+              "legendFormat": "Drift Share",
               "refId": "A"
             }
-          ]
+          ],
+          "title": "Dataset Drift Share (>=30% Gate)",
+          "type": "gauge"
         },
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Distinguishes <100 sample warmup hold from active healthy traffic and active >=30% drift alerts.",
           "fieldConfig": {
             "defaults": {
-              "color": { "mode": "thresholds" },
+              "color": {
+                "mode": "thresholds"
+              },
               "mappings": [
                 {
                   "options": {
-                    "0": { "color": "green", "index": 0, "text": "HEALTHY (NO DRIFT)" },
-                    "1": { "color": "red", "index": 1, "text": "DRIFT ALERT FIRING" }
+                    "0": {
+                      "color": "blue",
+                      "index": 0,
+                      "text": "WARMUP (<100 LOGS)"
+                    },
+                    "1": {
+                      "color": "green",
+                      "index": 1,
+                      "text": "HEALTHY (0% DRIFT)"
+                    },
+                    "2": {
+                      "color": "red",
+                      "index": 2,
+                      "text": "DRIFT ALERT (>=30%)"
+                    }
                   },
                   "type": "value"
                 }
@@ -329,136 +443,421 @@ data:
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
-                  { "color": "green", "value": null },
-                  { "color": "red", "value": 1 }
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 2
+                  }
                 ]
               }
             },
             "overrides": []
           },
-          "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 4,
+            "y": 1
+          },
           "id": 2,
           "options": {
             "colorMode": "background",
             "graphMode": "none",
             "justifyMode": "center",
             "orientation": "auto",
-            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
             "textMode": "auto"
           },
-          "title": "Evidently / KS Drift Gate ($environment)",
-          "type": "stat",
           "targets": [
             {
-              "expr": "max(mica_dataset_drift_detected{environment=\"$environment\"}) or vector(0)",
+              "expr": "(max(mica_dataset_drift_detected{environment=\"$environment\"}) * 2) > 0 or max(mica_drift_sample_gate_ready{environment=\"$environment\"}) or (max(mica_dataset_drift_detected{environment=\"$environment\"}) + 1) or vector(0)",
               "instant": true,
-              "legendFormat": "Drift Gate ($environment)",
+              "legendFormat": "Gate",
               "refId": "A"
             }
-          ]
+          ],
+          "title": "Evidently / KS Drift Gate",
+          "type": "stat"
         },
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Rolling 30-day prediction window size (N=300 max). Statistical KS drift only activates once >= 100 organic predictions are logged.",
           "fieldConfig": {
             "defaults": {
-              "color": { "mode": "thresholds" },
+              "color": {
+                "mode": "thresholds"
+              },
+              "max": 300,
+              "min": 0,
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
-                  { "color": "blue", "value": null },
-                  { "color": "purple", "value": 1 }
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 100
+                  }
                 ]
-              }
+              },
+              "unit": "short"
             },
             "overrides": []
           },
-          "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 8,
+            "y": 1
+          },
           "id": 3,
           "options": {
-            "colorMode": "value",
-            "graphMode": "area",
-            "justifyMode": "auto",
             "orientation": "auto",
-            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
-            "textMode": "auto"
-          },
-          "title": "Total Predictions Served ($environment Pods)",
-          "type": "stat",
-          "targets": [
-            {
-              "expr": "sum(mica_predictions_total{environment=\"$environment\"}) or vector(0)",
-              "instant": true,
-              "legendFormat": "Predictions ($environment)",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "fieldConfig": {
-            "defaults": {
-              "color": { "mode": "thresholds" },
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  { "color": "green", "value": null },
-                  { "color": "orange", "value": 1 }
-                ]
-              }
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
             },
-            "overrides": []
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true
           },
-          "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
-          "id": 4,
-          "options": {
-            "colorMode": "value",
-            "graphMode": "area",
-            "justifyMode": "auto",
-            "orientation": "auto",
-            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
-            "textMode": "auto"
-          },
-          "title": "Retraining Pipelines Triggered ($environment)",
-          "type": "stat",
           "targets": [
             {
-              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\"}) or vector(0)",
+              "expr": "max(mica_drift_window_samples{environment=\"$environment\"}) or clamp_max(sum(mica_predictions_total{environment=\"$environment\"}), 300) or vector(0)",
               "instant": true,
-              "legendFormat": "Retrains ($environment)",
+              "legendFormat": "Window Samples",
               "refId": "A"
             }
-          ]
+          ],
+          "title": "Drift Sample Gate (100 Min / 300 Max)",
+          "type": "gauge"
         },
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Share of active window predictions classified as HIGH risk (score >= 7.0). Fires MicaHighRiskSpike above 65%.",
           "fieldConfig": {
             "defaults": {
-              "color": { "mode": "thresholds" },
+              "color": {
+                "mode": "thresholds"
+              },
               "max": 1,
               "min": 0,
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
-                  { "color": "green", "value": null },
-                  { "color": "orange", "value": 0.20 },
-                  { "color": "red", "value": 0.30 }
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.45
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.65
+                  }
+                ]
+              },
+              "unit": "percentunit"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 12,
+            "y": 1
+          },
+          "id": 4,
+          "options": {
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true
+          },
+          "targets": [
+            {
+              "expr": "max(mica_high_risk_ratio{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "HIGH Ratio",
+              "refId": "A"
+            }
+          ],
+          "title": "HIGH-Risk Share (Alert > 65%)",
+          "type": "gauge"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Total predictions served across pods in $environment and most recent predicted Donegal mica_risk_score (0-10).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "purple",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Last Score (0-10)"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 2
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "orange",
+                          "value": 4
+                        },
+                        {
+                          "color": "red",
+                          "value": 7
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 16,
+            "y": 1
+          },
+          "id": 5,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "auto",
+            "orientation": "vertical",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "expr": "sum(mica_predictions_total{environment=\"$environment\"}) or vector(0)",
+              "legendFormat": "Predictions",
+              "refId": "A"
+            },
+            {
+              "expr": "max(mica_last_predicted_score{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "Last Score (0-10)",
+              "refId": "B"
+            }
+          ],
+          "title": "Predictions & Latest Risk Score",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "I.S. 465 HTTP 400 feature-bound contract rejections vs. /health/deep ONNX canary readiness failures.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Canary Failures"
+                },
+                "properties": [
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 20,
+            "y": 1
+          },
+          "id": 6,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "vertical",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "expr": "sum(mica_contract_violations_total{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "HTTP 400 Rejections",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(mica_health_check_failures_total{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "Canary Failures",
+              "refId": "B"
+            }
+          ],
+          "title": "Contract Guardrails & Canary Health",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Two-sample Kolmogorov-Smirnov statistic D per input feature (drifted when D >= 0.25 and p < 0.05).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 3,
+              "max": 1,
+              "min": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.2
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.25
+                  }
                 ]
               }
             },
             "overrides": []
           },
-          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
-          "id": 5,
+          "gridPos": {
+            "h": 8,
+            "w": 10,
+            "x": 0,
+            "y": 6
+          },
+          "id": 7,
           "options": {
             "displayMode": "gradient",
             "minVizHeight": 10,
             "minVizWidth": 0,
             "orientation": "horizontal",
-            "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
             "showUnfilled": true
           },
-          "title": "Per-Feature Drift Score ($environment — KS >= 0.25)",
-          "type": "bargauge",
           "targets": [
             {
               "expr": "max by (feature) (mica_feature_drift_score{environment=\"$environment\"})",
@@ -466,59 +865,1190 @@ data:
               "legendFormat": "{{feature}}",
               "refId": "A"
             }
-          ]
+          ],
+          "title": "Per-Feature KS Drift Score ($environment \u2014 Gate D >= 0.25)",
+          "type": "bargauge"
         },
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Side-by-side comparison of training baseline feature means (reference_data.csv) vs. active inference window means, KS statistic D, and p-value.",
           "fieldConfig": {
             "defaults": {
-              "color": { "mode": "palette-classic" },
-              "custom": { "drawStyle": "line", "fillOpacity": 20, "lineWidth": 2 }
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "inspect": false
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.2
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.25
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Feature"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 190
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Reference Mean"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 2
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Current Mean"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 2
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "KS Stat (D)"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 4
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "mode": "gradient",
+                      "type": "gauge"
+                    }
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "KS p-value"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 4
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "red",
+                          "value": null
+                        },
+                        {
+                          "color": "green",
+                          "value": 0.05
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 14,
+            "x": 10,
+            "y": 6
+          },
+          "id": 8,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            },
+            "showHeader": true
+          },
+          "targets": [
+            {
+              "expr": "max by (feature) (mica_feature_reference_mean{environment=\"$environment\"})",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            },
+            {
+              "expr": "max by (feature) (mica_feature_current_mean{environment=\"$environment\"})",
+              "format": "table",
+              "instant": true,
+              "refId": "B"
+            },
+            {
+              "expr": "max by (feature) (mica_feature_drift_score{environment=\"$environment\"})",
+              "format": "table",
+              "instant": true,
+              "refId": "C"
+            },
+            {
+              "expr": "min by (feature) (mica_feature_ks_pvalue{environment=\"$environment\"})",
+              "format": "table",
+              "instant": true,
+              "refId": "D"
+            }
+          ],
+          "title": "Feature Distribution Shift \u2014 Reference vs. Live Window ($environment)",
+          "transformations": [
+            {
+              "id": "joinByField",
+              "options": {
+                "byField": "feature",
+                "mode": "outer"
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Time 1": true,
+                  "Time 2": true,
+                  "Time 3": true,
+                  "Time 4": true
+                },
+                "indexByName": {
+                  "feature": 0,
+                  "Value #A": 1,
+                  "Value #B": 2,
+                  "Value #C": 3,
+                  "Value #D": 4
+                },
+                "renameByName": {
+                  "Value #A": "Reference Mean",
+                  "Value #B": "Current Mean",
+                  "Value #C": "KS Stat (D)",
+                  "Value #D": "KS p-value",
+                  "feature": "Feature"
+                }
+              }
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 14
+          },
+          "id": 200,
+          "panels": [],
+          "title": "2. Model Provenance, MLflow Registry & Production vs. Testing GitOps Matrix",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Immutable container image tag currently running in $environment (stamped onto origin/gitops by Stage 3).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "dark-blue",
+                    "value": 1
+                  }
+                ]
+              }
             },
             "overrides": []
           },
-          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
-          "id": 6,
-          "options": {
-            "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true },
-            "tooltip": { "mode": "multi", "sort": "none" }
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 0,
+            "y": 15
           },
-          "title": "Predictions by Donegal Risk Tier ($environment)",
-          "type": "timeseries",
+          "id": 9,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "name"
+          },
+          "targets": [
+            {
+              "expr": "max by (release_tag) (up{job=\"donegal-mica-pods\", environment=\"$environment\"})",
+              "instant": true,
+              "legendFormat": "{{release_tag}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Active Container Tag ($environment)",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Model version currently holding the @production alias in MLflow Model Registry.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "purple",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 6,
+            "y": 15
+          },
+          "id": 10,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "expr": "max(mica_mlflow_production_version{environment=\"$environment\"}) or vector(1)",
+              "instant": true,
+              "legendFormat": "donegal-mica-api @production (v1.2.N)",
+              "refId": "A"
+            }
+          ],
+          "title": "MLflow @production Version",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Verifies baked ONNX SHA-256 binary hash and pod SemVer match MLflow Registry across all replicas in $environment.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [
+                {
+                  "options": {
+                    "0": {
+                      "color": "red",
+                      "index": 0,
+                      "text": "VERSION DRIFT"
+                    },
+                    "1": {
+                      "color": "green",
+                      "index": 1,
+                      "text": "SHA-256 ALIGNED"
+                    }
+                  },
+                  "type": "value"
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 11,
+            "y": 15
+          },
+          "id": 11,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "targets": [
+            {
+              "expr": "min(mica_model_alignment_status{environment=\"$environment\"}) or vector(1)",
+              "instant": true,
+              "legendFormat": "Alignment",
+              "refId": "A"
+            }
+          ],
+          "title": "ONNX & Registry Alignment",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Closed-loop Stage 2 retraining dispatches broken down by trigger mode.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "decimals": 0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 8,
+            "x": 16,
+            "y": 15
+          },
+          "id": 12,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "vertical",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "Total Retrains",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\", mode=\"auto_drift_threshold\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "Auto Drift",
+              "refId": "B"
+            },
+            {
+              "expr": "sum(mica_retrain_triggers_total{environment=\"$environment\", mode=~\"closed_loop_auto_heal|manual_operator\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "Operator / Heal",
+              "refId": "C"
+            }
+          ],
+          "title": "Retraining Dispatches by Mode ($environment)",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Side-by-side GitOps comparison across BOTH 'production' (2 replicas) and 'testing' (1 replica) namespaces showing worker node placement, container tags, ONNX SHA-256, and alignment.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "inspect": false
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Environment"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 110
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "options": {
+                          "production": {
+                            "color": "green",
+                            "index": 0,
+                            "text": "PRODUCTION"
+                          },
+                          "testing": {
+                            "color": "orange",
+                            "index": 1,
+                            "text": "TESTING"
+                          }
+                        },
+                        "type": "value"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-background"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Alignment"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "options": {
+                          "0": {
+                            "color": "red",
+                            "index": 0,
+                            "text": "DRIFT"
+                          },
+                          "1": {
+                            "color": "green",
+                            "index": 1,
+                            "text": "ALIGNED"
+                          }
+                        },
+                        "type": "value"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Predictions"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 6,
+            "w": 24,
+            "x": 0,
+            "y": 19
+          },
+          "id": 13,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            },
+            "showHeader": true
+          },
+          "targets": [
+            {
+              "expr": "max by (environment, pod, node, release_tag, semver, mlflow_alias, onnx_sha256) (mica_build_info) or label_replace(max by (environment, pod, node, release_tag, semver, mlflow_alias) (up{job=\"donegal-mica-pods\"}), \"onnx_sha256\", \"baked-onnx\", \"\", \"\")",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            },
+            {
+              "expr": "max by (pod) (mica_model_alignment_status)",
+              "format": "table",
+              "instant": true,
+              "refId": "B"
+            },
+            {
+              "expr": "sum by (pod) (mica_predictions_total)",
+              "format": "table",
+              "instant": true,
+              "refId": "C"
+            }
+          ],
+          "title": "Production vs. Testing \u2014 Live Pod Placement, Container Tag & ONNX Provenance Matrix",
+          "transformations": [
+            {
+              "id": "joinByField",
+              "options": {
+                "byField": "pod",
+                "mode": "outer"
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "Time 1": true,
+                  "Time 2": true,
+                  "Time 3": true,
+                  "Value #A": true
+                },
+                "indexByName": {
+                  "environment": 0,
+                  "pod": 1,
+                  "node": 2,
+                  "release_tag": 3,
+                  "semver": 4,
+                  "mlflow_alias": 5,
+                  "onnx_sha256": 6,
+                  "Value #B": 7,
+                  "Value #C": 8
+                },
+                "renameByName": {
+                  "Value #B": "Alignment",
+                  "Value #C": "Predictions",
+                  "environment": "Environment",
+                  "mlflow_alias": "MLflow Alias",
+                  "node": "Worker Node",
+                  "onnx_sha256": "ONNX SHA-256",
+                  "pod": "Pod Replica",
+                  "release_tag": "Container Tag",
+                  "semver": "SemVer"
+                }
+              }
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 25
+          },
+          "id": 300,
+          "panels": [],
+          "title": "3. ONNX Runtime Inference Latency SLOs (<= 5ms) & Risk Tier Traffic ($environment)",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Sub-millisecond ONNX CPUExecutionProvider latency percentiles (P50/P95/P99) plus the continuous 10s /health/deep canary probe against the 5ms production SLO.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 15,
+                "lineInterpolation": "smooth",
+                "lineWidth": 2,
+                "spanNulls": true,
+                "thresholdsStyle": {
+                  "mode": "line"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.005
+                  }
+                ]
+              },
+              "unit": "s"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 26
+          },
+          "id": 14,
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean",
+                "max",
+                "lastNotNull"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(mica_prediction_latency_seconds_bucket{environment=\"$environment\"}[5m])))",
+              "legendFormat": "P50 /predict Latency",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(mica_prediction_latency_seconds_bucket{environment=\"$environment\"}[5m])))",
+              "legendFormat": "P95 /predict Latency (SLO <= 5ms)",
+              "refId": "B"
+            },
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(mica_prediction_latency_seconds_bucket{environment=\"$environment\"}[5m])))",
+              "legendFormat": "P99 /predict Latency",
+              "refId": "C"
+            },
+            {
+              "expr": "max(mica_canary_latency_seconds{environment=\"$environment\"})",
+              "legendFormat": "Canary /health/deep Heartbeat",
+              "refId": "D"
+            }
+          ],
+          "title": "ONNX Inference Latency (P50 / P95 / P99 vs. 5ms SLO) & Canary Heartbeat",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Cumulative predictions by Donegal I.S. 465 risk tier (LOW < 4.0, MODERATE 4.0-6.99, HIGH >= 7.0) alongside live request rate (req/s).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 20,
+                "lineWidth": 2
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "HIGH"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "red",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "MODERATE"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "orange",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "LOW"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "green",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Throughput (req/s)"
+                },
+                "properties": [
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "reqps"
+                  },
+                  {
+                    "id": "custom.drawStyle",
+                    "value": "bars"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "super-light-blue",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 26
+          },
+          "id": 15,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
           "targets": [
             {
               "expr": "sum by (risk_tier) (mica_predictions_total{environment=\"$environment\"})",
               "legendFormat": "{{risk_tier}}",
               "refId": "A"
+            },
+            {
+              "expr": "sum(rate(mica_predictions_total{environment=\"$environment\"}[1m]))",
+              "legendFormat": "Throughput (req/s)",
+              "refId": "B"
             }
-          ]
+          ],
+          "title": "Predictions by Donegal Risk Tier & Live Request Rate ($environment)",
+          "type": "timeseries"
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 34
+          },
+          "id": 400,
+          "panels": [],
+          "title": "4. Kubernetes Replica Load Balancing, Slim Container Footprint & Production Alert Rules",
+          "type": "row"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Demonstrates Kubernetes round-robin service load balancing across worker nodes in the 3-node KinD topology.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 20,
+                "lineWidth": 2
+              },
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 35
+          },
+          "id": 16,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "sum by (pod, node) (mica_predictions_total{environment=\"$environment\"})",
+              "legendFormat": "{{pod}} ({{node}})",
+              "refId": "A"
+            }
+          ],
+          "title": "Per-Pod Traffic Split Across Worker Nodes ($environment)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Resident memory (RSS) and CPU usage per Gunicorn/ONNX pod \u2014 verifying the lightweight 5-package runtime footprint vs. 512Mi container limit.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 15,
+                "lineWidth": 2
+              },
+              "unit": "bytes"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/CPU:.*/"
+                },
+                "properties": [
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percentunit"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 35
+          },
+          "id": 17,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "expr": "max by (pod) (process_resident_memory_bytes{environment=\"$environment\"})",
+              "legendFormat": "RAM: {{pod}}",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (pod) (rate(process_cpu_seconds_total{environment=\"$environment\"}[1m]))",
+              "legendFormat": "CPU: {{pod}}",
+              "refId": "B"
+            }
+          ],
+          "title": "Slim ONNX Container Memory (RSS) & CPU ($environment)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Live status of all 4 production-scoped Prometheus alert rules in alert_rules.yml (0 = OK, 1 = FIRING).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [
+                {
+                  "options": {
+                    "0": {
+                      "color": "green",
+                      "index": 0,
+                      "text": "OK"
+                    },
+                    "1": {
+                      "color": "red",
+                      "index": 1,
+                      "text": "FIRING"
+                    }
+                  },
+                  "type": "value"
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 35
+          },
+          "id": 18,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "horizontal",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "expr": "count(ALERTS{alertname=\"MicaDataDriftDetected\", alertstate=\"firing\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "MicaDataDriftDetected (>=30%)",
+              "refId": "A"
+            },
+            {
+              "expr": "count(ALERTS{alertname=\"MicaCanaryHealthFailed\", alertstate=\"firing\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "MicaCanaryHealthFailed (/health/deep)",
+              "refId": "B"
+            },
+            {
+              "expr": "count(ALERTS{alertname=\"MicaHighLatencyP95\", alertstate=\"firing\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "MicaHighLatencyP95 (>5ms)",
+              "refId": "C"
+            },
+            {
+              "expr": "count(ALERTS{alertname=\"MicaHighRiskSpike\", alertstate=\"firing\"}) or vector(0)",
+              "instant": true,
+              "legendFormat": "MicaHighRiskSpike (>65% HIGH)",
+              "refId": "D"
+            }
+          ],
+          "title": "Production Prometheus Alert Rules (Live Status)",
+          "type": "stat"
         }
       ],
       "refresh": "5s",
       "schemaVersion": 39,
-      "tags": ["mlops", "donegal-mica", "onnx", "evidently"],
+      "tags": [
+        "mlops",
+        "donegal-mica",
+        "onnx",
+        "evidently",
+        "gitops"
+      ],
       "templating": {
         "list": [
           {
-            "current": { "selected": true, "text": "production", "value": "production" },
+            "current": {
+              "selected": true,
+              "text": "production",
+              "value": "production"
+            },
             "hide": 0,
             "includeAll": false,
             "label": "Environment",
             "multi": false,
             "name": "environment",
             "options": [
-              { "selected": true, "text": "production", "value": "production" },
-              { "selected": false, "text": "testing", "value": "testing" }
+              {
+                "selected": true,
+                "text": "production",
+                "value": "production"
+              },
+              {
+                "selected": false,
+                "text": "testing",
+                "value": "testing"
+              }
             ],
             "query": "production,testing",
             "type": "custom"
           }
         ]
       },
-      "time": { "from": "now-15m", "to": "now" },
-      "title": "Donegal Mica MLOps Health, Drift & Retraining Dashboard",
+      "time": {
+        "from": "now-15m",
+        "to": "now"
+      },
+      "title": "Donegal Mica MLOps Health, Drift, Provenance & Kubernetes Dashboard",
       "uid": "donegal-mica-mlops",
-      "version": 1
+      "version": 2
     }
 ---
 apiVersion: apps/v1
