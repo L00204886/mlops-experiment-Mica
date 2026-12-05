@@ -6,20 +6,6 @@ kind: Namespace
 metadata:
   name: mlops-infra
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: mlflow-pvc
-  namespace: mlops-infra
-  labels:
-    app: mlflow-tracking
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 2Gi
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,6 +23,8 @@ spec:
       labels:
         app: mlflow-tracking
     spec:
+      nodeSelector:
+        ingress-ready: "true"
       containers:
         - name: mlflow
           image: ghcr.io/mlflow/mlflow:v2.14.1
@@ -62,8 +50,9 @@ spec:
               mountPath: /mlflow
       volumes:
         - name: mlflow-storage
-          persistentVolumeClaim:
-            claimName: mlflow-pvc
+          hostPath:
+            path: /var/local-mlflow
+            type: DirectoryOrCreate
 ---
 apiVersion: v1
 kind: Service

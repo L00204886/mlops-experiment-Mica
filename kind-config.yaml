@@ -12,6 +12,10 @@ nodes:
         nodeRegistration:
           kubeletExtraArgs:
             node-labels: "ingress-ready=true"
+    extraMounts:
+      # Persist MLflow SQLite DB + artifacts across `make kind-recreate`
+      - hostPath: ./.mlflow-data
+        containerPath: /var/local-mlflow
     extraPortMappings:
       # NGINX Ingress Controller HTTP (containerPort 80 -> localhost:80, redirects to 443)
       - containerPort: 80

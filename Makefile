@@ -26,7 +26,7 @@ export PYTHON_BIN := $(PYTHON)
         install ingest-clean train test \
         docker-build-push deploy-testing validate-testing promote-production \
         drift-check drift-retrain all \
-        kind-up kind-recreate kind-start kind-stop kind-delete \
+        kind-up kind-recreate mlflow-reset kind-start kind-stop kind-delete \
         k8s-status dockerhub-status
 
 ##@ 1. Configuration (.env)
@@ -88,8 +88,11 @@ all: ingest-clean train test validate-testing drift-check ## Run full local MLOp
 kind-up: ## Provision/verify 3-node KinD cluster, mkcert HTTPS (:443), MLflow, ArgoCD & workloads
 	bash scripts/kind_cluster.sh up
 
-kind-recreate: ## Delete existing KinD cluster and rebuild from scratch
+kind-recreate: ## Delete existing KinD cluster and rebuild from scratch (preserving .mlflow-data)
 	bash scripts/kind_cluster.sh recreate
+
+mlflow-reset: ## Wipe local MLflow history (.mlflow-data) and re-hydrate only the active @production model
+	bash scripts/kind_cluster.sh mlflow-reset
 
 kind-start: ## Resume stopped KinD containers and wait until pods are healthy
 	bash scripts/kind_cluster.sh start
