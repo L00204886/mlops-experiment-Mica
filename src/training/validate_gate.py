@@ -1,24 +1,26 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
-"""Stage 3C: Pre-Production `testing` Namespace Gate & MLflow Promotion (`src/training/validate_gate.py`).
+"""Stage 3C/3D: Pre-Production `testing` Gate & Rollout-Synced MLflow Promotion (`src/training/validate_gate.py`).
 
 Pipeline Role:
-- Validates the candidate Model-Baked ONNX container deployed in the Kubernetes
-  `testing` namespace (`https://mica-test.localtest.me`) before allowing ArgoCD
-  promotion to `production` (`https://mica-prod.localtest.me`).
+- Stage 3C (`run_testing_validation`): Waits (0.5s poll) for ArgoCD to roll out the
+  candidate Model-Baked ONNX container in `testing` (`https://mica-test.localtest.me`),
+  atomically flips `@testing`, and runs 5 live contract/canary/provenance gates before
+  `production` (`https://mica-prod.localtest.me`) is ever modified.
+- Stage 3D (`--finalize-production` / `finalize_production_rollout`): Resolves every
+  replica IP via `donegal-mica-api-headless.production.svc.cluster.local`, waits until
+  all `production` pods serve the promoted tag, and atomically flips `@production`
+  (clearing `@candidate`).
 - Automatically falls back to an in-process Flask test client when executed on a
   cloud GitHub Actions runner where no local KinD cluster is attached.
 
-Validation Gates Enforced:
+Validation Gates Enforced (Stage 3C):
 1. Liveness & Canary Readiness (`GET /health` & `GET /health/deep` finite score in [0, 10])
 2. Golden Property Scenario Suite (4 Donegal archetypes + strict `High > Moderate > Low` ordering)
 3. Negative Input Contract Gate (`POST /predict` out-of-bounds payload rejected with HTTP `400`)
 4. Prometheus Telemetry Gate (`GET /metrics` exporting `mica_predictions_total`)
 5. Cryptographic Provenance Gate (ONNX SHA-256 alignment check)
-
-Upon passing all checks, logs validation telemetry into MLflow and transitions the
-registered model alias from `@testing` -> `@production`.
 """
 
 from __future__ import annotations
@@ -388,6 +390,8 @@ def finalize_production_rollout(
         live_versions: list[str] = []
         while True:
             live_versions = []
+            # Query the headless service A-records so we verify EVERY anti-affinity replica IP
+            # in `production` (not just whichever single pod ClusterIP round-robin hits first).
             try:
                 infos = socket.getaddrinfo(headless_host, 5000, socket.AF_INET, socket.SOCK_STREAM)
                 pod_ips = sorted({item[4][0] for item in infos if item[4][0] != "127.0.0.1"})

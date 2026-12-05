@@ -278,8 +278,9 @@ print(max_v)
 PY
 }
 
-# Queries live MLflow (if reachable) for the `@testing` / `@production` version,
-# then updates `artifacts/model_metadata.json` and exports SemVer variables.
+# Resolves the candidate/active model version (keeping `artifacts/model_metadata.json` authoritative
+# during Stage 3 rollouts so overlapping training runs cannot clobber an in-flight promotion),
+# then stamps deterministic `onnx_sha256`, `semver`, and `release_tag` into `model_metadata.json`.
 sync_mlflow_metadata() {
   local live_ver="" meta_ver="" mlflow_base
   mlflow_base=$(resolve_mlflow_uri)

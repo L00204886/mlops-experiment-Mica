@@ -22,7 +22,11 @@ import time
 import urllib.request
 
 
+# ==============================================================================
+# 1. Trusted Local CA Context & High-Risk Coastal Surge Payload Generator
+# ==============================================================================
 def _build_ssl_context() -> ssl.SSLContext:
+    """Trust `./certs/rootCA.pem` (`mkcert`) when available, else allow local self-signed TLS."""
     ca_path = Path("certs/rootCA.pem")
     if ca_path.exists():
         return ssl.create_default_context(cafile=str(ca_path))
@@ -30,6 +34,7 @@ def _build_ssl_context() -> ssl.SSLContext:
 
 
 def _make_coastal_surge_payload(rng: random.Random) -> bytes:
+    """Synthesize a 2001-2007 Inishowen coastal property shifting all 6 features simultaneously."""
     return json.dumps(
         {
             "year_built": rng.randint(2001, 2007),
@@ -42,10 +47,15 @@ def _make_coastal_surge_payload(rng: random.Random) -> bytes:
     ).encode("utf-8")
 
 
+# ==============================================================================
+# 2. Concurrent Round-Robin Traffic Dispatcher (`make simulate-drift`)
+# ==============================================================================
 def main() -> None:
     host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
     grafana_host = os.environ.get("GRAFANA_HOST", "grafana.localtest.me")
     url = os.environ.get("TARGET_URL", f"https://{host}/predict")
+    # 300 requests split ~50/50 across 2 `production` replicas (~150/pod), exceeding
+    # `DRIFT_MIN_SAMPLES=100` on BOTH pods simultaneously so KS drift fires within seconds.
     n_requests = int(os.environ.get("DRIFT_SAMPLES", "300"))
 
     rng = random.Random(2004)
@@ -53,6 +63,8 @@ def main() -> None:
     ssl_ctx = _build_ssl_context()
 
     def _send(body: bytes) -> bool:
+        # `Connection: close` forces a fresh TCP/TLS connection per request so NGINX Ingress
+        # round-robins evenly across both anti-affinity `production` pods instead of pinning keep-alive.
         req = urllib.request.Request(
             url,
             data=body,

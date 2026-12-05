@@ -285,6 +285,10 @@ def create_api_blueprint(
             return jsonify({"error": f"Inference failure: {exc}"}), 503
         elapsed = time.perf_counter() - start_time
 
+        # Synthetic-traffic isolation:
+        # - `X-Validation-Gate: true` (Stage 3C CI probes) skips both counters and CSV logging.
+        # - `X-Traffic-Source: ui-preset` records UI request/latency telemetry, but skips
+        #   `inference_logs.csv` so preset demo clicks never trigger false drift retraining.
         traffic_source = request.headers.get("X-Traffic-Source", "organic").strip().lower() or "organic"
         is_synthetic = is_gate_probe or traffic_source in {"ui-preset", "ci-validation-gate", "synthetic"}
 

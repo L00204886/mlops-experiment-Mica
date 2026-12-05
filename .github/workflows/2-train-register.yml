@@ -2,15 +2,16 @@
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
 # ==============================================================================
-# Stage 2 (CT / Model Training): Hybrid Runner, MLflow `@testing` & ONNX Export
+# Stage 2 (CT / Model Training): Hybrid Runner, MLflow `@candidate` & ONNX Export
 # ==============================================================================
 # Pipeline Story:
 #   - Trigger : Automatically chains after Workflow 1 succeeds on `main`, OR runs
-#               via `workflow_dispatch` when Stage 4 detects data drift (>= 30%).
+#               via `workflow_dispatch` when Grafana's `MicaDataDriftAutoHeal` alert
+#               detects >= 30% production drift and dispatches via `github-dispatch-relay`.
 #   - Routing : `select-runner` checks if the in-cluster KinD runner pod is online
 #               (to log directly to in-cluster MLflow) and falls back to `ubuntu-latest`.
 #   - Action  : Trains RandomForest (`src/training/train.py`), enforces `R2 >= 0.80`,
-#               registers `@testing` + SemVer tags in MLflow, and compiles `model.onnx`.
+#               stages `@candidate` + SemVer tags in MLflow, and compiles `model.onnx`.
 #   - Handoff : Uploads `mica-onnx-model-artifacts` and triggers Workflow 3 (`CD`).
 # ==============================================================================
 
@@ -25,11 +26,11 @@ on:
       - completed
     branches:
       - main
-  # Also invoked directly by Stage 4 (`gh workflow run 2-train-register.yml`) on drift.
+  # Also invoked directly via REST dispatch by Grafana's `github-dispatch-relay` sidecar on drift.
   workflow_dispatch:
     inputs:
       trigger_reason:
-        description: "Reason for training run (e.g., manual or drift-retrain)"
+        description: "Reason for training run (e.g., manual or drift_grafana_webhook_auto_heal)"
         required: false
         default: "manual_or_drift_trigger"
       runner_mode:
@@ -114,8 +115,8 @@ jobs:
       #   code BEFORE writing `model.onnx`, failing this job so Stage 3 CD never runs.
       # - On pass: injects params, holdout/CV metrics, `mlflow.data` SHA-256 dataset lineage,
       #   diagnostic plots, `model.onnx`, and `reference_data.csv` into MLflow, and
-      #   registers the candidate version in MLflow Registry as `@testing` (with SemVer tags).
-      - name: Stage 2 - Train Model, Register @testing in MLflow, Enforce R2 >= 0.80 & Export ONNX
+      #   stages the new version in MLflow Registry as `@candidate` (with SemVer tags).
+      - name: Stage 2 - Train Model, Stage @candidate in MLflow, Enforce R2 >= 0.80 & Export ONNX
         env:
           GITHUB_SHA: ${{ github.sha }}
           TRIGGER_REASON: ${{ inputs.trigger_reason || github.event_name }}
@@ -127,11 +128,11 @@ jobs:
       #    for sub-ms `onnxruntime` serving in the `testing` & `production` K8s pods.
       # 2. `artifacts/reference_data.csv`  : `X_train` feature baseline logged to MLflow;
       #    next baked into the container & used by Prometheus KS gauges (`metrics.py`) and
-      #    Stage 4 Evidently (`4-drift-retrain.yml`) to detect >= 30% production data drift.
+      #    Grafana's `MicaDataDriftAutoHeal` alert rule to detect >= 30% production drift.
       # 3. `artifacts/model_metadata.json` : Carries MLflow `run_id`, `model_version`, SemVer,
       #    and `onnx_sha256` into Stage 3 so `docker-build-push` tags the matching SemVer
-      #    image and `validate_gate.py` (Stage 3C) can inject `testing` namespace validation
-      #    metrics/reports back into that exact MLflow run and promote `@testing` -> `@production`.
+      #    image and `validate_gate.py` (Stages 3C/3D) flips `@testing` and `@production`
+      #    atomically as each Kubernetes namespace finishes rolling out.
       - name: Upload ONNX Model, Reference Baseline & Metadata
         uses: actions/upload-artifact@v4
         with:

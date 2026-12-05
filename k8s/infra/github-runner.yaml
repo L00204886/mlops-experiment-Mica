@@ -1,6 +1,12 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# Hybrid Self-Hosted GitHub Actions Runner (`k8s/infra/github-runner.yaml`)
+# ==============================================================================
+# Runs inside `mlops-infra` with the default least-privilege ServiceAccount (zero
+# Kubernetes API RBAC) so Workflows 2 & 3 can reach in-cluster MLflow and `testing`
+# Service DNS directly; workflows fall back to `ubuntu-latest` if this pod is offline.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

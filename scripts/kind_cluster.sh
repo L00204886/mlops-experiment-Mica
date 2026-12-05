@@ -157,7 +157,7 @@ EOF
 }
 
 # Mints a short-lived runner registration token via `gh api` and deploys `github-runner.yaml`.
-# If `gh` is unauthenticated, Workflows 2 & 4 automatically fall back to `ubuntu-latest`.
+# If `gh` is unauthenticated, Workflows 2 & 3 automatically fall back to `ubuntu-latest`.
 register_in_cluster_runner() {
   ensure_namespaces "mlops-infra"
   if command -v gh >/dev/null 2>&1; then

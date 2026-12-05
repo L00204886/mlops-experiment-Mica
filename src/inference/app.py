@@ -46,6 +46,7 @@ def create_app(
         reference_data_path or DEFAULT_REFERENCE_PATH
     )
 
+    # Initialize in-memory ONNX Runtime session and stdlib MLflow Registry provenance tracker
     engine = InferenceEngine(
         model_path=app.config["MODEL_ONNX_PATH"],
         inference_log_path=app.config["INFERENCE_LOG_PATH"],
@@ -58,6 +59,8 @@ def create_app(
             inference_log_path=app.config["INFERENCE_LOG_PATH"],
         )
 
+    # Pre-warm drift and provenance gauges once at WSGI startup so Prometheus's first
+    # 2s scrape after pod rollout immediately receives populated baseline series.
     refresh_drift()
     provenance.get_model_provenance()
 

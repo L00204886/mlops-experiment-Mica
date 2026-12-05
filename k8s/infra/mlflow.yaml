@@ -1,6 +1,12 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# In-Cluster MLflow Tracking & Model Registry (`k8s/infra/mlflow.yaml`)
+# ==============================================================================
+# Persists SQLite metadata (`mlflow.db`) and model/plot artifacts via KinD's
+# `control-plane` hostPath mount (`/var/local-mlflow` -> `./.mlflow-data` on host)
+# so experiment lineage survives `make kind-recreate`.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -15,6 +21,7 @@ metadata:
     app: mlflow-tracking
 spec:
   replicas: 1
+  # `Recreate` prevents two SQLite writers from ever overlapping during restarts
   strategy:
     type: Recreate
   selector:
@@ -26,6 +33,7 @@ spec:
         app: mlflow-tracking
     spec:
       terminationGracePeriodSeconds: 5
+      # Pin to `control-plane` where `kind-config.yaml` mounts `./.mlflow-data` -> `/var/local-mlflow`
       nodeSelector:
         ingress-ready: "true"
       tolerations:
@@ -83,6 +91,7 @@ metadata:
   labels:
     app: mlflow-tracking
   annotations:
+    # Allow 50MB uploads for ONNX binaries, reference CSVs, and diagnostic PNG plots
     nginx.ingress.kubernetes.io/proxy-body-size: "50m"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
     nginx.ingress.kubernetes.io/ssl-redirect: "true"

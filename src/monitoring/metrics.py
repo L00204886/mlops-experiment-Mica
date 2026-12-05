@@ -129,18 +129,24 @@ for _tier in ("LOW", "MODERATE", "HIGH"):
 def two_sample_ks_statistic(
     ref_vals: np.ndarray, cur_vals: np.ndarray
 ) -> tuple[float, float]:
-    """Compute exact two-sample Kolmogorov-Smirnov statistic D and asymptotic p-value."""
+    """Compute exact two-sample Kolmogorov-Smirnov statistic D and asymptotic p-value.
+
+    Evaluates empirical CDFs via `np.searchsorted` (`D = max |F_ref(x) - F_cur(x)|`) and
+    Smirnov's alternating exponential series so runtime pods need only `numpy` (no `scipy`).
+    """
     r = np.sort(np.asarray(ref_vals, dtype=np.float64))
     c = np.sort(np.asarray(cur_vals, dtype=np.float64))
     n1, n2 = len(r), len(c)
     if n1 == 0 or n2 == 0:
         return 0.0, 1.0
 
+    # Empirical CDF supremum distance D across the combined support
     all_vals = np.concatenate([r, c])
     cdf1 = np.searchsorted(r, all_vals, side="right") / float(n1)
     cdf2 = np.searchsorted(c, all_vals, side="right") / float(n2)
     d_stat = float(np.max(np.abs(cdf1 - cdf2)))
 
+    # Stephens-adjusted Smirnov asymptotic p-value approximation
     en = math.sqrt((n1 * n2) / float(n1 + n2))
     lam = (en + 0.12 + 0.11 / en) * d_stat
     if lam <= 0.0:
@@ -211,6 +217,8 @@ def evaluate_live_drift_gauges(
 
     ref_cols, ref_rows = load_csv_columns(reference_path)
     cur_cols, cur_rows = load_csv_columns(inference_log_path, lookback_days=eff_days)
+    # Guardrail 1 (Cold-Start Sample Gate): Suppress drift evaluation until at least
+    # `eff_min` (100) organic predictions exist in the 30-day rolling window (`eff_window`=300).
     has_sufficient_logs = len(cur_rows) >= eff_min
     feature_details: dict[str, Any] = {}
     drifted_count = 0
@@ -222,6 +230,8 @@ def evaluate_live_drift_gauges(
 
         if len(r_arr) > 0 and len(c_arr) > 0 and has_sufficient_logs:
             d_stat, p_val = two_sample_ks_statistic(r_arr, c_arr)
+            # Guardrail 2 (Dual Threshold): Require both statistical significance (`p < 0.05`)
+            # and practical effect size (`D >= 0.25`) to prevent hypersensitivity at N=300.
             is_drifted = bool(p_val < 0.05 and d_stat >= 0.25)
         else:
             d_stat, p_val, is_drifted = 0.0, 1.0, False
@@ -242,6 +252,8 @@ def evaluate_live_drift_gauges(
             "drifted": is_drifted,
         }
 
+    # Guardrail 3 (Dataset Drift Gate): Flag dataset drift when >= 30% (>= 2 of 6) features shift;
+    # scraped every 2s by Prometheus and evaluated by Grafana's `MicaDataDriftAutoHeal` rule.
     total_features = len(FEATURE_ORDER)
     drift_share = round(drifted_count / float(total_features), 4)
     drift_detected = bool(drift_share >= DEFAULT_DRIFT_THRESHOLD)

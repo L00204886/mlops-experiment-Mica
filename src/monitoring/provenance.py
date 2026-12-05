@@ -33,6 +33,9 @@ from src.monitoring.metrics import (
 DEFAULT_CLUSTER_MLFLOW_URI = "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
 
 
+# ==============================================================================
+# 1. Stdlib HTTP Helper (Keeps Serving Image Free of `mlflow` / `requests` Deps)
+# ==============================================================================
 def _http_get_json(url: str, timeout: float = 1.5) -> tuple[int, dict[str, Any]]:
     """Fetch JSON over HTTP/HTTPS using stdlib `urllib`."""
     req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
@@ -54,6 +57,9 @@ def _http_get_json(url: str, timeout: float = 1.5) -> tuple[int, dict[str, Any]]
         return 0, {}
 
 
+# ==============================================================================
+# 2. Cached MLflow Registry & Cryptographic ONNX SHA-256 Alignment Tracker
+# ==============================================================================
 class MLflowProvenanceTracker:
     """Resolves baked ONNX SHA-256 and SemVer alignment against MLflow Model Registry."""
 
@@ -81,7 +87,11 @@ class MLflowProvenanceTracker:
         return out
 
     def fetch_mlflow_registry_state(self, force: bool = False) -> dict[str, Any]:
-        """Return live `@production` and `@testing` registry metadata (cached for 1.0s)."""
+        """Return live `@production` and `@testing` registry metadata (cached for 1.0s).
+
+        A 1.0s monotonic cache absorbs overlapping 2s Prometheus scrapes and 5s K8s
+        readiness probes without contending on MLflow's SQLite backend.
+        """
         now = time.monotonic()
         if not force and self._cache_val is not None and (now - self._cache_ts) < 1.0:
             return self._cache_val
@@ -183,6 +193,8 @@ class MLflowProvenanceTracker:
         image_repo = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
         container_image = str(baked_meta.get("container_image") or f"{image_repo}:{release_tag}")
 
+        # Compare pod's baked SemVer + live ONNX SHA-256 against its namespace target alias
+        # (`@testing` in `testing`, `@production` in `production`) to drive `MODEL_ALIGNMENT_GAUGE`.
         target_reg_sha = str(
             mf.get("candidate_onnx_sha256") if env_name == "testing" else mf.get("onnx_sha256")
         ).strip()

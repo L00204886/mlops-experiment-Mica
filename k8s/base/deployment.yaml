@@ -1,6 +1,12 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# Base Model-Baked ONNX Serving Deployment (`k8s/base/deployment.yaml`)
+# ==============================================================================
+# Shared workload template inherited by both `testing` (1 replica) and `production`
+# (2 HA replicas). Serving pods hold ZERO GitHub/CI secrets and run strictly the
+# 5-package ONNX Runtime image (`requirements/serving.txt`).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,8 +30,10 @@ spec:
         prometheus.io/port: "5000"
         prometheus.io/path: "/metrics"
     spec:
+      # Schedule inference pods onto dedicated worker nodes (keeping `control-plane` for Ingress & MLflow)
       nodeSelector:
         mlops.atu.ie/role: serving-worker
+      # Spread the 2 `production` replicas evenly across `worker` and `worker2` for high availability
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -64,6 +72,8 @@ spec:
               value: "100"
             - name: DRIFT_LOOKBACK_DAYS
               value: "30"
+            # Downward API injects Kustomize overlay labels so `/predict`, `/health/deep`,
+            # and `/metrics` report exact container tag and environment without rebuilding code.
             - name: APP_VERSION
               valueFrom:
                 fieldRef:
@@ -74,6 +84,7 @@ spec:
                   fieldPath: metadata.labels['app.kubernetes.io/environment']
             - name: MLFLOW_TRACKING_URI
               value: "http://mlflow-tracking.mlops-infra.svc.cluster.local:5000"
+          # Shallow liveness check (`GET /health`): restarts Gunicorn only if the HTTP worker hangs
           livenessProbe:
             httpGet:
               path: /health
@@ -82,6 +93,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
+          # Deep canary readiness check (`GET /health/deep`): runs a live 2004 Buncrana ONNX
+          # prediction before Kubernetes routes traffic to the pod during rolling updates
           readinessProbe:
             httpGet:
               path: /health/deep
