@@ -33,10 +33,6 @@ from src.common.domain import (
 )
 from src.monitoring.metrics import (
     CANARY_LATENCY_GAUGE,
-    CONTRACT_VIOLATIONS_TOTAL,
-    FEATURE_GAUGES,
-    HEALTH_CHECK_FAILURES_TOTAL,
-    LAST_PREDICTED_SCORE,
     MLFLOW_PRODUCTION_VERSION_GAUGE,
     MODEL_ALIGNMENT_GAUGE,
     PREDICTION_LATENCY_SECONDS,
@@ -231,7 +227,6 @@ def create_api_blueprint(
                 200,
             )
         except Exception as exc:
-            HEALTH_CHECK_FAILURES_TOTAL.inc()
             latency_ms = round((time.perf_counter_ns() - start_ns) / 1_000_000.0, 3)
             return (
                 jsonify(
@@ -277,11 +272,6 @@ def create_api_blueprint(
 
         is_gate_probe = request.headers.get("X-Validation-Gate", "").lower() == "true"
         if errors:
-            if not is_gate_probe:
-                CONTRACT_VIOLATIONS_TOTAL.inc()
-                app.config["CONTRACT_VIOLATION_COUNT"] = (
-                    int(app.config.get("CONTRACT_VIOLATION_COUNT", 0)) + 1
-                )
             return jsonify({"error": "Validation failed", "details": errors}), 400
 
         start_time = time.perf_counter()
@@ -298,9 +288,6 @@ def create_api_blueprint(
         if not is_gate_probe:
             PREDICTIONS_TOTAL.labels(risk_tier=risk_tier).inc()
             PREDICTION_LATENCY_SECONDS.observe(elapsed)
-            LAST_PREDICTED_SCORE.set(score)
-            for col, val in validated_features.items():
-                FEATURE_GAUGES[col].set(val)
             if not is_synthetic:
                 engine.append_log(validated_features, score, risk_tier, remediation_priority)
         serving_meta = engine.get_serving_metadata(app)

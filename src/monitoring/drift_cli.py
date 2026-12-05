@@ -9,8 +9,6 @@ Pipeline Role:
   surge sample (`--simulate-drift`).
 - Generates a standalone visual Evidently HTML report (`artifacts/drift_report.html`)
   and evaluates whether the share of drifted features breaches `DRIFT_THRESHOLD` (30%).
-- Exports `DRIFT_DETECTED` and `DRIFTED_SHARE` to `$GITHUB_OUTPUT` so GitHub Actions
-  Workflow 4 (`4-drift-retrain.yml`) can automatically trigger Stage 2 retraining.
 """
 
 from __future__ import annotations
@@ -162,14 +160,6 @@ def run_drift_check(
         "report_path": str(report_path),
     }
     print(json.dumps(summary, indent=2))
-
-    # Surface drift decision to downstream GitHub Actions steps when running in CI
-    github_output = os.environ.get("GITHUB_OUTPUT")
-    if github_output:
-        with open(github_output, "a", encoding="utf-8") as f:
-            f.write(f"DRIFT_DETECTED={'true' if dataset_drift else 'false'}\n")
-            f.write(f"DRIFTED_SHARE={summary['drifted_columns_share']}\n")
-
     return summary
 
 

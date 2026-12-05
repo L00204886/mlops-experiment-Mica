@@ -52,29 +52,9 @@ PREDICTION_LATENCY_SECONDS = Histogram(
     "Latency of ONNX model predictions in seconds",
     buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25),
 )
-HEALTH_CHECK_FAILURES_TOTAL = Counter(
-    "mica_health_check_failures_total",
-    "Total number of failed /health/deep canary checks",
-)
-CONTRACT_VIOLATIONS_TOTAL = Counter(
-    "mica_contract_violations_total",
-    "Total number of HTTP 400 feature contract violations rejected",
-)
-LAST_PREDICTED_SCORE = Gauge(
-    "mica_last_predicted_score",
-    "Most recent predicted Donegal mica_risk_score (0-10)",
-)
 DRIFT_SHARE_GAUGE = Gauge(
     "mica_drift_share",
     "Share of Donegal Mica input features currently exhibiting statistical drift (0.0 to 1.0)",
-)
-DATASET_DRIFT_GAUGE = Gauge(
-    "mica_dataset_drift_detected",
-    "1 if dataset drift share >= threshold (0.30), else 0",
-)
-HIGH_RISK_RATIO_GAUGE = Gauge(
-    "mica_high_risk_ratio",
-    "Ratio of logged predictions classified in HIGH risk tier (0.0 to 1.0)",
 )
 MLFLOW_PRODUCTION_VERSION_GAUGE = Gauge(
     "mica_mlflow_production_version",
@@ -105,10 +85,6 @@ BUILD_INFO_GAUGE = Gauge(
     "Baked ONNX model and container release provenance metadata",
     ["semver", "registry_semver", "release_tag", "mlflow_alias", "onnx_sha256"],
 )
-FEATURE_GAUGES: dict[str, Gauge] = {
-    col: Gauge(f"mica_feature_{col}", f"Most recent input value for feature {col}")
-    for col in FEATURE_ORDER
-}
 FEATURE_DRIFT_GAUGE = Gauge(
     "mica_feature_drift_score",
     "Two-sample Kolmogorov-Smirnov drift statistic D (0.0 to 1.0) per feature",
@@ -232,7 +208,6 @@ def compute_onnx_sha256(onnx_path: Path) -> str:
 def evaluate_live_drift_gauges(
     reference_path: Path,
     inference_log_path: Path,
-    active_scenario: str = "normal",
     window_size: int | None = None,
     min_samples: int | None = None,
     lookback_days: int | None = None,
@@ -279,25 +254,13 @@ def evaluate_live_drift_gauges(
     drift_share = round(drifted_count / float(total_features), 4)
     drift_detected = bool(drift_share >= DEFAULT_DRIFT_THRESHOLD)
     DRIFT_SHARE_GAUGE.set(drift_share)
-    DATASET_DRIFT_GAUGE.set(1.0 if drift_detected else 0.0)
 
-    tier_counts = {"HIGH": 0, "MODERATE": 0, "LOW": 0}
     recent_rows = cur_rows[-eff_window:]
     DRIFT_WINDOW_SAMPLES_GAUGE.set(float(len(recent_rows)))
     DRIFT_SAMPLE_GATE_READY_GAUGE.set(1.0 if has_sufficient_logs else 0.0)
-    for r in recent_rows:
-        t = r.get("risk_tier", "")
-        if t in tier_counts:
-            tier_counts[t] += 1
-    total_recent = sum(tier_counts.values())
-    high_risk_ratio = (
-        round(tier_counts["HIGH"] / float(total_recent), 4) if total_recent > 0 else 0.0
-    )
-    HIGH_RISK_RATIO_GAUGE.set(high_risk_ratio)
 
     return {
         "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "active_scenario": active_scenario,
         "reference_rows": len(ref_rows),
         "current_rows": len(recent_rows),
         "total_logged_predictions": len(cur_rows),
@@ -310,8 +273,6 @@ def evaluate_live_drift_gauges(
         "total_features": total_features,
         "drift_share": drift_share,
         "drift_detected": drift_detected,
-        "high_risk_ratio": high_risk_ratio,
-        "tier_counts": tier_counts,
         "features": feature_details,
     }
 
