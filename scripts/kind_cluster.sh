@@ -229,7 +229,9 @@ install_ingress_and_argocd() {
     kubectl apply -n argocd --server-side --force-conflicts \
       -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null
     # Edge TLS terminates at NGINX Ingress (:443), so ArgoCD runs HTTP internally to avoid redirect loops.
+    # Reconcile `origin/gitops` every 15s (instead of ArgoCD's 180s default) so local KinD syncs without webhooks.
     kubectl patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
+    kubectl patch configmap argocd-cm -n argocd --type merge -p '{"data":{"timeout.reconciliation":"15s"}}' >/dev/null
     wait_rollout "argocd" "argocd-server" "180s"
     configure_argocd_repo_secret
     kubectl apply -f k8s/infra/argocd-ingress.yaml
