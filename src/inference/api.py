@@ -8,6 +8,7 @@ Responsibilities:
 - Exposes `GET /health` (Kubernetes `livenessProbe`)
 - Exposes `GET /health/deep` (Canary `readinessProbe` + SHA-256 provenance check)
 - Exposes `POST /predict` (Validates 6 features, runs ONNX inference, logs CSV)
+- Exposes `GET /logs/recent` (Exports organic feature vectors with `y_hat` stripped for Stage 1 drift retraining)
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from src.monitoring.metrics import (
     PREDICTION_LATENCY_SECONDS,
     PREDICTIONS_TOTAL,
     compute_onnx_sha256,
+    load_csv_columns,
     set_build_info_gauge,
 )
 
@@ -312,6 +314,47 @@ def create_api_blueprint(
                     "container_version": serving_meta["container_version"],
                     "serving_metadata": serving_meta,
                     "features": validated_features,
+                }
+            ),
+            200,
+        )
+
+    @bp.get("/logs/recent")
+    def recent_logs() -> tuple[Response, int]:
+        """Export recent organic feature vectors (stripping `y_hat` predictions) for Stage 1 drift retraining."""
+        default_limit = int(os.environ.get("DRIFT_WINDOW_SIZE", "300"))
+        try:
+            limit = max(1, min(int(request.args.get("limit", default_limit)), 1000))
+        except (TypeError, ValueError):
+            limit = default_limit
+
+        lookback = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
+        _, raw_rows = load_csv_columns(engine.inference_log_path, lookback_days=lookback)
+
+        # Strip `mica_risk_score`, `risk_tier`, and `remediation_priority` (`y_hat`) at the API
+        # boundary so downstream retraining never self-trains on the old model's predictions.
+        clean_rows: list[dict[str, Any]] = []
+        for row in raw_rows[-limit:]:
+            try:
+                clean_rows.append(
+                    {
+                        "timestamp_utc": str(row.get("timestamp_utc") or ""),
+                        **{col: float(row[col]) for col in FEATURE_ORDER},
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        env_name = str(
+            app.config.get("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production"))
+        )
+        return (
+            jsonify(
+                {
+                    "environment": env_name,
+                    "pod": os.environ.get("HOSTNAME", "local"),
+                    "count": len(clean_rows),
+                    "rows": clean_rows,
                 }
             ),
             200,
