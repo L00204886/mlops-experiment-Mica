@@ -99,9 +99,10 @@ load_project_env() {
   export VALIDATION_REPORT_OUT="${VALIDATION_REPORT_OUT:-artifacts/testing_validation_report.json}"
   export REPORT_HTML="${REPORT_HTML:-artifacts/drift_report.html}"
 
-  # Preserve caller-supplied `IMAGE_TAG` (for manual GitOps pin/rollback), ignoring raw 40-char Git SHAs.
+  # Preserve caller-supplied `IMAGE_TAG` (for manual GitOps pin/rollback), ignoring raw 40-char Git SHAs
+  # and auto-generated tags inherited from a parent script's `load_project_env`.
   EXPLICIT_IMAGE_TAG="${EXPLICIT_IMAGE_TAG:-}"
-  if [[ -z "${EXPLICIT_IMAGE_TAG}" ]] && [[ -n "${IMAGE_TAG:-}" ]] && [[ ! "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+  if [[ -z "${EXPLICIT_IMAGE_TAG}" ]] && [[ "${_AUTO_IMAGE_TAG:-}" != "true" ]] && [[ -n "${IMAGE_TAG:-}" ]] && [[ ! "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
     EXPLICIT_IMAGE_TAG="${IMAGE_TAG}"
   fi
 
@@ -113,14 +114,16 @@ load_project_env() {
   SHORT_SHA="${SHORT_SHA:-$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)}"
   if [[ -n "${EXPLICIT_IMAGE_TAG}" ]]; then
     IMAGE_TAG="${EXPLICIT_IMAGE_TAG}"
+    _AUTO_IMAGE_TAG="false"
     if [[ "${EXPLICIT_IMAGE_TAG}" =~ ^v([0-9]+\.[0-9]+\.([0-9]+)) ]]; then
       SEMVER="${BASH_REMATCH[1]}"
       MODEL_VER="${BASH_REMATCH[2]}"
     fi
-  elif [[ -z "${IMAGE_TAG:-}" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
+  elif [[ -z "${IMAGE_TAG:-}" ]] || [[ "${_AUTO_IMAGE_TAG:-}" == "true" ]] || [[ "${IMAGE_TAG}" =~ ^[0-9a-f]{40}$ ]]; then
     IMAGE_TAG="v${SEMVER}-g${SHORT_SHA}"
+    _AUTO_IMAGE_TAG="true"
   fi
-  export EXPLICIT_IMAGE_TAG MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA IMAGE_TAG
+  export EXPLICIT_IMAGE_TAG _AUTO_IMAGE_TAG MAJOR_MINOR MODEL_VER SEMVER SHORT_SHA IMAGE_TAG
 }
 
 # ==============================================================================

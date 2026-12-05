@@ -319,8 +319,29 @@ class RetrainCoordinator:
         self.predict_score_fn = predict_score_fn
         self.append_log_fn = append_log_fn
         self.refresh_drift = refresh_drift_fn
+        self._mlflow_cache_ts = 0.0
+        self._mlflow_cache_val: dict[str, Any] | None = None
 
-    def fetch_mlflow_registry_state(self) -> dict[str, Any]:
+    def _get_model_version_tags(self, base: str, encoded_name: str, version: str) -> dict[str, str]:
+        if not version:
+            return {}
+        code, data = http_json(
+            f"{base}/api/2.0/mlflow/model-versions/get?name={encoded_name}&version={urlparse.quote(str(version))}",
+            timeout=1.5,
+        )
+        if code != 200 or "model_version" not in data:
+            return {}
+        mv = data["model_version"]
+        out = {t["key"]: t["value"] for t in mv.get("tags", [])}
+        if mv.get("run_id"):
+            out.setdefault("_run_id", mv["run_id"])
+        return out
+
+    def fetch_mlflow_registry_state(self, force: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        if not force and self._mlflow_cache_val is not None and (now - self._mlflow_cache_ts) < 10.0:
+            return self._mlflow_cache_val
+
         app = self.app
         base = resolve_mlflow_http_base()
         encoded_name = urlparse.quote(REGISTERED_MODEL_NAME)
@@ -330,7 +351,7 @@ class RetrainCoordinator:
             else (0, {})
         )
         if code != 200 or "registered_model" not in data:
-            return {
+            fallback = {
                 "connected": False,
                 "model_name": REGISTERED_MODEL_NAME,
                 "production_version": app.config["LAST_GITOPS_SYNC"]["production_version"],
@@ -341,40 +362,62 @@ class RetrainCoordinator:
                 "testing_validation": "PASSED",
                 "gitops": app.config["LAST_GITOPS_SYNC"],
             }
+            self._mlflow_cache_val = fallback
+            self._mlflow_cache_ts = now
+            return fallback
 
         rm = data["registered_model"]
         aliases = {a["alias"]: a["version"] for a in rm.get("aliases", [])}
         versions = rm.get("latest_versions", [])
         latest_ver = versions[0] if versions else {}
-        tags = {t["key"]: t["value"] for t in latest_ver.get("tags", [])}
+        rm_tags = {t["key"]: t["value"] for t in rm.get("tags", [])}
 
-        prod_v = aliases.get("production") or latest_ver.get("version", "1")
-        cand_v = aliases.get("testing") or prod_v
+        prod_v = str(aliases.get("production") or latest_ver.get("version", "1"))
+        cand_v = str(aliases.get("testing") or prod_v)
         mm = str(app.config.get("MAJOR_MINOR", "1.2"))
+
+        prod_tags = self._get_model_version_tags(base, encoded_name, prod_v)
+        cand_tags = prod_tags if cand_v == prod_v else self._get_model_version_tags(base, encoded_name, cand_v)
+
+        # Resolve SemVer from the version's explicit `semver` tag first so SQLite sequence gaps never cause false drift.
+        prod_semver = prod_tags.get("semver") or f"v{mm}.{prod_v}"
+        cand_semver = cand_tags.get("semver") or f"v{mm}.{cand_v}"
+        if not prod_semver.startswith("v"):
+            prod_semver = f"v{prod_semver}"
+        if not cand_semver.startswith("v"):
+            cand_semver = f"v{cand_semver}"
+
+        patch_match = re.search(r"(\d+)$", prod_semver)
+        gauge_ver = float(patch_match.group(1)) if patch_match else float(prod_v)
         try:
-            MLFLOW_PRODUCTION_VERSION_GAUGE.set(float(prod_v))
+            MLFLOW_PRODUCTION_VERSION_GAUGE.set(gauge_ver)
         except Exception:
             pass
 
-        return {
+        active_run = prod_tags.get("_run_id") or latest_ver.get("run_id", "")
+        state = {
             "connected": True,
             "model_name": REGISTERED_MODEL_NAME,
-            "production_version": f"v{mm}.{prod_v}",
-            "candidate_version": f"v{mm}.{cand_v}",
-            "raw_production_version": str(prod_v),
-            "raw_candidate_version": str(cand_v),
-            "latest_run_id": latest_ver.get("run_id", "")[:12],
-            "full_run_id": latest_ver.get("run_id", ""),
-            "r2": tags.get("r2", "0.9454"),
-            "rmse": tags.get("rmse", "0.4894"),
-            "cv_r2": tags.get("cv_5fold_r2_mean", "0.9697"),
-            "onnx_sha256": tags.get("onnx_sha256", ""),
-            "container_image": tags.get("image", ""),
-            "release_tag": tags.get("release", ""),
+            "production_version": prod_semver,
+            "candidate_version": cand_semver,
+            "raw_production_version": prod_v,
+            "raw_candidate_version": cand_v,
+            "latest_run_id": active_run[:12],
+            "full_run_id": active_run,
+            "r2": prod_tags.get("r2") or rm_tags.get("r2", "0.9454"),
+            "rmse": prod_tags.get("rmse") or rm_tags.get("rmse", "0.4894"),
+            "cv_r2": prod_tags.get("cv_5fold_r2_mean") or rm_tags.get("cv_5fold_r2_mean", "0.9697"),
+            "onnx_sha256": prod_tags.get("onnx_sha256") or rm_tags.get("onnx_sha256", ""),
+            "candidate_onnx_sha256": cand_tags.get("onnx_sha256") or "",
+            "container_image": prod_tags.get("image") or rm_tags.get("image", ""),
+            "release_tag": prod_tags.get("release") or rm_tags.get("release", ""),
             "testing_validation": "PASSED",
             "testing_canary_score": "8.61",
             "gitops": app.config["LAST_GITOPS_SYNC"],
         }
+        self._mlflow_cache_val = state
+        self._mlflow_cache_ts = now
+        return state
 
     def get_model_provenance(self, mlflow_state: dict[str, Any] | None = None) -> dict[str, Any]:
         app = self.app
@@ -392,29 +435,39 @@ class RetrainCoordinator:
         mf = mlflow_state or self.fetch_mlflow_registry_state()
         env_name = str(app.config.get("APP_ENVIRONMENT", "production"))
         target_alias = "testing" if env_name == "testing" else "production"
-        registry_ver = (
-            str(mf.get("candidate_version", "v1.2.1"))
-            if env_name == "testing"
-            else str(mf.get("production_version", "v1.2.1"))
-        )
+        prod_reg_ver = str(mf.get("production_version", "v1.2.1"))
+        cand_reg_ver = str(mf.get("candidate_version", prod_reg_ver))
+        registry_ver = cand_reg_ver if env_name == "testing" else prod_reg_ver
 
         mm = str(app.config.get("MAJOR_MINOR", "1.2"))
         raw_baked_ver = (
-            baked_meta.get("registered_model_version")
+            baked_meta.get("semver")
+            or baked_meta.get("registered_model_version")
             or baked_meta.get("model_version")
             or mf.get("raw_production_version")
             or "1"
         )
         raw_num = str(raw_baked_ver).split(".")[-1].lstrip("v")
         baked_ver = f"v{mm}.{raw_num}"
-        expected_sha = str(baked_meta.get("onnx_sha256") or mf.get("onnx_sha256") or live_sha)
+        expected_sha = str(baked_meta.get("onnx_sha256") or live_sha)
         sha_verified = bool(live_sha and (not expected_sha or live_sha == expected_sha))
 
         release_tag = str(app.config.get("APP_VERSION") or baked_meta.get("release_tag") or f"{baked_ver}-local")
         image_repo = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
         container_image = str(baked_meta.get("container_image") or f"{image_repo}:{release_tag}")
 
-        versions_match = (baked_ver == registry_ver) or not mf.get("connected", False)
+        # `testing` is aligned if its baked SemVer/SHA matches either `@testing` (active candidate) or `@production` (post-promotion).
+        if not mf.get("connected", False):
+            versions_match = True
+        elif env_name == "testing":
+            versions_match = (baked_ver in {cand_reg_ver, prod_reg_ver}) or (
+                bool(live_sha) and live_sha in {mf.get("candidate_onnx_sha256"), mf.get("onnx_sha256")}
+            )
+        else:
+            versions_match = (baked_ver == prod_reg_ver) or (
+                bool(live_sha) and live_sha == mf.get("onnx_sha256")
+            )
+
         is_aligned = bool(sha_verified and versions_match)
         MODEL_ALIGNMENT_GAUGE.set(1.0 if is_aligned else 0.0)
         set_build_info_gauge(
@@ -548,6 +601,7 @@ class RetrainCoordinator:
             "run_id": run_id,
             "pre_drift_share": pre_drift_share,
         }
+        self._mlflow_cache_ts = 0.0
         gitops_res = update_github_kustomize_overlay("testing", str(new_ver), "testing", run_id)
         app.config["LAST_GITOPS_SYNC"]["testing_version"] = rel_tag
         if gitops_res.get("short_sha"):
@@ -623,6 +677,7 @@ class RetrainCoordinator:
         mm = str(app.config.get("MAJOR_MINOR", "1.2"))
         unified_semver = f"v{mm}.{ver}"
         rel_tag = str(cand.get("release_tag", f"{unified_semver}-local"))
+        self._mlflow_cache_ts = 0.0
         gitops_res = update_github_kustomize_overlay("production", ver, "production", run_id)
         app.config["APP_VERSION"] = rel_tag
         app.config["LAST_GITOPS_SYNC"]["production_version"] = rel_tag

@@ -209,21 +209,30 @@ def sync_deployed_model_to_mlflow(
 
     purged_count = _purge_bootstrap_runs(client, experiment.experiment_id)
 
-    # Check if a real run already backs `target_version` (e.g. preserved in `.mlflow-data/`)
-    existing_versions = {
-        int(v.version): v for v in client.search_model_versions(f"name='{REGISTERED_MODEL_NAME}'")
-    }
-    if target_version in existing_versions:
-        mv_existing = existing_versions[target_version]
-        client.set_registered_model_alias(REGISTERED_MODEL_NAME, "production", str(target_version))
+    # Check if an existing version already matches `release_tag` / `baked_semver` (even across SQLite sequence gaps)
+    all_versions = list(client.search_model_versions(f"name='{REGISTERED_MODEL_NAME}'"))
+    matched_mv = None
+    for mv_item in all_versions:
+        v_tags = getattr(mv_item, "tags", {}) or {}
+        if v_tags.get("release") == release_tag or v_tags.get("semver") == baked_semver:
+            matched_mv = mv_item
+            break
+        if int(mv_item.version) == target_version and not v_tags.get("semver"):
+            matched_mv = mv_item
+            break
+
+    if matched_mv is not None:
+        ver_str = str(matched_mv.version)
+        client.set_registered_model_alias(REGISTERED_MODEL_NAME, "production", ver_str)
+        client.set_registered_model_alias(REGISTERED_MODEL_NAME, "testing", ver_str)
         for k, v in (("semver", baked_semver), ("release", release_tag), ("image", container_image)):
-            client.set_model_version_tag(REGISTERED_MODEL_NAME, str(target_version), k, v)
+            client.set_model_version_tag(REGISTERED_MODEL_NAME, ver_str, k, v)
             client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
         return {
             "action": "reused_existing_version",
             "purged_bootstrap_runs": purged_count,
-            "version": target_version,
-            "run_id": mv_existing.run_id,
+            "version": int(matched_mv.version),
+            "run_id": matched_mv.run_id,
             "release_tag": release_tag,
         }
 
@@ -402,13 +411,30 @@ def sync_deployed_model_to_mlflow(
                 )
                 model_uri = model_info.model_uri
 
-        # Advance Model Registry to `target_version` on this SINGLE run, deleting only temporary stepping versions
+        # Advance Model Registry to `target_version` on this SINGLE run (or next available if SQLite sequence > target_version)
         cur_max = max(
             (int(v.version) for v in client.search_model_versions(f"name='{REGISTERED_MODEL_NAME}'")),
             default=0,
         )
         stepping_versions: list[int] = []
-        while cur_max < target_version:
+        actual_version = target_version
+        if cur_max < target_version:
+            while cur_max < target_version:
+                mv = client.create_model_version(
+                    name=REGISTERED_MODEL_NAME,
+                    source=model_uri,
+                    run_id=run_id,
+                    description=(
+                        f"SemVer: {baked_semver} ({release_tag}) | Image: {container_image} | "
+                        f"Holdout R²={r2:.4f} (5-Fold CV R²={cv_r2:.4f}±{cv_std:.4f}, RMSE={rmse:.4f}) | "
+                        f"ONNX SHA-256: {onnx_sha[:12]}"
+                    ),
+                )
+                cur_max = int(mv.version)
+                actual_version = cur_max
+                if cur_max < target_version:
+                    stepping_versions.append(cur_max)
+        else:
             mv = client.create_model_version(
                 name=REGISTERED_MODEL_NAME,
                 source=model_uri,
@@ -419,9 +445,7 @@ def sync_deployed_model_to_mlflow(
                     f"ONNX SHA-256: {onnx_sha[:12]}"
                 ),
             )
-            cur_max = int(mv.version)
-            if cur_max < target_version:
-                stepping_versions.append(cur_max)
+            actual_version = int(mv.version)
 
         for temp_v in stepping_versions:
             try:
@@ -436,14 +460,15 @@ def sync_deployed_model_to_mlflow(
             ("onnx_sha256", onnx_sha),
         ):
             if v:
-                client.set_model_version_tag(REGISTERED_MODEL_NAME, str(target_version), k, v)
+                client.set_model_version_tag(REGISTERED_MODEL_NAME, str(actual_version), k, v)
                 client.set_registered_model_tag(REGISTERED_MODEL_NAME, k, v)
 
-        client.set_registered_model_alias(REGISTERED_MODEL_NAME, "production", str(target_version))
+        client.set_registered_model_alias(REGISTERED_MODEL_NAME, "production", str(actual_version))
+        client.set_registered_model_alias(REGISTERED_MODEL_NAME, "testing", str(actual_version))
         return {
             "action": "hydrated_single_rich_run",
             "purged_bootstrap_runs": purged_count,
-            "version": target_version,
+            "version": actual_version,
             "run_id": run_id,
             "release_tag": release_tag,
         }
