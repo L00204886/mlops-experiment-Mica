@@ -2,18 +2,18 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
-"""Standalone Grafana Webhook -> GitHub Actions Dispatch Relay & Pipeline Exporter.
+"""Reusable Grafana Webhook -> GitHub Actions Dispatch Relay & Pipeline Exporter.
 
 Pipeline Role (runs inside `mlops-infra` as `Deployment/github-dispatch-relay`):
 1. Receives `POST /webhook` from Grafana Unified Alerting (`MicaDataDriftAutoHeal`),
    guards against duplicate triggers via a configurable cooldown lock (default 300s),
-   and dispatches `2-train-register.yml` (`trigger_reason=drift_grafana_webhook_auto_heal`).
+   and dispatches `RELAY_DISPATCH_WORKFLOW` with `RELAY_DISPATCH_INPUTS`.
 2. Polls GitHub Actions REST API (5s TTL cache + 10s optimistic QUEUED state on dispatch)
-   so Prometheus and Grafana render live `WF1 / WF2 / WF3` pipeline tiles without storing
-   GitHub credentials in Grafana or serving pods.
+   so Prometheus and Grafana render live pipeline stage tiles without storing GitHub
+   credentials in Grafana or serving pods.
 
-Runtime Constraint: Uses Python standard library modules ONLY so it packages
-cleanly into `docker/Dockerfile.relay` (`donegal-mica-relay:local` on `python:3.11-slim`).
+Runtime Constraint: Uses Python standard library modules ONLY so it packages cleanly
+into `docker/Dockerfile.relay` (`python:3.11-slim`) and works across any repository via env vars.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any, Callable
@@ -32,6 +33,57 @@ WORKFLOW_MAP: tuple[tuple[str, str], ...] = (
     ("wf2", "2-train-register.yml"),
     ("wf3", "3-build-deploy.yml"),
 )
+DEFAULT_DISPATCH_WORKFLOW = "2-train-register.yml"
+DEFAULT_DISPATCH_INPUTS: dict[str, Any] = {
+    "trigger_reason": "drift_grafana_webhook_auto_heal",
+    "runner_mode": "auto",
+}
+
+
+def _resolve_relay_version() -> str:
+    """Resolve component version from `RELAY_VERSION` env var or bundled `RELAY_VERSION` file."""
+    env_ver = os.environ.get("RELAY_VERSION", "").strip()
+    if env_ver and env_ver != "dev":
+        return env_ver
+    for candidate in (
+        Path(__file__).resolve().parent / "RELAY_VERSION",
+        Path(__file__).resolve().parents[2] / "RELAY_VERSION",
+    ):
+        if candidate.is_file():
+            text = candidate.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+    return env_ver or "dev"
+
+
+def _load_status_workflows() -> tuple[tuple[str, str], ...]:
+    """Parse `RELAY_STATUS_WORKFLOWS` (JSON object or `k=v` CSV) or fall back to `WORKFLOW_MAP`."""
+    raw = os.environ.get("RELAY_STATUS_WORKFLOWS", "").strip()
+    if not raw:
+        return WORKFLOW_MAP
+    if raw.startswith("{"):
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict) or not parsed:
+            raise ValueError("RELAY_STATUS_WORKFLOWS JSON must be a non-empty object")
+        return tuple((str(k).strip(), str(v).strip()) for k, v in parsed.items())
+    pairs: list[tuple[str, str]] = []
+    for item in raw.split(","):
+        stage, sep, workflow = item.partition("=")
+        if not sep or not stage.strip() or not workflow.strip():
+            raise ValueError(f"Invalid RELAY_STATUS_WORKFLOWS entry: {item!r}")
+        pairs.append((stage.strip(), workflow.strip()))
+    return tuple(pairs)
+
+
+def _load_dispatch_inputs() -> dict[str, Any]:
+    """Parse optional JSON `RELAY_DISPATCH_INPUTS` or return Donegal Mica defaults."""
+    raw = os.environ.get("RELAY_DISPATCH_INPUTS", "").strip()
+    if not raw:
+        return dict(DEFAULT_DISPATCH_INPUTS)
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("RELAY_DISPATCH_INPUTS must be a JSON object")
+    return parsed
 
 
 def encode_run_state(run: dict[str, Any]) -> int:
@@ -54,6 +106,11 @@ class RelayService:
         cooldown_s: float | None = None,
         gh_cache_ttl_s: float | None = None,
         prod_env: str | None = None,
+        dispatch_workflow: str | None = None,
+        dispatch_inputs: dict[str, Any] | None = None,
+        status_workflows: tuple[tuple[str, str], ...] | None = None,
+        metrics_prefix: str | None = None,
+        version: str | None = None,
         clock: Callable[[], float] = time.monotonic,
         urlopen: Callable[..., Any] = urllib.request.urlopen,
     ) -> None:
@@ -72,24 +129,45 @@ class RelayService:
             if prod_env is None
             else prod_env
         )
+        self.dispatch_workflow = (
+            os.environ.get("RELAY_DISPATCH_WORKFLOW", "").strip() or DEFAULT_DISPATCH_WORKFLOW
+            if dispatch_workflow is None
+            else dispatch_workflow
+        )
+        self.dispatch_inputs = (
+            _load_dispatch_inputs() if dispatch_inputs is None else dict(dispatch_inputs)
+        )
+        self.status_workflows = (
+            _load_status_workflows() if status_workflows is None else tuple(status_workflows)
+        )
+        self.metrics_prefix = (
+            os.environ.get("RELAY_METRICS_PREFIX", "").strip() or "mica"
+            if metrics_prefix is None
+            else metrics_prefix
+        )
+        self.version = _resolve_relay_version() if version is None else version
+        self._dispatch_stage = next(
+            (stage for stage, wf in self.status_workflows if wf == self.dispatch_workflow),
+            None,
+        )
         self._clock = clock
         self._urlopen = urlopen
         self._lock = threading.Lock()
         self._dispatches = 0
         self._last_ts = -self.cooldown_s
-        self._wf2_optimistic_until = 0.0
+        self._optimistic_until = 0.0
         self._gh_cache_ts = -self.gh_cache_ttl_s
-        self._gh_states: dict[str, int] = {"wf1": 1, "wf2": 1, "wf3": 1}
+        self._gh_states: dict[str, int] = {stage: 1 for stage, _ in self.status_workflows}
 
     def get_workflow_states(self) -> dict[str, int]:
-        """Return latest `WF1`/`WF2`/`WF3` state codes on `GIT_BRANCH` with TTL caching."""
+        """Return latest watched workflow state codes on `GIT_BRANCH` with TTL caching."""
         now = self._clock()
         with self._lock:
             cached_age = now - self._gh_cache_ts
-            opt_until = self._wf2_optimistic_until
+            opt_until = self._optimistic_until
             snapshot = dict(self._gh_states)
 
-        if cached_age >= self.gh_cache_ttl_s:
+        if self.status_workflows and cached_age >= self.gh_cache_ttl_s:
             token = os.environ.get("GITHUB_PAT", "").strip()
             repo = os.environ.get("GITHUB_REPO", "").strip()
             branch = os.environ.get("GIT_BRANCH", "main").strip()
@@ -111,21 +189,21 @@ class RelayService:
                 seen: set[str] = set()
                 for run in runs:
                     path = str(run.get("path") or "")
-                    for stage_key, suffix in WORKFLOW_MAP:
+                    for stage_key, suffix in self.status_workflows:
                         if stage_key not in seen and path.endswith(suffix):
                             fresh[stage_key] = encode_run_state(run)
                             seen.add(stage_key)
                 with self._lock:
                     self._gh_states = fresh
                     self._gh_cache_ts = self._clock()
-                    opt_until = self._wf2_optimistic_until
+                    opt_until = self._optimistic_until
                     snapshot = dict(fresh)
             except Exception:
                 with self._lock:
                     self._gh_cache_ts = self._clock()
 
-        if self._clock() < opt_until and snapshot.get("wf2", 1) <= 1:
-            snapshot["wf2"] = 2
+        if self._dispatch_stage and self._clock() < opt_until and snapshot.get(self._dispatch_stage, 1) <= 1:
+            snapshot[self._dispatch_stage] = 2
         return snapshot
 
     def render_metrics(self) -> str:
@@ -134,16 +212,17 @@ class RelayService:
             in_cd = 1 if (self._clock() - self._last_ts) < self.cooldown_s else 0
             dispatches = self._dispatches
         wf = self.get_workflow_states()
-        return (
-            "# TYPE mica_retrain_triggers_total counter\n"
-            f'mica_retrain_triggers_total{{environment="{self.prod_env}",mode="grafana_alert_webhook"}} {dispatches}\n'
-            "# TYPE mica_relay_cooldown_active gauge\n"
-            f'mica_relay_cooldown_active{{environment="{self.prod_env}"}} {in_cd}\n'
-            "# TYPE mica_github_workflow_status gauge\n"
-            f'mica_github_workflow_status{{stage="wf1"}} {wf["wf1"]}\n'
-            f'mica_github_workflow_status{{stage="wf2"}} {wf["wf2"]}\n'
-            f'mica_github_workflow_status{{stage="wf3"}} {wf["wf3"]}\n'
-        )
+        prefix = self.metrics_prefix
+        lines = [
+            f"# TYPE {prefix}_retrain_triggers_total counter",
+            f'{prefix}_retrain_triggers_total{{environment="{self.prod_env}",mode="grafana_alert_webhook"}} {dispatches}',
+            f"# TYPE {prefix}_relay_cooldown_active gauge",
+            f'{prefix}_relay_cooldown_active{{environment="{self.prod_env}"}} {in_cd}',
+            f"# TYPE {prefix}_github_workflow_status gauge",
+        ]
+        for stage_key, _ in self.status_workflows:
+            lines.append(f'{prefix}_github_workflow_status{{stage="{stage_key}"}} {wf[stage_key]}')
+        return "\n".join(lines) + "\n"
 
     def handle_alert(self, payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
         """Process a Grafana Unified Alerting webhook payload under single-flight cooldown."""
@@ -165,16 +244,8 @@ class RelayService:
                 return 200, {"action": "missing_pat"}
 
             req = urllib.request.Request(
-                f"https://api.github.com/repos/{repo}/actions/workflows/2-train-register.yml/dispatches",
-                data=json.dumps(
-                    {
-                        "ref": branch,
-                        "inputs": {
-                            "trigger_reason": "drift_grafana_webhook_auto_heal",
-                            "runner_mode": "auto",
-                        },
-                    }
-                ).encode("utf-8"),
+                f"https://api.github.com/repos/{repo}/actions/workflows/{self.dispatch_workflow}/dispatches",
+                data=json.dumps({"ref": branch, "inputs": self.dispatch_inputs}).encode("utf-8"),
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/vnd.github+json",
@@ -189,9 +260,12 @@ class RelayService:
                 if code in (200, 201, 204):
                     self._last_ts = now
                     self._dispatches += 1
-                    self._wf2_optimistic_until = now + 10.0
+                    self._optimistic_until = now + 10.0
                     self._gh_cache_ts = now - self.gh_cache_ttl_s
-                    print(f"[relay] Dispatched 2-train-register.yml (#{self._dispatches})", flush=True)
+                    print(
+                        f"[relay] Dispatched {self.dispatch_workflow} (#{self._dispatches})",
+                        flush=True,
+                    )
                     return 200, {"action": "dispatched"}
             except Exception as exc:
                 print(f"[relay] GitHub dispatch failed: {exc}", flush=True)
@@ -217,7 +291,7 @@ def make_handler(service: RelayService) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             if self.path == "/metrics":
                 return self._reply(200, service.render_metrics(), "text/plain; version=0.0.4")
-            self._reply(200, '{"status":"ok"}')
+            self._reply(200, json.dumps({"status": "ok", "version": service.version}))
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
@@ -231,13 +305,16 @@ def make_handler(service: RelayService) -> type[BaseHTTPRequestHandler]:
 
 def run_server(
     host: str = "0.0.0.0",
-    port: int = 9095,
+    port: int | None = None,
     service: RelayService | None = None,
 ) -> ThreadingHTTPServer:
     """Create the `ThreadingHTTPServer` bound to `(host, port)`."""
-    return ThreadingHTTPServer((host, port), make_handler(service or RelayService()))
+    listen_port = int(os.environ.get("RELAY_PORT", "9095")) if port is None else port
+    return ThreadingHTTPServer((host, listen_port), make_handler(service or RelayService()))
 
 
 if __name__ == "__main__":
-    print("[relay] Listening on 0.0.0.0:9095", flush=True)
-    run_server().serve_forever()
+    listen_port = int(os.environ.get("RELAY_PORT", "9095"))
+    svc = RelayService()
+    print(f"[relay] Version {svc.version} listening on 0.0.0.0:{listen_port}", flush=True)
+    run_server(port=listen_port, service=svc).serve_forever()

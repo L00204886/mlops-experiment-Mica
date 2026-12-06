@@ -1,0 +1,134 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# Independent Component CI/CD (`4-relay-release.yml`): Reusable Auto-Heal Relay
+# ==============================================================================
+# Decoupled from ML training/serving workflows (`1-ingest-clean`..`3-build-deploy`):
+#   - Trigger : Runs when relay component files change on `main` (or via manual
+#               `workflow_dispatch` to pin/rollback a release tag).
+#   - CI      : Executes stdlib-only & parameterization unit tests (`tests/test_relay.py`).
+#   - Build   : Pushes multi-arch (`linux/amd64,linux/arm64`) image tagged
+#               `v<RELAY_VERSION>-g<sha7>`, `v<RELAY_VERSION>`, and `latest` to Docker Hub.
+#   - GitOps  : Commits `newTag` to `origin/gitops` (`k8s/relay/`) so ArgoCD rolls out
+#               `donegal-mica-relay` into `mlops-infra` without retraining ML models.
+# ==============================================================================
+
+name: "4 - Relay Component CI/CD & ArgoCD GitOps Release"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "RELAY_VERSION"
+      - "src/monitoring/relay.py"
+      - "docker/Dockerfile.relay"
+      - "tests/test_relay.py"
+      - "k8s/relay/**"
+      - ".github/workflows/4-relay-release.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional explicit relay Docker tag to promote (e.g., v1.0.0-g824d420)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: relay-release-pipeline
+  cancel-in-progress: false
+
+jobs:
+  relay-test:
+    name: "Test Reusable Relay Service & Manifest Contract"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Test Dependencies (pytest & PyYAML)
+        run: python -m pip install -q pytest pyyaml
+
+      - name: Run Relay Unit & Contract Tests
+        run: pytest -v tests/test_relay.py
+
+  select-runner:
+    name: "Select KinD or Cloud Runner for Live Relay Check"
+    runs-on: ubuntu-latest
+    needs: relay-test
+    outputs:
+      runs_on: ${{ steps.detect.outputs.runs_on }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: bash scripts/pipeline.sh select-runner
+
+  build-and-push-relay:
+    name: "Build & Push Multi-Arch Relay Image (Docker Hub)"
+    needs: relay-test
+    if: ${{ inputs.release_tag == '' }}
+    runs-on: ubuntu-latest
+    outputs:
+      relay_tag: ${{ steps.meta.outputs.relay_tag }}
+    env:
+      DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
+      RELAY_IMAGE_NAME: ${{ vars.RELAY_IMAGE_NAME || '' }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Compute Relay Image Tag
+        id: meta
+        run: |
+          RELAY_VER=$(tr -d '[:space:]' < RELAY_VERSION)
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          echo "relay_tag=v${RELAY_VER}-g${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up QEMU Multi-Arch Emulation
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build, Push & Verify Multi-Arch Relay Container
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
+          RELAY_IMAGE_TAG: ${{ steps.meta.outputs.relay_tag }}
+        run: bash scripts/pipeline.sh relay-build-push
+
+  deploy-relay-gitops:
+    name: "Promote Relay Tag to gitops & Verify ArgoCD Rollout"
+    needs: [select-runner, build-and-push-relay]
+    if: ${{ !cancelled() && (needs.build-and-push-relay.result == 'success' || (needs.build-and-push-relay.result == 'skipped' && inputs.release_tag != '')) }}
+    runs-on: ${{ fromJson(needs.select-runner.outputs.runs_on) }}
+    env:
+      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'gitops' }}
+      RELAY_IMAGE_NAME: ${{ vars.RELAY_IMAGE_NAME || '' }}
+      RELAY_IMAGE_TAG: ${{ inputs.release_tag || needs.build-and-push-relay.outputs.relay_tag }}
+      DOCKER_PLATFORMS: "linux/amd64,linux/arm64"
+    steps:
+      - name: Checkout Repository (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Update k8s/relay on gitops & Verify Live Cluster Health
+        run: bash scripts/pipeline.sh relay-deploy-gitops

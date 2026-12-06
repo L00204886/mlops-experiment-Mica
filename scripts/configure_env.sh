@@ -259,10 +259,12 @@ for key_name, content_str in (
 
 path.write_text(text, encoding="utf-8")
 
-# 3. Sync `.env` namespace and relay settings into standalone `k8s/infra/relay.yaml`
-relay_yaml_path = Path("k8s/infra/relay.yaml")
-relay_text = relay_yaml_path.read_text(encoding="utf-8")
+# 3. Sync `.env` namespace, image repo, and relay settings into standalone `k8s/relay/`
+relay_image_name = os.environ["RELAY_IMAGE_NAME"]
+relay_deploy_path = Path("k8s/relay/deployment.yaml")
+relay_text = relay_deploy_path.read_text(encoding="utf-8")
 relay_text = re.sub(r"(^\s*namespace:\s*)[a-z0-9-]+", rf"\g<1>{infra_ns}", relay_text, flags=re.MULTILINE)
+relay_text = re.sub(r"(^\s*image:\s*)[^\n:]+(:[^\n]+)?", rf"\g<1>{relay_image_name}\g<2>", relay_text, flags=re.MULTILINE)
 for env_key, env_val in (
     ("GITHUB_REPO", github_repo),
     ("GIT_BRANCH", git_branch),
@@ -275,7 +277,14 @@ for env_key, env_val in (
         lambda m, v=env_val: f'{m.group(1)}"{v}"',
         relay_text,
     )
-relay_yaml_path.write_text(relay_text, encoding="utf-8")
+relay_deploy_path.write_text(relay_text, encoding="utf-8")
+
+relay_kustom_path = Path("k8s/relay/kustomization.yaml")
+relay_kustom = relay_kustom_path.read_text(encoding="utf-8")
+relay_kustom = re.sub(r"(^namespace:\s*)[a-z0-9-]+", rf"\g<1>{infra_ns}", relay_kustom, flags=re.MULTILINE)
+relay_kustom = re.sub(r"(^\s*-?\s*name:\s*)\S+", rf"\g<1>{relay_image_name}", relay_kustom, flags=re.MULTILINE)
+relay_kustom = re.sub(r"(^\s*newName:\s*)\S+", rf"\g<1>{relay_image_name}", relay_kustom, flags=re.MULTILINE)
+relay_kustom_path.write_text(relay_kustom, encoding="utf-8")
 PYEOF
 }
 
@@ -331,7 +340,8 @@ sync_manifests() {
     kubectl kustomize k8s/overlays/testing >/dev/null
     kubectl kustomize k8s/overlays/production >/dev/null
     kubectl kustomize k8s/infra >/dev/null
-    echo "[configure_env] Verified Kustomize overlays (testing, production & infra) render cleanly."
+    kubectl kustomize k8s/relay >/dev/null
+    echo "[configure_env] Verified Kustomize overlays (testing, production, infra & relay) render cleanly."
   fi
 }
 
@@ -348,7 +358,7 @@ sync_github_secrets() {
 
   echo "[configure_env] Syncing variables and secrets to GitHub repository ${GITHUB_REPO}..."
   local var_name
-  for var_name in GITOPS_BRANCH IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD DRIFT_WINDOW_SIZE DRIFT_MIN_SAMPLES DRIFT_LOOKBACK_DAYS MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
+  for var_name in GITOPS_BRANCH IMAGE_NAME RELAY_IMAGE_NAME CLUSTER_NAME TESTING_NAMESPACE PRODUCTION_NAMESPACE MIN_R2 DRIFT_THRESHOLD DRIFT_WINDOW_SIZE DRIFT_MIN_SAMPLES DRIFT_LOOKBACK_DAYS MLFLOW_EXPERIMENT_NAME MLFLOW_MODEL_NAME; do
     gh variable set "${var_name}" --body "${!var_name}" --repo "${GITHUB_REPO}"
   done
 

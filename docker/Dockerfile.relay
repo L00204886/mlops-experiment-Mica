@@ -2,18 +2,23 @@
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
 # ==============================================================================
-# Standalone Grafana Webhook Relay Container (`docker/Dockerfile.relay`)
+# Reusable Versioned Grafana Webhook Relay Container (`docker/Dockerfile.relay`)
 # ==============================================================================
-# Packages `src/monitoring/relay.py` directly so `k8s/infra/relay.yaml` needs
-# zero embedded Python ConfigMaps or `make configure` code synchronization.
+# Packages `src/monitoring/relay.py` + `RELAY_VERSION` on `python:3.11-slim` with
+# zero third-party dependencies so any pipeline can deploy it via env vars.
 
 FROM python:3.11-slim
+
+ARG RELAY_VERSION=dev
 
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    RELAY_VERSION=${RELAY_VERSION} \
+    RELAY_PORT=9095
 
+COPY RELAY_VERSION ./RELAY_VERSION
 COPY src/monitoring/relay.py ./relay.py
 
 EXPOSE 9095

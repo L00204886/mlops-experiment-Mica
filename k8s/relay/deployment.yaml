@@ -2,14 +2,11 @@
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
 # ==============================================================================
-# Standalone Auto-Heal Webhook Relay & Pipeline Exporter (`k8s/infra/relay.yaml`)
+# Standalone Auto-Heal Webhook Relay & Pipeline Exporter (`k8s/relay/deployment.yaml`)
 # ==============================================================================
-# Extracted from Grafana's Pod into an independent Deployment + Service so:
-#   - Grafana dashboard/alert restarts never wipe the relay's 300s cooldown lock.
-#   - Relay updates (`src/monitoring/relay.py`) never bounce Grafana's Pod.
-#   - `GITHUB_PAT` remains strictly isolated inside `mlops-infra` (`github-ops-secret`).
-# Packaged via `docker/Dockerfile.relay` (`donegal-mica-relay:local`, loaded into KinD
-# via `make relay-deploy` / `make kind-up`), with env vars synced from `.env` via `make configure`.
+# Deployed independently of Grafana into `mlops-infra` by ArgoCD (`donegal-mica-relay`)
+# so dashboard restarts never reset the 300s cooldown lock and model releases never
+# bounce the relay. Env vars are synchronized from `.env` via `make configure`.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,8 +26,8 @@ spec:
     spec:
       containers:
         - name: github-dispatch-relay
-          image: donegal-mica-relay:local
-          imagePullPolicy: Never
+          image: l00204886/donegal-mica-relay:v1.0.0
+          imagePullPolicy: IfNotPresent
           env:
             - name: GITHUB_REPO
               value: "L00204886/mlops-experiment-Mica"
@@ -42,6 +39,10 @@ spec:
               value: "300"
             - name: GITHUB_STATUS_CACHE_SECONDS
               value: "5"
+            - name: RELAY_DISPATCH_WORKFLOW
+              value: "2-train-register.yml"
+            - name: RELAY_METRICS_PREFIX
+              value: "mica"
             - name: GITHUB_PAT
               valueFrom:
                 secretKeyRef:

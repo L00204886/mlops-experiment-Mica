@@ -26,6 +26,12 @@ on:
       - "docs/**"
       - "assignment/**"
       - "*.md"
+      - "RELAY_VERSION"
+      - "src/monitoring/relay.py"
+      - "docker/Dockerfile.relay"
+      - "tests/test_relay.py"
+      - "k8s/relay/**"
+      - ".github/workflows/4-relay-release.yml"
   pull_request:
     branches:
       - main
