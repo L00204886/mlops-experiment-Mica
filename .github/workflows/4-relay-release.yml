@@ -57,10 +57,10 @@ jobs:
           python-version: "3.11"
 
       - name: Install Test Dependencies (pytest & PyYAML)
-        run: python -m pip install -q pytest pyyaml
+        run: make install-relay
 
       - name: Run Relay Unit & Contract Tests
-        run: pytest -v tests/test_relay.py
+        run: make test-relay
 
   select-runner:
     name: "Select KinD or Cloud Runner for Live Relay Check"
@@ -73,7 +73,7 @@ jobs:
       - id: detect
         env:
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
-        run: bash scripts/pipeline.sh select-runner
+        run: make select-runner
 
   build-and-push-relay:
     name: "Build & Push Multi-Arch Relay Image (Docker Hub)"
@@ -111,7 +111,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
           RELAY_IMAGE_TAG: ${{ steps.meta.outputs.relay_tag }}
-        run: bash scripts/pipeline.sh relay-build-push
+        run: make relay-build-push
 
   deploy-relay-gitops:
     name: "Promote Relay Tag to gitops & Verify ArgoCD Rollout"
@@ -131,4 +131,4 @@ jobs:
           fetch-depth: 0
 
       - name: Update k8s/relay on gitops & Verify Live Cluster Health
-        run: bash scripts/pipeline.sh relay-deploy-gitops
+        run: make relay-deploy-gitops

@@ -23,8 +23,9 @@ PYTEST_WARN_FLAGS := -W ignore::DeprecationWarning:mlflow.utils.pydantic_utils \
 export PYTHON_BIN := $(PYTHON)
 
 .PHONY: help env-init env-check configure github-secrets github-rules github-rules-off \
-        install ingest-clean train test \
+        install install-relay ingest-clean train test test-relay select-runner \
         docker-build-push deploy-testing validate-testing promote-production \
+        relay-build-push relay-deploy-gitops relay-release ci cd \
         drift-check simulate-drift all \
         kind-up kind-recreate mlflow-reset kind-start kind-stop kind-delete \
         relay-deploy k8s-status dockerhub-status
@@ -51,9 +52,15 @@ github-rules: ## Enable GitHub branch rulesets (PR-gated 'main' + automated 'git
 github-rules-off: ## Disable PR ruleset on 'main' so direct 'git push' works during fast iteration
 	bash scripts/configure_env.sh github-rules-off
 
-##@ 2. MLOps Pipeline (Stages 1-4)
+##@ 2. MLOps Pipeline (Stages 1-4) & CI/CD Parity
 install: ## Install Python dependencies from requirements/pipeline.txt
 	$(PYTHON) -m pip install --upgrade pip && $(PIP) install -r requirements/pipeline.txt
+
+install-relay: ## Install minimal test dependencies (pytest & PyYAML) for relay CI
+	$(PIP) install -q pytest pyyaml
+
+select-runner: ## Resolve GitHub Actions runner target (kind-cluster vs ubuntu-latest)
+	bash scripts/pipeline.sh select-runner
 
 ingest-clean: ## Stage 1: Generate raw Donegal Mica CSV, drop leakage & validate Pandera contract
 	bash scripts/pipeline.sh ingest-clean
@@ -61,8 +68,11 @@ ingest-clean: ## Stage 1: Generate raw Donegal Mica CSV, drop leakage & validate
 train: ## Stage 2: Train RandomForest, enforce R2 >= 0.80 gate, register @testing & export ONNX
 	bash scripts/pipeline.sh train
 
-test: ## Run 4-stage pytest verification suite
+test: ## Run full pytest verification suite (pipeline + relay)
 	$(PYTEST) -v $(PYTEST_WARN_FLAGS)
+
+test-relay: ## Run standalone relay unit and contract tests (tests/test_relay.py)
+	$(PYTEST) -v tests/test_relay.py
 
 docker-build-push: ## Stage 3A: Build slim ONNX container and push SemVer + SHA tags to Docker Hub
 	bash scripts/pipeline.sh docker-build-push
@@ -75,6 +85,18 @@ validate-testing: ## Stage 3C: Run 5-check validation gate on 'testing' & promot
 
 promote-production: ## Stage 3D: Promote validated newTag to gitops branch (k8s/overlays/production)
 	bash scripts/pipeline.sh promote-production
+
+relay-build-push: ## Stage 4R-A: Build multi-arch docker/Dockerfile.relay and push v<RELAY_VERSION>-gSHA
+	bash scripts/pipeline.sh relay-build-push
+
+relay-deploy-gitops: ## Stage 4R-B: Update k8s/relay on gitops branch and verify ArgoCD relay health
+	bash scripts/pipeline.sh relay-deploy-gitops
+
+ci: ingest-clean test ## Replicate Workflow 1 (CI) locally: ingest-clean -> test
+
+cd: train docker-build-push deploy-testing validate-testing promote-production ## Replicate Workflows 2+3 (CT+CD) locally (set COMMIT_AND_PUSH=false for dry-run)
+
+relay-release: test-relay relay-build-push relay-deploy-gitops ## Replicate Workflow 4 (Relay CI/CD) locally (set COMMIT_AND_PUSH=false for dry-run)
 
 drift-check: ## Stage 4: Generate offline Evidently HTML drift report (artifacts/drift_report.html)
 	bash scripts/pipeline.sh drift-check
