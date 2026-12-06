@@ -1,7 +1,24 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
-"""MLflow Diagnostic Plots, Markdown Model Cards & Governance Metadata (`src/training/reporting.py`)."""
+"""MLflow Diagnostic Plots, Markdown Model Cards & Governance Metadata (`src/training/reporting.py`).
+
+Purpose & Context:
+    Centralizes MLflow client initialization (with mkcert TLS CA configuration), Pandera
+    contract metadata, Matplotlib diagnostic plots, and Markdown model/run cards shared
+    by `train.py` and `sync_mlflow.py`.
+
+Why It Exists:
+    Keeps plotting, TLS certificate wiring, and human-readable MLflow UI formatting out of
+    the core training and registry-sync logic.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_INSECURE_TLS`, `certs/rootCA.pem`,
+      arrays of predictions/residuals/importances, and scalar evaluation metrics.
+    - Outputs: Configured `(uri, MlflowClient)`, Matplotlib `Figure` objects (headless `Agg`),
+      and Markdown/JSON metadata structures.
+    - Dependencies: `matplotlib`, `numpy`, `mlflow`, `src.common.domain`.
+"""
 
 from __future__ import annotations
 
@@ -32,7 +49,15 @@ import numpy as np
 # 1. TLS CA Configuration & Pandera Data Contract Governance Metadata
 # ==============================================================================
 def configure_mlflow_tls(tracking_uri: str) -> None:
-    """Configure verified mkcert CA trust for HTTPS MLflow, or quiet explicit insecure opt-in."""
+    """Configure verified mkcert CA trust for HTTPS MLflow, or quiet explicit insecure opt-in.
+
+    Args:
+        tracking_uri: MLflow Tracking Server URI (`https://...`, `http://...`, or `./mlruns`).
+
+    Side Effects:
+        Mutates `MLFLOW_TRACKING_SERVER_CERT_PATH` when `certs/rootCA.pem` is present, or
+        suppresses urllib3 warnings when `MLFLOW_TRACKING_INSECURE_TLS=true|1`.
+    """
     if os.environ.get("MLFLOW_TRACKING_INSECURE_TLS", "").lower() in ("true", "1"):
         os.environ.pop("MLFLOW_TRACKING_SERVER_CERT_PATH", None)
         import urllib3
@@ -47,7 +72,16 @@ def configure_mlflow_tls(tracking_uri: str) -> None:
 
 
 def mlflow_client(default_uri: str = "./mlruns") -> tuple[str, Any]:
-    """Resolve `MLFLOW_TRACKING_URI`, configure TLS + tracking URI once, and return `(uri, MlflowClient)`."""
+    """Resolve `MLFLOW_TRACKING_URI`, configure TLS + tracking URI, and return `(uri, MlflowClient)`.
+
+    Imports `mlflow` lazily so top-level helper callers avoid heavy MLflow startup unless needed.
+
+    Args:
+        default_uri: Local file-store fallback URI when `MLFLOW_TRACKING_URI` is unset.
+
+    Returns:
+        Tuple `(tracking_uri, client)` configured for the active tracking server.
+    """
     import mlflow
     from mlflow.tracking import MlflowClient
 
@@ -87,7 +121,14 @@ PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {
 # 2. Concise MLflow Experiment, Registered Model & Version Descriptions
 # ==============================================================================
 def build_experiment_description(min_r2: float = 0.80) -> str:
-    """Return a concise Experiment overview rendered at the top of the MLflow Experiment page."""
+    """Return a concise Experiment overview rendered at the top of the MLflow Experiment page.
+
+    Args:
+        min_r2: Holdout R² gate threshold documented in the summary card.
+
+    Returns:
+        Markdown-formatted experiment description string.
+    """
     return (
         f"I.S. 465 Donegal Mica structural risk regression (`mica_risk_score` on a `0.0–10.0` scale). "
         f"Enforces Pandera data contracts (`house_id` and `latent_exposure` leakage removed) and a "
@@ -96,7 +137,14 @@ def build_experiment_description(min_r2: float = 0.80) -> str:
 
 
 def build_registered_model_description(image_repo: str | None = None) -> str:
-    """Return a concise Registered Model description using the configured container repository."""
+    """Return a concise Registered Model description naming the container image repository.
+
+    Args:
+        image_repo: Optional Docker Hub repository override (defaults to `IMAGE_NAME`).
+
+    Returns:
+        Markdown description string synced to the MLflow Registered Model.
+    """
     repo = image_repo or os.environ.get("IMAGE_NAME", "donegal-mica-api")
     mm = detect_major_minor()
     return (
@@ -111,7 +159,17 @@ def build_model_version_description(
     rmse: float,
     onnx_sha: str,
 ) -> str:
-    """Return a clean one-line summary for an individual MLflow Model Version."""
+    """Return a one-line summary for an individual MLflow Model Version.
+
+    Args:
+        release_tag: Immutable SemVer+SHA tag (e.g. `v1.2.43-g9f5e631`).
+        r2: Holdout coefficient of determination.
+        rmse: Holdout root mean squared error.
+        onnx_sha: Full SHA-256 hex digest of `model.onnx`.
+
+    Returns:
+        Compact summary string with shortened 12-char ONNX digest.
+    """
     return f"{release_tag} — Holdout R²={r2:.4f}, RMSE={rmse:.4f} (ONNX SHA-256: {onnx_sha[:12]})"
 
 
@@ -119,7 +177,18 @@ def build_model_version_description(
 # 3. Diagnostic Matplotlib Figures & Run Overview Markdown Card
 # ==============================================================================
 def create_feature_importance_figure(feature_names: list[str], importances: np.ndarray) -> plt.Figure:
-    """Build a horizontal bar chart of RandomForest Gini feature importances."""
+    """Build a sorted horizontal bar chart of RandomForest Gini feature importances.
+
+    Note:
+        Callers must close the returned `plt.Figure` (`plt.close(fig)`) after logging to avoid leaks.
+
+    Args:
+        feature_names: Canonical feature names aligned with `importances`.
+        importances: 1-D array of normalized Gini importance weights.
+
+    Returns:
+        Rendered Matplotlib `Figure`.
+    """
     order = np.argsort(importances)
     sorted_features = [feature_names[i] for i in order]
     sorted_importances = importances[order]
@@ -144,7 +213,20 @@ def create_feature_importance_figure(feature_names: list[str], importances: np.n
 
 
 def create_diagnostics_figure(y_true: np.ndarray, y_pred: np.ndarray, r2: float, rmse: float) -> plt.Figure:
-    """Build a 2-panel Actual vs. Predicted and Residuals vs. Predicted diagnostic figure."""
+    """Build a 2-panel Actual vs. Predicted and Residuals vs. Predicted diagnostic figure.
+
+    Note:
+        Callers must close the returned `plt.Figure` (`plt.close(fig)`) after logging.
+
+    Args:
+        y_true: Ground-truth target array.
+        y_pred: Model predicted risk score array.
+        r2: Holdout R² printed in plot title.
+        rmse: Holdout RMSE printed in plot title.
+
+    Returns:
+        Rendered 2-panel Matplotlib `Figure`.
+    """
     residuals = y_true - y_pred
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.6), dpi=140)
 
@@ -184,7 +266,25 @@ def build_run_markdown_card(
     trigger_reason: str = "ci_or_manual",
     gate_passed: bool = True,
 ) -> str:
-    """Generate a concise, table-free executive summary rendered on the MLflow Run Overview tab."""
+    """Generate a concise executive summary rendered on the MLflow Run Overview tab.
+
+    Args:
+        release_tag: Full release tag (`vX.Y.Z-g<sha7>`).
+        container_image: Full Docker image reference.
+        git_sha: Source commit SHA.
+        dataset_sha: SHA-256 of `clean_mica.csv`.
+        onnx_sha: SHA-256 of `model.onnx`.
+        r2: Holdout R².
+        rmse: Holdout RMSE.
+        cv_r2_mean: 5-fold cross-validation mean R².
+        cv_r2_std: 5-fold cross-validation R² standard deviation.
+        min_r2: Configured quality gate threshold.
+        trigger_reason: Origin (`ci_or_manual`, `drift_grafana_webhook_auto_heal`, etc.).
+        gate_passed: Whether holdout R² satisfied `min_r2`.
+
+    Returns:
+        Markdown summary card string.
+    """
     status_badge = "PASSED" if gate_passed else "FAILED"
     return (
         f"### Release `{release_tag}`\n\n"

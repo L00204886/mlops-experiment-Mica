@@ -3,10 +3,20 @@
 # Author:      Eamon Foy (L00204886)
 """WSGI Application Factory (`src/inference/app.py`).
 
-Composes the three single-responsibility Flask Blueprints into one Gunicorn app:
-1. `src.inference.ui`       -> Predictor Web UI (`GET /`)
-2. `src.inference.api`      -> Pure REST ONNX Inference & Health API (`/predict`, `/health`, `/health/deep`)
-3. `src.monitoring.metrics` -> Prometheus Telemetry & KS Drift Exporter (`GET /metrics`)
+Purpose & Context:
+    Composes the three single-responsibility Flask Blueprints (`ui`, `api`, `metrics`) into
+    a unified Gunicorn WSGI application for both `testing` and `production` Kubernetes pods.
+
+Why It Exists:
+    Separates inference (`onnxruntime`), Web UI (`templates/index.html`), and monitoring
+    (`prometheus_client` + MLflow registry provenance) while sharing one in-memory engine,
+    provenance tracker, and initial baseline telemetry warm-up at startup.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `MODEL_ONNX_PATH`, `REFERENCE_DATA_PATH`, `INFERENCE_LOG_PATH`, `PORT` env vars
+      or explicit factory arguments used by `tests/test_pipeline.py`.
+    - Outputs: Configured Flask `app` (`src.inference.app:app`).
+    - Dependencies: `flask`, `src.inference.api`, `src.inference.ui`, `src.monitoring.*`.
 """
 
 from __future__ import annotations
@@ -36,7 +46,20 @@ def create_app(
     inference_log_path: Path | None = None,
     reference_data_path: Path | None = None,
 ) -> Flask:
-    """Create and wire the Donegal Mica Flask application."""
+    """Instantiate and wire the Donegal Mica Flask application and background gauges.
+
+    Note on Gunicorn Concurrency:
+        Containers run `--workers 1 --threads 4` so in-memory Prometheus counters and the
+        rolling CSV drift window stay unified per Kubernetes pod.
+
+    Args:
+        model_path: Override path to baked `model.onnx` (defaults to `MODEL_ONNX_PATH`).
+        inference_log_path: Override path to append organic predictions (`INFERENCE_LOG_PATH`).
+        reference_data_path: Override training baseline CSV (`REFERENCE_DATA_PATH`).
+
+    Returns:
+        Configured Flask application with UI, API, and `/metrics` Blueprints registered.
+    """
     app = Flask(__name__)
     app.config["MODEL_ONNX_PATH"] = Path(model_path or DEFAULT_MODEL_PATH)
     app.config["INFERENCE_LOG_PATH"] = Path(

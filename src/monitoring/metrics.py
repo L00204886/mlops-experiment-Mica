@@ -3,11 +3,20 @@
 # Author:      Eamon Foy (L00204886)
 """Prometheus Telemetry & Kolmogorov-Smirnov Drift Evaluator (`src/monitoring/metrics.py`).
 
-Responsibilities:
-- Defines all Prometheus `Counter`, `Histogram`, and `Gauge` collectors
-- Implements lightweight NumPy two-sample Kolmogorov-Smirnov drift math (so runtime
-  containers do not need `scipy`, `pandas`, or `evidently` installed)
-- Exposes the `GET /metrics` Flask Blueprint scraped by Prometheus
+Purpose & Context:
+    Defines the runtime Prometheus collectors, pure-NumPy two-sample Kolmogorov-Smirnov
+    drift evaluation, and `GET /metrics` Flask Blueprint scraped every 2s by Prometheus.
+
+Why It Exists:
+    Enables statistical drift monitoring and provenance alerting inside slim `requirements/serving.txt`
+    containers without bundling heavy libraries (`scipy`, `pandas`, or `evidently`).
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `artifacts/reference_data.csv`, `data/inference_logs.csv`, `DRIFT_*` env vars,
+      and optional `provenance_fn` callback.
+    - Outputs: Prometheus OpenMetrics exposition text (`text/plain; version=0.0.4`) and
+      structured drift summary dictionaries.
+    - Dependencies: `flask`, `numpy`, `prometheus-client`, `src.common.domain`.
 """
 
 from __future__ import annotations
@@ -98,7 +107,18 @@ def set_build_info_gauge(
     onnx_sha256: str,
     registry_semver: str = "",
 ) -> None:
-    """Publish single active `mica_build_info` label set (clearing stale label combinations)."""
+    """Publish a single active `mica_build_info` series, clearing any stale label tuples.
+
+    Clearing first ensures a pod never exposes duplicate `mica_build_info` series if
+    `registry_semver` updates dynamically after MLflow promotion.
+
+    Args:
+        semver: Baked container SemVer string (e.g. `"v1.2.43"`).
+        release_tag: Full Docker release tag (e.g. `"v1.2.43-g9f5e631"`).
+        mlflow_alias: Namespace target alias (`"testing"` or `"production"`).
+        onnx_sha256: Hex SHA-256 of baked `model.onnx` (truncated to 12 chars for cardinality hygiene).
+        registry_semver: Live MLflow Registry SemVer for the target alias (defaults to `semver`).
+    """
     eff_semver = semver or f"v{detect_major_minor()}.1"
     BUILD_INFO_GAUGE.clear()
     BUILD_INFO_GAUGE.labels(
@@ -121,10 +141,17 @@ for _tier in ("LOW", "MODERATE", "HIGH"):
 def two_sample_ks_statistic(
     ref_vals: np.ndarray, cur_vals: np.ndarray
 ) -> tuple[float, float]:
-    """Compute exact two-sample Kolmogorov-Smirnov statistic D and asymptotic p-value.
+    """Compute exact two-sample Kolmogorov-Smirnov statistic `D` and asymptotic p-value.
 
     Evaluates empirical CDFs via `np.searchsorted` (`D = max |F_ref(x) - F_cur(x)|`) and
-    Smirnov's alternating exponential series so runtime pods need only `numpy` (no `scipy`).
+    Stephens-adjusted Smirnov alternating exponential series so runtime pods require only `numpy`.
+
+    Args:
+        ref_vals: 1-D baseline feature array from training reference data.
+        cur_vals: 1-D current rolling production feature array.
+
+    Returns:
+        Tuple `(d_stat, p_value)` rounded to 4 and 6 decimals respectively (`(0.0, 1.0)` if empty).
     """
     r = np.sort(np.asarray(ref_vals, dtype=np.float64))
     c = np.sort(np.asarray(cur_vals, dtype=np.float64))
@@ -153,7 +180,17 @@ def load_csv_columns(
     csv_path: Path,
     lookback_days: int | None = None,
 ) -> tuple[dict[str, list[float]], list[dict[str, Any]]]:
-    """Read feature arrays and raw rows from CSV using stdlib `csv.DictReader`, optionally filtering by age."""
+    """Read feature arrays and raw CSV rows with stdlib `csv.DictReader` and optional age filter.
+
+    Args:
+        csv_path: Path to `reference_data.csv` or `inference_logs.csv`.
+        lookback_days: When positive, drops rows whose ISO-8601 `timestamp_utc` is older than
+            `now - timedelta(days=lookback_days)`. Malformed timestamps are tolerated to avoid losing data.
+
+    Returns:
+        Tuple `(cols, rows)` where `cols` maps each feature in `FEATURE_ORDER` to float lists
+        and `rows` contains raw string dictionaries in file order.
+    """
     cols: dict[str, list[float]] = {c: [] for c in FEATURE_ORDER}
     rows: list[dict[str, Any]] = []
     if not csv_path.exists():
@@ -191,7 +228,23 @@ def evaluate_live_drift_gauges(
     min_samples: int | None = None,
     lookback_days: int | None = None,
 ) -> dict[str, Any]:
-    """Compare active rolling inference window (`last 30d`, `N=300`, `min>=100`) against `reference_data.csv`."""
+    """Evaluate active rolling inference traffic against `reference_data.csv` and update Prometheus gauges.
+
+    Enforces three anti-false-positive guardrails:
+    1. Cold-start gate: suppresses drift until `len(cur_rows) >= min_samples` (default 100).
+    2. Dual per-feature threshold: requires both `p < 0.05` and `D >= 0.25`.
+    3. Dataset gate: requires `drift_share >= cfg.threshold` (default 0.30, >= 2 of 6 features).
+
+    Args:
+        reference_path: Baseline CSV baked into container (`reference_data.csv`).
+        inference_log_path: Pod-local organic inference CSV (`inference_logs.csv`).
+        window_size: Rolling tail row cap override (defaults to `DRIFT_WINDOW_SIZE=300`).
+        min_samples: Cold-start threshold override (defaults to `DRIFT_MIN_SAMPLES=100`).
+        lookback_days: Time window cutoff override (defaults to `DRIFT_LOOKBACK_DAYS=30`).
+
+    Returns:
+        Structured drift evaluation summary including per-feature statistics and dataset verdict.
+    """
     cfg = drift_settings()
     eff_window = window_size if window_size is not None else cfg.window_size
     eff_min = min_samples if min_samples is not None else cfg.min_samples
@@ -270,11 +323,20 @@ def create_metrics_blueprint(
     refresh_drift_fn: Callable[[], Any],
     provenance_fn: Callable[[], Any] | None = None,
 ) -> Blueprint:
-    """Create Flask Blueprint serving `GET /metrics` for Prometheus scraping."""
+    """Create the Flask Blueprint serving `GET /metrics` for Prometheus scraping.
+
+    Args:
+        refresh_drift_fn: Callback recomputing KS drift gauges on each scrape.
+        provenance_fn: Optional callback refreshing MLflow provenance + alignment gauges.
+
+    Returns:
+        Configured `flask.Blueprint` mounted at `/metrics`.
+    """
     bp = Blueprint("monitoring_metrics", __name__)
 
     @bp.get("/metrics")
     def metrics() -> Response:
+        """Refresh live drift and provenance gauges, then serialize Prometheus exposition text."""
         refresh_drift_fn()
         if provenance_fn is not None:
             provenance_fn()

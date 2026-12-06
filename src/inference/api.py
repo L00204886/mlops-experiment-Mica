@@ -3,12 +3,20 @@
 # Author:      Eamon Foy (L00204886)
 """Pure JSON REST Inference & Health API (`src/inference/api.py`).
 
-Responsibilities:
-- Manages the cached ONNX Runtime `InferenceSession` (`InferenceEngine`)
-- Exposes `GET /health` (Kubernetes `livenessProbe`)
-- Exposes `GET /health/deep` (Canary `readinessProbe` + SHA-256 provenance check)
-- Exposes `POST /predict` (Validates 6 features, runs ONNX inference, logs CSV)
-- Exposes `GET /logs/recent` (Exports organic feature vectors with `y_hat` stripped for Stage 1 drift retraining)
+Purpose & Context:
+    Implements `InferenceEngine` and the HTTP REST Blueprint serving real-time Donegal
+    Mica structural risk predictions, Kubernetes health probes, and organic feature logs.
+
+Why It Exists:
+    Isolates pure serving endpoints (`/health`, `/health/deep`, `/predict`, `/logs/recent`)
+    from UI HTML rendering (`ui.py`) and drift calculation (`metrics.py`) while enforcing
+    strict I.S. 465 input validation and synthetic-traffic separation.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: Baked `model.onnx`, `model_metadata.json`, JSON `POST /predict` payloads,
+      optional control headers (`X-Validation-Gate`, `X-Traffic-Source`), and `APP_*` env vars.
+    - Outputs: JSON responses, Prometheus counter/histogram updates, and appended organic CSV rows.
+    - Dependencies: `flask`, `numpy`, `onnxruntime`, `src.common.domain`, `src.monitoring.metrics`.
 """
 
 from __future__ import annotations
@@ -49,9 +57,19 @@ from src.monitoring.metrics import (
 # 1. ONNX Runtime Inference Engine & CSV Prediction Logger
 # ==============================================================================
 class InferenceEngine:
-    """Thread-safe wrapper around ONNX Runtime CPU inference and CSV event logging."""
+    """Thread-safe ONNX Runtime CPU inference engine and organic CSV logger.
+
+    Caches the loaded `InferenceSession`, `model.onnx` SHA-256, and `model_metadata.json`
+    at startup so live `/predict` requests incur zero repeated disk or network I/O.
+    """
 
     def __init__(self, model_path: Path, inference_log_path: Path) -> None:
+        """Initialize the inference engine and pre-warm ONNX session + baked metadata.
+
+        Args:
+            model_path: Filesystem path to the compiled ONNX model (`model.onnx`).
+            inference_log_path: Destination CSV path for organic logged feature vectors.
+        """
         self.model_path = model_path
         self.inference_log_path = inference_log_path
         self._session: ort.InferenceSession | None = None
@@ -78,7 +96,15 @@ class InferenceEngine:
         return self._onnx_sha256
 
     def get_serving_metadata(self, app: Flask) -> dict[str, str]:
-        """Return fast in-memory container and ONNX model provenance without external HTTP calls."""
+        """Assemble fast in-memory container and ONNX provenance for `/predict` responses.
+
+        Args:
+            app: Active Flask app carrying `APP_ENVIRONMENT` and `APP_VERSION` overrides.
+
+        Returns:
+            Dictionary containing `environment`, `container_version`, `container_image`,
+            `model_version`, `mlflow_alias`, and `onnx_sha256_short`.
+        """
         env_name = str(app.config.get("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production")))
         mm = detect_major_minor(
             str(
@@ -116,7 +142,12 @@ class InferenceEngine:
     def get_or_load_session(
         self,
     ) -> tuple[ort.InferenceSession | None, str | None, str | None]:
-        """Return cached ONNX `InferenceSession` or initialize from `self.model_path`."""
+        """Return cached ONNX `InferenceSession`, lazy-initializing from disk if needed.
+
+        Returns:
+            Tuple `(session, input_name, error_message)` where `error_message` is `None`
+            on success or a diagnostic string on missing file / ONNX initialization error.
+        """
         if not self.model_path.exists():
             return None, None, f"Model file not found at {self.model_path}"
 
@@ -131,7 +162,18 @@ class InferenceEngine:
         return self._session, self._input_name, None
 
     def predict_score(self, feature_dict: dict[str, float]) -> float:
-        """Pack validated features in canonical `FEATURE_ORDER` and run ONNX inference."""
+        """Pack validated features in canonical `FEATURE_ORDER` and execute ONNX inference.
+
+        Args:
+            feature_dict: Validated numeric mapping covering every feature in `FEATURE_ORDER`.
+
+        Returns:
+            Predicted structural risk score clipped to `[0.0, 10.0]`.
+
+        Raises:
+            RuntimeError: When `model.onnx` cannot be loaded or initialized.
+            ValueError: When the ONNX model returns a non-finite (`NaN`/`inf`) output.
+        """
         session, input_name, err = self.get_or_load_session()
         if session is None or input_name is None:
             raise RuntimeError(err or "ONNX session unavailable")
@@ -152,7 +194,17 @@ class InferenceEngine:
         risk_tier: str,
         remediation_priority: bool,
     ) -> None:
-        """Append prediction event to CSV for downstream Evidently / KS drift checks."""
+        """Append one organic prediction row to `inference_log_path` for rolling drift tracking.
+
+        Args:
+            features: Validated input features dictionary.
+            score: Predicted continuous risk score.
+            risk_tier: Derived I.S. 465 tier (`LOW`, `MODERATE`, `HIGH`).
+            remediation_priority: Boolean remediation flag.
+
+        Side Effects:
+            Creates parent directories and writes CSV header if file is empty or absent.
+        """
         self.inference_log_path.parent.mkdir(parents=True, exist_ok=True)
         file_exists = (
             self.inference_log_path.exists()
@@ -185,7 +237,16 @@ def create_api_blueprint(
     engine: InferenceEngine,
     provenance_fn: Callable[[], dict[str, Any]],
 ) -> Blueprint:
-    """Create the REST API Blueprint (`/health`, `/health/deep`, `/predict`, `/logs/recent`)."""
+    """Build and seed the REST API Blueprint (`/health`, `/health/deep`, `/predict`, `/logs/recent`).
+
+    Args:
+        app: Parent Flask application.
+        engine: Initialized `InferenceEngine` instance.
+        provenance_fn: Callable returning live MLflow + SHA-256 alignment metadata.
+
+    Returns:
+        Configured `flask.Blueprint` ready for app registration.
+    """
     bp = Blueprint("inference_api", __name__)
 
     # Seed build provenance and canary heartbeat gauges at startup so first scrape is complete
@@ -206,12 +267,16 @@ def create_api_blueprint(
 
     @bp.get("/health")
     def health() -> tuple[Response, int]:
-        """Lightweight Kubernetes `livenessProbe`."""
+        """Lightweight Kubernetes `livenessProbe` returning HTTP 200 immediately."""
         return jsonify({"status": "ok"}), 200
 
     @bp.get("/health/deep")
     def health_deep() -> tuple[Response, int]:
-        """Deep Kubernetes `readinessProbe` running live 2004 Buncrana canary inference."""
+        """Deep Kubernetes `readinessProbe` running live canary inference and provenance checks.
+
+        Executes the 2004 Buncrana `CANARY_PAYLOAD`, updates `mica_canary_latency_seconds`,
+        and attaches MLflow + SHA-256 provenance, returning HTTP 503 if ONNX inference fails.
+        """
         start_ns = time.perf_counter_ns()
         try:
             canary_score = engine.predict_score(CANARY_PAYLOAD)
@@ -255,7 +320,11 @@ def create_api_blueprint(
 
     @bp.post("/predict")
     def predict() -> tuple[Response, int]:
-        """Validate 6 physical features against I.S. 465 bounds and return risk score."""
+        """Validate 6 physical features against I.S. 465 bounds, score via ONNX, and log traffic.
+
+        Returns HTTP 400 with field-level details on invalid JSON or out-of-range inputs, HTTP 503
+        on ONNX runtime errors, and HTTP 200 with prediction + serving provenance on success.
+        """
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({"error": "Request body must be a valid JSON object"}), 400
@@ -327,7 +396,11 @@ def create_api_blueprint(
 
     @bp.get("/logs/recent")
     def recent_logs() -> tuple[Response, int]:
-        """Export recent organic feature vectors (stripping `y_hat` predictions) for Stage 1 drift retraining."""
+        """Export recent organic feature vectors (`X`) while stripping `y_hat` for Stage 1 retraining.
+
+        Accepts `?limit=<N>` clamped to `[1, 1000]` (defaulting to `DRIFT_WINDOW_SIZE`) and
+        includes `pod` name so off-cluster callers can deduplicate round-robin Ingress samples.
+        """
         cfg = drift_settings()
         try:
             limit = max(1, min(int(request.args.get("limit", cfg.window_size)), 1000))

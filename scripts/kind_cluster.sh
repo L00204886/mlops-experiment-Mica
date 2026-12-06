@@ -6,12 +6,16 @@
 # 3-Node KinD Cluster, Trusted TLS (:443) & In-Cluster Runner Manager
 # (scripts/kind_cluster.sh)
 # ==============================================================================
-# Bootstraps and manages the local 3-node KinD Kubernetes environment:
-#   1. Provisions 1 control-plane (:80/:443) + 2 serving-worker nodes.
-#   2. Generates trusted `*.localtest.me` HTTPS certs (`mkcert`) across namespaces.
-#   3. Pins NGINX Ingress Controller onto `control-plane` (`ingress-ready=true`).
-#   4. Deploys MLflow, Prometheus, Grafana, ArgoCD GitOps & the KinD Runner pod.
-#   5. Runs initial MLflow training + 5-check `testing` gate -> `production`.
+# Purpose & Context:
+#   Bootstraps and manages the local 3-node KinD Kubernetes environment (`control-plane`
+#   hosting NGINX Ingress :80/:443 + `./.mlflow-data`, plus 2 `serving-worker` nodes):
+#   1. Provisions topology, trusted `mkcert` `*.localtest.me` TLS certificates, and ArgoCD.
+#   2. Deploys MLflow, Prometheus, Grafana (`k8s/infra`), isolated relay (`k8s/relay`),
+#      and the self-hosted KinD GitHub Actions runner (`github-actions-runner`).
+#   3. Hydrates Last Known Good `testing` + `production` containers (or trains cold bootstrap).
+# Inputs:  Subcommand `$1` + `.env` configuration.
+# Outputs: Running Kubernetes cluster configured for `https://*.localtest.me`.
+# Dependencies: bash, docker, kind, kubectl, curl, python3, brew/mkcert, optional gh.
 #
 # Subcommands:
 #   up | deploy | bootstrap : Create/verify cluster, TLS, infra, testing & prod
@@ -22,6 +26,7 @@
 #   delete | clean          : Destroy the KinD cluster completely
 #   tls | certs             : Regenerate/sync `localtest-tls` certs & keychain
 #   register-runner         : Mint a GitHub runner token & deploy runner pod
+#   relay-deploy            : Build `docker/Dockerfile.relay`, load into KinD, and roll out relay pod
 # ==============================================================================
 
 # Fail fast on command errors (-e), unset variables (-u), or broken pipes.
@@ -42,12 +47,12 @@ CLUSTER_NAMESPACES=("ingress-nginx" "${INFRA_NAMESPACE}" "argocd" "${TESTING_NAM
 # ==============================================================================
 # 1. Small Reusable Helpers
 # ==============================================================================
-# Lists Docker container names belonging to `CLUSTER_NAME` (empty when cluster is absent).
+# Purpose: Lists Docker node names belonging to `${CLUSTER_NAME}` (empty when absent).
 get_cluster_nodes() {
   kind get nodes --name "${CLUSTER_NAME}" 2>/dev/null || true
 }
 
-# Idempotent namespace creation (`--dry-run=client | apply` avoids AlreadyExists errors).
+# Purpose: Idempotently creates Kubernetes namespaces passed as positional args (`$@`).
 ensure_namespaces() {
   local ns
   for ns in "$@"; do
@@ -55,13 +60,13 @@ ensure_namespaces() {
   done
 }
 
-# Blocks until a Deployment's pods pass Kubernetes readiness probes within `timeout`.
+# Purpose: Waits for a Deployment's pods to become Ready (`$1`=ns, `$2`=deploy, `$3`=timeout).
 wait_rollout() {
   local ns="$1" deploy="$2" timeout="${3:-120s}"
   kubectl rollout status "deployment/${deploy}" -n "${ns}" --timeout="${timeout}"
 }
 
-# Poll an HTTPS endpoint (`default: /health/deep`) to verify NGINX TLS routing and backend readiness.
+# Purpose: Polls `https://${1}${2:-/health/deep}` up to 15x2s until Ingress TLS & backend respond 2xx.
 wait_https_health() {
   local host="$1" path="${2:-/health/deep}"
   for _ in {1..15}; do
@@ -73,7 +78,8 @@ wait_https_health() {
 # ==============================================================================
 # 2. Trusted Local HTTPS (:443) Certificates (`mkcert`)
 # ==============================================================================
-# Mints `*.localtest.me` certificates via `mkcert`, trusts the local CA, and syncs `localtest-tls` across namespaces.
+# Purpose: Generates local `*.localtest.me` TLS certs (`mkcert`), trusts CA in macOS login
+#          keychain without `sudo`, and syncs `${TLS_SECRET_NAME}` across cluster namespaces.
 setup_tls_certificates() {
   echo "[kind_cluster:tls] Setting up trusted TLS certificates for https://*.localtest.me (port 443)..."
   mkdir -p certs
@@ -121,9 +127,9 @@ setup_tls_certificates() {
 # ==============================================================================
 # 3. GitHub Credentials (ArgoCD + Grafana Relay) & Self-Hosted KinD Runner
 # ==============================================================================
-# Injects GitHub credentials into infrastructure namespaces only:
-#   - `github-repo-creds` (argocd): lets ArgoCD poll/sync the Git repository.
-#   - `github-ops-secret` (mlops-infra): lets the Grafana webhook relay dispatch Stage 2 CI.
+# Purpose: Injects Grafana admin password + GitHub credentials strictly into infra namespaces:
+#   - `github-repo-creds` (`argocd`): lets ArgoCD poll/sync the Git repository.
+#   - `github-ops-secret` (`mlops-infra`): lets `github-dispatch-relay` trigger Stage 2 CI.
 configure_argocd_repo_secret() {
   ensure_namespaces "${INFRA_NAMESPACE}"
   kubectl create secret generic grafana-admin-secret -n "${INFRA_NAMESPACE}" \
@@ -156,8 +162,8 @@ EOF
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
-# Mints a short-lived runner registration token via `gh api` and deploys `github-runner.yaml`.
-# If `gh` is unauthenticated, Workflows 2 & 3 automatically fall back to `ubuntu-latest`.
+# Purpose: Mints an ephemeral runner registration token via `gh api` and deploys `github-runner.yaml`.
+# Fallbacks: Logs notice and continues cleanly when `gh` is unauthenticated; CI falls back to `ubuntu-latest`.
 register_in_cluster_runner() {
   ensure_namespaces "mlops-infra"
   if command -v gh >/dev/null 2>&1; then
@@ -179,7 +185,7 @@ register_in_cluster_runner() {
 # ==============================================================================
 # 4. Focused Bootstrap Steps for `up_cluster`
 # ==============================================================================
-# Creates (or upgrades) the 3-node KinD cluster with host ports 80/443 mapped to `control-plane`.
+# Purpose: Ensures the 3-node + host port 443 KinD cluster topology and core namespaces exist.
 ensure_cluster_topology() {
   # Recreate an older cluster if it lacks 3 nodes or host port 443 mapping.
   if kind_cluster_exists; then
@@ -200,7 +206,7 @@ ensure_cluster_topology() {
   ensure_namespaces "${CLUSTER_NAMESPACES[@]}"
 }
 
-# Builds the serving image with fresh `model_metadata.json` and pre-loads active + overlay tags into KinD nodes.
+# Purpose: Helper building the local serving image and pre-loading active overlay tags into KinD.
 preload_cluster_images() {
   sync_mlflow_metadata
   docker build -f docker/Dockerfile -t "${IMAGE_NAME}:${IMAGE_TAG}" -t "${IMAGE_NAME}:latest" . >/dev/null
@@ -218,7 +224,8 @@ preload_cluster_images() {
   kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
 }
 
-# Installs NGINX Ingress on `control-plane` and configures the ArgoCD server + repository credentials.
+# Purpose: Installs KinD NGINX Ingress pinned to `control-plane` (`ingress-ready=true`)
+#          and optionally configures ArgoCD with 15s GitOps polling (`timeout.reconciliation`).
 install_ingress_and_argocd() {
   # Pin NGINX Ingress Controller to `control-plane` (`ingress-ready=true`), where host ports 80/443 live.
   echo "[kind_cluster] Installing/verifying NGINX Ingress Controller on control-plane..."
@@ -241,7 +248,8 @@ install_ingress_and_argocd() {
   fi
 }
 
-# Reads the Last Known Good `newTag` from `origin/${GITOPS_BRANCH}:k8s/overlays/<env>/kustomization.yaml`.
+# Purpose: Reads the Last Known Good `newTag` from `origin/${GITOPS_BRANCH}:k8s/overlays/<env>/kustomization.yaml`.
+# Args:    $1 - Target overlay environment (`testing` or `production`).
 resolve_gitops_overlay_tag() {
   local env="${1:-production}" tag=""
   if git fetch origin "+refs/heads/${GITOPS_BRANCH}:refs/remotes/origin/${GITOPS_BRANCH}" >/dev/null 2>&1; then
@@ -251,8 +259,8 @@ resolve_gitops_overlay_tag() {
   echo "${tag}"
 }
 
-# Hydrates the deployed Last Known Good Container into MLflow as a single rich run (`v1.2.N-gSHA`)
-# (or reuses `.mlflow-data` history if already present) and purges any legacy `bootstrap-sync-*` runs.
+# Purpose: Hydrates the deployed Last Known Good container into MLflow as a single rich run (`v1.2.N-gSHA`)
+#          (or reuses `.mlflow-data` history if already present) and purges legacy `bootstrap-sync-*` runs.
 align_mlflow_to_deployed_version() {
   ensure_venv_if_needed
   local py
@@ -261,7 +269,7 @@ align_mlflow_to_deployed_version() {
     "${py}" src/training/sync_mlflow.py || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
 }
 
-# Builds `docker/Dockerfile.relay` (`${RELAY_IMAGE_NAME}:v<RELAY_VERSION>-g<sha7>`) and loads it into KinD nodes.
+# Purpose: Builds `docker/Dockerfile.relay` (`v<RELAY_VERSION>-g<sha7>`) locally and loads into KinD.
 build_and_load_relay_image() {
   local relay_ver="${RELAY_VERSION}"
   local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"
@@ -270,7 +278,8 @@ build_and_load_relay_image() {
   kind load docker-image "${RELAY_IMAGE_NAME}:${relay_tag}" "${RELAY_IMAGE_NAME}:v${relay_ver}" --name "${CLUSTER_NAME}" >/dev/null
 }
 
-# Rebuilds the local relay container image, stamps `k8s/relay`, deletes any legacy ConfigMap, and rolls out `github-dispatch-relay`.
+# Purpose: Rebuilds local relay container image, deletes any legacy ConfigMap, applies `k8s/relay`,
+#          pins the local tag on `Deployment/github-dispatch-relay`, and waits up to 120s for rollout.
 deploy_relay() {
   local relay_ver="${RELAY_VERSION}"
   local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"
@@ -281,7 +290,8 @@ deploy_relay() {
   wait_rollout "${INFRA_NAMESPACE}" "github-dispatch-relay" "120s"
 }
 
-# Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or builds monotonic `v1.2.<floor+1>` if missing/regressed).
+# Purpose: Applies `k8s/infra`, hydrates Last Known Good containers from `origin/gitops` via ArgoCD
+#          (or runs local monotonic build + Stage 3 promotion if absent/regressed).
 bootstrap_and_promote() {
   echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana)..."
   kubectl apply -k k8s/infra

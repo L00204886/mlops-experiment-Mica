@@ -5,14 +5,25 @@
 # ==============================================================================
 # Shared Environment, Tooling & Versioning Helpers (scripts/common.sh)
 # ==============================================================================
-# Sourced by configure_env.sh, pipeline.sh, kind_cluster.sh, and k8s_status.sh.
-# Preserves caller-provided CI environment variables (e.g. DOCKERHUB_TOKEN).
+# Purpose & Context:
+#   Central shared shell library sourced by configure_env.sh, pipeline.sh,
+#   kind_cluster.sh, and k8s_status.sh to keep environment loading, SemVer resolution,
+#   Python runtime selection, and MLflow/GitOps synchronization uniform across scripts.
+# Inputs:
+#   `.env.example`, `.env`, `VERSION`, `RELAY_VERSION`, `artifacts/model_metadata.json`.
+# Outputs:
+#   Exported configuration/version environment variables and shared Bash utilities.
+# Dependencies:
+#   bash, python3, git, curl, optional kubectl and kind.
 # ==============================================================================
 
 # ==============================================================================
 # 1. Environment Loading & Unified Semantic Versioning (`v1.2.<N>-g<sha7>`)
 # ==============================================================================
-# Auto-detects `X.Y` major.minor prefix from Git `v*.*` tags -> Kustomize overlay `newTag` -> `VERSION`.
+# Auto-detects the `X.Y` major.minor SemVer prefix using a 3-tier fallback.
+# Purpose: Keep container/MLflow tags anchored to repo release cadence without manual edits.
+# Returns (stdout): Two-part major.minor string (e.g. "1.2", defaulting to "1.0").
+# Failures: Swallows git/file errors and falls back safely to "1.0".
 detect_major_minor() {
   local raw=""
   if command -v git >/dev/null 2>&1 && [[ -d .git ]]; then
@@ -31,7 +42,10 @@ detect_major_minor() {
   fi
 }
 
-# Reads the registered MLflow model version from `artifacts/model_metadata.json` when MLflow HTTP is offline.
+# Purpose: Extracts the numeric registered model version from local metadata JSON
+#          when an MLflow HTTP server is unreachable.
+# Args:    $1 - Metadata JSON file path (default: artifacts/model_metadata.json).
+# Returns (stdout): Version string if present, else empty output.
 read_metadata_version() {
   local meta_file="${1:-artifacts/model_metadata.json}"
   [[ -f "${meta_file}" ]] || return 0
@@ -47,7 +61,8 @@ except Exception:
 ' "${meta_file}" 2>/dev/null || true
 }
 
-# Reads the standalone relay component version from `RELAY_VERSION`.
+# Purpose: Reads the standalone relay component SemVer from `RELAY_VERSION`.
+# Returns (stdout): Bare SemVer string without leading `v` (default "1.0.0").
 read_relay_version() {
   local raw="1.0.0"
   if [[ -f "RELAY_VERSION" ]]; then
@@ -56,7 +71,10 @@ read_relay_version() {
   echo "${raw#v}"
 }
 
-# Loads defaults from `.env.example` then `.env` without clobbering CI secrets, and exports `SEMVER` + `IMAGE_TAG`.
+# Purpose: Loads `.env.example` then `.env` without clobbering non-empty CI secrets,
+#          normalizes image names, and exports unified `SEMVER` and `IMAGE_TAG`.
+# Env:     Reads/preserves caller CI env vars (`DOCKERHUB_TOKEN`, `EXPLICIT_IMAGE_TAG`, etc.).
+# Side Effects: Exports all project config, path, and SemVer variables into caller shell.
 load_project_env() {
   local env_file key val
   # Load `.env.example` then `.env`, never overwriting non-empty CI secrets (like DOCKERHUB_TOKEN).
@@ -173,7 +191,10 @@ load_project_env() {
 # ==============================================================================
 # 2. Python Runtime & Kubernetes Reachability Helpers
 # ==============================================================================
-# Selects Python in priority order: `.venv/bin/python` -> `PYTHON_BIN` -> `python3.11` -> `python3`.
+# Purpose: Selects the Python interpreter in priority order so local `.venv`, CI cache,
+#          and system Python 3.11 run identically.
+# Env:     Optional `PYTHON_BIN` override.
+# Returns (stdout): Path or binary name of the chosen Python executable.
 resolve_python() {
   if [[ -x ".venv/bin/python" ]]; then
     echo ".venv/bin/python"
@@ -188,7 +209,10 @@ resolve_python() {
   fi
 }
 
-# Ensures a Python 3.11 `.venv` with `requirements/pipeline.txt` exists (persisted across jobs on KinD runner pods).
+# Purpose: Bootstraps an isolated Python 3.11 virtualenv (`requirements/pipeline.txt`)
+#          when running on a runner or fresh checkout missing ML dependencies.
+# Side Effects: Creates `.venv` (or `/tmp/mica-runner-venv` symlinked to `.venv` on KinD runner).
+# Fallbacks: Uses `python3.11 -m venv` + `pip`, or installs `uv` when `python3.11` is absent.
 ensure_venv_if_needed() {
   local venv_target=".venv"
   if [[ -d "/tmp/runner" ]]; then
@@ -217,13 +241,16 @@ ensure_venv_if_needed() {
   fi
 }
 
-# Non-failing cluster probe allowing scripts to run identically in cloud CI (GitOps-only) and local KinD.
+# Purpose: Non-failing Kubernetes API reachability check.
+# Returns: Exit 0 when `kubectl get nodes` succeeds; non-zero otherwise (cloud CI / unprivileged runner).
 is_k8s_cluster_reachable() {
   command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1
 }
 
-# Returns 0 if KinD cluster `${1:-CLUSTER_NAME}` exists. Captures output into a variable instead of
-# piping into `grep -q`, so `set -o pipefail` can never false-negative on SIGPIPE (exit 141).
+# Purpose: Checks whether local KinD cluster `${1:-CLUSTER_NAME}` exists.
+# Args:    $1 - Optional cluster name (default: `${CLUSTER_NAME}`).
+# Notes:   Captures `kind get clusters` into a variable before substring matching so
+#          `set -o pipefail` cannot false-fail on `SIGPIPE` (`exit 141`) from early pipe exit.
 kind_cluster_exists() {
   local name="${1:-${CLUSTER_NAME}}" clusters=""
   command -v kind >/dev/null 2>&1 || return 1
@@ -234,11 +261,10 @@ kind_cluster_exists() {
 # ==============================================================================
 # 3. MLflow URI Auto-Detection & Metadata Synchronization
 # ==============================================================================
-# Auto-detects the active MLflow tracking endpoint:
-#   1) Explicit MLFLOW_TRACKING_URI env override
-#   2) In-cluster Kubernetes DNS (when running on the KinD runner pod)
-#   3) Local mkcert HTTPS Ingress (`https://mlflow.localtest.me`)
-#   4) Ephemeral `./mlruns` file store (cloud CI fallback when KinD is offline)
+# Purpose: Resolves the active MLflow Tracking URI using a 4-tier environment priority:
+#          explicit override -> in-cluster HTTP DNS -> local mkcert HTTPS Ingress -> `./mlruns`.
+# Timeouts: 2s curl probe per HTTP/HTTPS tier to fail fast in offline CI.
+# Returns (stdout): Resolved MLflow tracking URI or filesystem directory.
 resolve_mlflow_uri() {
   if [[ -n "${MLFLOW_TRACKING_URI:-}" ]]; then
     echo "${MLFLOW_TRACKING_URI}"
@@ -251,8 +277,8 @@ resolve_mlflow_uri() {
   fi
 }
 
-# Sets `MLFLOW_URI` (auto-detected tracking endpoint) and `MLFLOW_CA` (`certs/rootCA.pem` only when the
-# endpoint is HTTPS, the CA exists, and `MLFLOW_TRACKING_INSECURE_TLS` is not "true"; otherwise empty).
+# Purpose: Sets `MLFLOW_URI` and optional `MLFLOW_CA` for Python HTTPS trust.
+# Side Effects: Sets shell variables `MLFLOW_URI` and `MLFLOW_CA`.
 resolve_mlflow_tls_env() {
   MLFLOW_URI=$(resolve_mlflow_uri)
   MLFLOW_CA=""
@@ -261,7 +287,9 @@ resolve_mlflow_tls_env() {
   fi
 }
 
-# Extracts `SEMVER` (`X.Y.Z`) and `MODEL_VER` (`Z`) directly from a `vX.Y.Z*` image tag.
+# Purpose: Extracts `SEMVER` (`X.Y.Z`) and numeric `MODEL_VER` (`Z`) from a release tag.
+# Args:    $1 - Docker/Git release tag (e.g. `v1.2.43-g9f5e631`).
+# Side Effects: Exports `SEMVER` and `MODEL_VER`.
 derive_semver_from_tag() {
   local tag="$1"
   if [[ "${tag}" =~ ^v([0-9]+\.[0-9]+\.([0-9]+)) ]]; then
@@ -271,7 +299,9 @@ derive_semver_from_tag() {
   fi
 }
 
-# Computes the highest published `vX.Y.<N>` patch integer across `origin/${GITOPS_BRANCH}` and Docker Hub tags.
+# Purpose: Finds the highest published `vX.Y.<N>` patch integer across `origin/${GITOPS_BRANCH}`
+#          and Docker Hub tags so fresh registries never regress to lower version numbers.
+# Returns (stdout): Highest integer `N` (or `"0"` if offline / none found; 4s registry timeout).
 resolve_published_version_floor() {
   git fetch origin "+refs/heads/${GITOPS_BRANCH}:refs/remotes/origin/${GITOPS_BRANCH}" >/dev/null 2>&1 || true
   python3 - "${IMAGE_NAME}" "${MAJOR_MINOR}" "${GITOPS_BRANCH}" <<'PY' 2>/dev/null || echo "0"
@@ -310,9 +340,10 @@ print(max_v)
 PY
 }
 
-# Resolves the candidate/active model version (keeping `artifacts/model_metadata.json` authoritative
-# during Stage 3 rollouts so overlapping training runs cannot clobber an in-flight promotion),
-# then stamps deterministic `onnx_sha256`, `semver`, and `release_tag` into `model_metadata.json`.
+# Purpose: Resolves active model version (`model_metadata.json` -> live MLflow aliases),
+#          exports aligned `MODEL_VER`/`SEMVER`/`IMAGE_TAG`, and stamps SHA-256 + release tags
+#          into `artifacts/model_metadata.json` prior to container build/promotion.
+# Side Effects: Exports `MODEL_VER`, `SEMVER`, `IMAGE_TAG` and updates `${METADATA_OUT}`.
 sync_mlflow_metadata() {
   local live_ver="" meta_ver="" mlflow_base
   mlflow_base=$(resolve_mlflow_uri)

@@ -3,12 +3,22 @@
 # Author:      Eamon Foy (L00204886)
 """Stage 4: Continuous Data Drift Monitoring with Evidently (`src/monitoring/drift_cli.py`).
 
-Pipeline Role:
-- Compares the training feature baseline (`artifacts/reference_data.csv`) against
-  live production inference logs (`data/inference_logs.csv`) or a simulated coastal
-  surge sample (`--simulate-drift`).
-- Generates a standalone visual Evidently HTML report (`artifacts/drift_report.html`)
-  and evaluates whether the share of drifted features breaches `DRIFT_THRESHOLD` (30%).
+Purpose & Context:
+    Provides an offline and CI verification report (`artifacts/drift_report.html`) comparing
+    training baseline distributions (`reference_data.csv`) against either live organic inference
+    logs or a synthetic drift cohort (`--simulate-drift`).
+
+Why It Exists:
+    Complements the real-time NumPy KS exporter in `metrics.py` with rich visual HTML
+    distribution diagnostics via Evidently (`DataDriftPreset`) during `make drift-check` /
+    `pytest` without bloating the slim runtime serving container.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `--reference-csv`, `--current-csv`, `--threshold`, `--simulate-drift`, `--no-exit-code`,
+      and `DRIFT_*` env vars.
+    - Outputs: HTML report (`--report-html`), stdout JSON summary, and exit code `2` on actionable
+      drift unless `--no-exit-code` is passed.
+    - Dependencies: `numpy`, `pandas`, `evidently`, `src.common.domain`.
 """
 
 from __future__ import annotations
@@ -44,11 +54,17 @@ def generate_current_sample(
     n_samples: int | None = None,
     seed: int = 99,
 ) -> pd.DataFrame:
-    """Build an active feature window when live CSV logs are absent or `--simulate-drift` is set.
+    """Synthesize a fallback inference window when live logs are absent or `--simulate-drift` is enabled.
 
-    - `simulate_drift=False`: Resamples baseline data with minor sensor noise (no drift).
-    - `simulate_drift=True`:  Simulates a surge of newly surveyed 1999-2006 coastal
-      properties with severe cracking and high quarry risk to test automated retraining.
+    Args:
+        reference_df: Baseline DataFrame containing `FEATURE_COLUMNS`.
+        simulate_drift: When `True`, injects a 1999-2006 coastal property surge shifting all
+            6 features; when `False`, resamples baseline rows with minor Gaussian noise.
+        n_samples: Row count to sample (defaults to `drift_settings().window_size`).
+        seed: Reproducible sampling seed.
+
+    Returns:
+        Synthetic inference DataFrame strictly ordered by `FEATURE_COLUMNS`.
     """
     rng = np.random.default_rng(seed)
     if n_samples is None:
@@ -100,7 +116,24 @@ def run_drift_check(
     simulate_drift: bool = False,
     drift_share_threshold: float = 0.30,
 ) -> dict[str, Any]:
-    """Evaluate feature distribution drift against `reference_data.csv` and write HTML report."""
+    """Run Evidently `DataDriftPreset` comparison and persist HTML diagnostic report.
+
+    Prefers organic traffic within the `lookback_days` rolling window when at least
+    `min_samples` rows exist cleanly; otherwise falls back to `generate_current_sample()`.
+
+    Args:
+        reference_path: Training baseline CSV (`artifacts/reference_data.csv`).
+        current_path: Optional logged inference CSV (`data/inference_logs.csv`).
+        report_path: Destination HTML report path (`artifacts/drift_report.html`).
+        simulate_drift: Force synthetic drifted cohort even if live logs are present.
+        drift_share_threshold: Fraction of features required to trigger `drift_detected`.
+
+    Returns:
+        Summary dictionary containing `drift_detected`, column shares, and `report_path`.
+
+    Raises:
+        FileNotFoundError: When `reference_path` does not exist yet.
+    """
     if not reference_path.exists():
         raise FileNotFoundError(
             f"Reference data not found at {reference_path}. Run src/training/train.py first."
@@ -166,6 +199,7 @@ def run_drift_check(
 # 3. CLI Entrypoint
 # ==============================================================================
 def main() -> None:
+    """CLI entrypoint parsing drift arguments, generating HTML output, and returning exit code 2 on drift."""
     parser = argparse.ArgumentParser(
         description="Run Evidently data drift detection on Donegal Mica features."
     )

@@ -3,11 +3,24 @@
 # Author:      Eamon Foy (L00204886)
 """Shared Donegal Mica Domain Constants, Feature Contracts, Scenarios & Risk Tiers.
 
-Pipeline Role:
-- Central source of truth for feature names, physical validation bounds, canary
-  payloads, golden regression scenarios, and I.S. 465 risk-tier thresholds.
-- Deliberately uses ONLY Python standard-library imports so it can be imported
-  safely inside both training jobs and the slim ONNX Runtime serving container.
+Purpose & Context:
+    Provides the single source of truth for feature schemas, physical validation bounds,
+    canary readiness payloads, golden regression scenarios, I.S. 465 risk-tier thresholds,
+    and lightweight stdlib operational helpers shared across all MLOps stages.
+
+Why It Exists:
+    Keeps training, validation gates, and slim inference pods locked to identical feature
+    ordering and bounds without forcing runtime serving images to install pandas, pandera,
+    or MLflow.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: Optional environment variables (`APP_VERSION`, `MAJOR_MINOR`, `DRIFT_*`,
+      `SSL_CERT_FILE`, `MLFLOW_EXPERIMENT_NAME`, `MLFLOW_MODEL_NAME`), local JSON metadata,
+      Git tags, and `VERSION`.
+    - Outputs: Deterministic domain constants, risk-tier tuples, SHA-256 digests, and
+      discovered Kubernetes pod IPs.
+    - Dependencies: Python standard library ONLY (`hashlib`, `json`, `socket`, `ssl`,
+      `subprocess`, `dataclasses`, `pathlib`, `re`, `os`).
 """
 
 from __future__ import annotations
@@ -28,7 +41,15 @@ from typing import Any
 # 0. Shared Stdlib Helpers (Metadata, SHA-256, Local TLS, Pod Discovery & Drift Settings)
 # ==============================================================================
 def load_metadata(path: Path) -> dict[str, Any]:
-    """Read a JSON metadata file (e.g. `model_metadata.json`), returning `{}` if missing or unreadable."""
+    """Load a JSON metadata document safely, degrading to `{}` on any read/parse failure.
+
+    Args:
+        path: Filesystem path to a JSON file (typically `artifacts/model_metadata.json`).
+
+    Returns:
+        Parsed JSON object as a dictionary, or `{}` if missing, unreadable, invalid JSON,
+        or non-object JSON (e.g. a JSON array).
+    """
     if not path.exists():
         return {}
     try:
@@ -49,7 +70,15 @@ class DriftSettings:
 
 
 def drift_settings() -> DriftSettings:
-    """Read `DRIFT_*` env vars at call time (defaults: 30% share, 300 window, 100 min, 30 days)."""
+    """Resolve rolling-window drift evaluation thresholds dynamically from environment variables.
+
+    Reading at call time (rather than import time) lets tests and Kubernetes pod env overrides
+    adjust thresholds without reloading modules.
+
+    Returns:
+        Immutable `DriftSettings` populated from `DRIFT_THRESHOLD` (0.30),
+        `DRIFT_WINDOW_SIZE` (300), `DRIFT_MIN_SAMPLES` (100), and `DRIFT_LOOKBACK_DAYS` (30).
+    """
     return DriftSettings(
         threshold=float(os.environ.get("DRIFT_THRESHOLD", "0.30")),
         window_size=int(os.environ.get("DRIFT_WINDOW_SIZE", "300")),
@@ -59,10 +88,18 @@ def drift_settings() -> DriftSettings:
 
 
 def compute_file_sha256(path: Path) -> str:
-    """Return the SHA-256 hex digest of `path` (streamed in 64 KiB chunks), or `""` if missing."""
+    """Compute a streaming SHA-256 hex digest for an arbitrary binary or text artifact.
+
+    Args:
+        path: Target file path (such as `artifacts/model.onnx`).
+
+    Returns:
+        64-character lowercase SHA-256 hex digest, or `""` when `path` does not exist.
+    """
     if not path.exists():
         return ""
     h = hashlib.sha256()
+    # Stream in 64 KiB chunks so memory usage stays constant regardless of artifact size.
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
@@ -70,7 +107,14 @@ def compute_file_sha256(path: Path) -> str:
 
 
 def build_local_ssl_context() -> ssl.SSLContext:
-    """Trust `SSL_CERT_FILE` -> `certs/rootCA.pem` (`mkcert`), else allow local self-signed TLS."""
+    """Construct an SSL context trusting the local mkcert CA or falling back to unverified TLS.
+
+    Used by Stage 1/3 host tools when talking to local KinD `*.localtest.me` Ingress endpoints.
+
+    Returns:
+        Verified `SSLContext` using `SSL_CERT_FILE` (or `certs/rootCA.pem`) if present;
+        otherwise an unverified context so local self-signed dev endpoints stay reachable.
+    """
     ca_file = os.environ.get("SSL_CERT_FILE") or "certs/rootCA.pem"
     if Path(ca_file).exists():
         return ssl.create_default_context(cafile=ca_file)
@@ -78,7 +122,20 @@ def build_local_ssl_context() -> ssl.SSLContext:
 
 
 def resolve_headless_pod_ips(app_name: str, namespace: str, port: int = 5000) -> list[str]:
-    """Resolve every replica IP behind `<app_name>-headless.<namespace>` (`[]` outside the cluster)."""
+    """Resolve all ready replica IP addresses behind a Kubernetes Headless Service.
+
+    Used by Stage 1 live log harvesting (`generate.py`) and Stage 3D zero-downtime rollout
+    verification (`validate_gate.py`) to inspect every replica instead of relying on Ingress
+    round-robin.
+
+    Args:
+        app_name: Kubernetes Service base name (`<app_name>-headless`).
+        namespace: Target Kubernetes namespace (`testing` or `production`).
+        port: Service target port used for DNS `getaddrinfo` lookup.
+
+    Returns:
+        Sorted list of unique IPv4 replica addresses, or `[]` when outside cluster DNS.
+    """
     host = f"{app_name}-headless.{namespace}.svc.cluster.local"
     try:
         infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
@@ -88,7 +145,20 @@ def resolve_headless_pod_ips(app_name: str, namespace: str, port: int = 5000) ->
 
 
 def detect_major_minor(hint: str = "") -> str:
-    """Auto-detect `X.Y` SemVer prefix from `hint`, `APP_VERSION`, metadata, Git tags, or `VERSION`."""
+    """Resolve the unified `X.Y` SemVer prefix across a 4-tier fallback hierarchy.
+
+    Args:
+        hint: Optional caller-supplied version string (`vX.Y...` or `X.Y...`) checked first.
+
+    Returns:
+        Major.minor version string (e.g. `"1.2"`), defaulting safely to `"1.0"`.
+
+    Resolution Cascade:
+        1. Explicit `hint` -> `MAJOR_MINOR` env -> Kubernetes Downward API `APP_VERSION`.
+        2. Baked `artifacts/model_metadata.json` (`semver` or `release_tag`).
+        3. Highest semantic Git tag matching `v[0-9]*.[0-9]*` (1.5s subprocess timeout).
+        4. Repository `VERSION` file -> hard default `"1.0"`.
+    """
     repo_root = Path(__file__).resolve().parents[2]
     # Tier 1: Explicit caller hint, `MAJOR_MINOR` env override, or K8s Downward API `APP_VERSION`
     candidates = [hint, os.environ.get("MAJOR_MINOR", ""), os.environ.get("APP_VERSION", "")]
@@ -243,10 +313,14 @@ VALIDATION_SCENARIOS: list[dict[str, Any]] = [
 def classify_risk_tier(score: float) -> tuple[str, bool]:
     """Map continuous `mica_risk_score` (0.0-10.0) to `(risk_tier, remediation_priority)`.
 
-    Thresholds:
-    - HIGH (`>= 7.0`):     Immediate structural engineer core-testing priority (`True`)
-    - MODERATE (`4.0-6.99`): Routine monitoring recommended (`False`)
-    - LOW (`< 4.0`):       Baseline low structural risk (`False`)
+    Args:
+        score: Predicted or oracle Donegal Mica structural risk score.
+
+    Returns:
+        Tuple of `(risk_tier, remediation_priority)` where:
+        - `score >= 7.0`:  `("HIGH", True)` (immediate structural engineer core-testing priority).
+        - `score >= 4.0`:  `("MODERATE", False)` (routine monitoring recommended).
+        - `score < 4.0`:   `("LOW", False)` (baseline low structural risk).
     """
     if score >= 7.0:
         return "HIGH", True

@@ -3,14 +3,23 @@
 # Author:      Eamon Foy (L00204886)
 """Stage 1A: Synthetic Donegal Mica Housing Dataset Generator (`src/data/generate.py`).
 
-Pipeline Role:
-- Synthesizes realistic Donegal property records across the 1970-2024 construction
-  timeline (modelling the 1998-2008 defective block boom peaking around ~2004).
-- Includes an unobservable `latent_exposure` variable (representing laboratory core
-  mica mineralogy) to generate realistic ground-truth `mica_risk_score` targets;
-  Stage 1B (`src/data/clean.py`) must strip `latent_exposure` to prevent leakage.
-- Deliberately injects missing values (`NaN`), invalid sensor readings (`-1.0`),
-  and duplicate `house_id` rows so Stage 1B's data-cleaning pipeline is exercised.
+Purpose & Context:
+    Generates realistic Donegal residential housing records (`data/raw/mica_houses.csv`)
+    and ingestion provenance (`data/raw/ingestion_metadata.json`) as Stage 1A of the CI/CT
+    data pipeline (`1-ingest-clean.yml` / `make ingest-clean`).
+
+Why It Exists:
+    Simulates real-world upstream data acquisition including temporal boom effects (~2004),
+    deliberate raw data defects (`NaN`, `-1.0`, duplicate `house_id`), an unobservable
+    target-leaking feature (`latent_exposure`) that Stage 1B (`clean.py`) must strip, and
+    closed-loop harvesting of organic drifted production requests labeled by an I.S. 465 oracle.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: CLI args (`--rows`, `--seed`, `--drift-cohort`, `--ingest-live-logs`, `--max-live-rows`),
+      optional live `GET /logs/recent` HTTP calls across production pods, env vars (`PRODUCTION_NAMESPACE`,
+      `APP_NAME`, `APP_HOST`, `INGRESS_HTTPS_PORT`, `DRIFT_WINDOW_SIZE`).
+    - Outputs: Raw CSV (`--output`) and companion `ingestion_metadata.json`.
+    - Dependencies: `numpy`, `pandas`, `src.common.domain`.
 """
 
 from __future__ import annotations
@@ -47,9 +56,18 @@ DEFAULT_METADATA_FILENAME = "ingestion_metadata.json"
 def _sample_donegal_year_built(rng: np.random.Generator, n_samples: int) -> np.ndarray:
     """Sample construction years (1970-2024) weighted toward the Celtic Tiger building boom.
 
-    - Pre-1985:   Lower construction volume and low defective-aggregate prevalence
-    - 1990s-2008: Rapid construction expansion peaking around 2004
-    - Post-2020:  Modern builds subject to stricter I.S. 465 / quarry regulation
+    Models historical Donegal housing volume using two Gaussian peaks around 2004 and 2018
+    plus a uniform baseline:
+    - Pre-1985:   Lower construction volume and low defective-aggregate prevalence.
+    - 1990s-2008: Rapid construction expansion peaking around 2004.
+    - Post-2020:  Modern builds subject to stricter I.S. 465 / quarry regulation.
+
+    Args:
+        rng: NumPy random generator for reproducible sampling.
+        n_samples: Number of property years to draw.
+
+    Returns:
+        Integer NumPy array of shape `(n_samples,)` containing construction years.
     """
     years = np.arange(1970, 2025)
     boom_weights = np.exp(-0.5 * ((years - 2004) / 7.5) ** 2)
@@ -62,7 +80,14 @@ def _sample_donegal_year_built(rng: np.random.Generator, n_samples: int) -> np.n
 
 
 def _timeline_era_multiplier(year_built: np.ndarray) -> np.ndarray:
-    """Map construction year to a normalized [0.0, 1.0] defective-block era risk multiplier."""
+    """Map construction year to a normalized [0.0, 1.0] defective-block era risk multiplier.
+
+    Args:
+        year_built: Numeric array of construction years.
+
+    Returns:
+        Normalized risk multiplier clipped to `[0.0, 1.0]`.
+    """
     peak_curve = np.exp(-0.5 * ((year_built - 2004.0) / 7.0) ** 2)
     shoulder_curve = 0.35 * np.exp(-0.5 * ((year_built - 1996.0) / 5.5) ** 2)
     era_factor = np.clip(peak_curve + shoulder_curve, 0.02, 1.0)
@@ -79,7 +104,20 @@ def _latent_exposure(
     supplier: np.ndarray,
     proximity: np.ndarray,
 ) -> np.ndarray:
-    """Unobservable lab mica content (0-1); kept in raw CSV but dropped by `clean.py` (leakage)."""
+    """Compute unobservable lab mica mineralogy content (`[0.0, 1.0]`).
+
+    Included in raw CSV to simulate an upstream lab export; `clean.py` strips it before
+    training so the model never exploits unobservable target-leaking features.
+
+    Args:
+        rng: NumPy RNG for Gaussian measurement noise.
+        era: Era risk multiplier array.
+        supplier: Quarry supplier risk array.
+        proximity: Exponential quarry proximity factor array.
+
+    Returns:
+        Array of latent exposure intensities clipped to `[0.0, 1.0]`.
+    """
     return np.clip(
         0.48 * era
         + 0.32 * supplier
@@ -100,7 +138,24 @@ def _oracle_risk_score(
     coastal: np.ndarray,
     latent: np.ndarray,
 ) -> np.ndarray:
-    """I.S. 465 ground-truth `mica_risk_score` (0-10) shared by synthetic and harvested live rows."""
+    """Compute I.S. 465 ground-truth `mica_risk_score` (0.0-10.0) across features.
+
+    Shared by both synthetic records and harvested `/logs/recent` organic feature vectors
+    so live retraining never suffers self-training (`y_hat`) label feedback collapse.
+
+    Args:
+        rng: NumPy RNG for survey observation noise (`sigma=0.18`).
+        crack: Observed structural crack severity `[0.0, 10.0]`.
+        supplier: Quarry risk index `[0.0, 1.0]`.
+        era: Normalized era risk multiplier `[0.0, 1.0]`.
+        proximity: Exponential quarry proximity decay `[0.0, 1.0]`.
+        rain: Rainfall exposure index `[0.0, 1.0]`.
+        coastal: Exponential coastal exposure decay `[0.0, 1.0]`.
+        latent: Unobservable lab mineralogy factor `[0.0, 1.0]`.
+
+    Returns:
+        Ground-truth structural risk scores clipped to `[0.0, 10.0]`.
+    """
     return np.clip(
         3.6 * (crack / 10.0)
         + 2.4 * supplier
@@ -119,7 +174,15 @@ def _oracle_risk_score(
 # 2. Live Production Inference Log Harvester (Headless DNS -> HTTPS Ingress)
 # ==============================================================================
 def _sanitize_live_row(raw: dict[str, Any]) -> dict[str, Any] | None:
-    """Validate a harvested `/logs/recent` feature dict against canonical `FEATURE_BOUNDS`."""
+    """Validate and coerce one harvested `/logs/recent` feature dict against `FEATURE_BOUNDS`.
+
+    Args:
+        raw: Untrusted JSON object returned by a production pod's `/logs/recent` endpoint.
+
+    Returns:
+        Sanitized dict containing `timestamp_utc` and bounded features, or `None` if any
+        required feature is missing, non-numeric, non-finite, or outside domain bounds.
+    """
     cleaned: dict[str, Any] = {"timestamp_utc": str(raw.get("timestamp_utc") or "")}
     for col in FEATURE_ORDER:
         low, high = FEATURE_BOUNDS[col]
@@ -138,11 +201,19 @@ def fetch_live_inference_features(
 ) -> tuple[list[dict[str, Any]], str]:
     """Harvest up to `max_rows` recent organic feature vectors across `production` replicas.
 
-    Resolution order:
-    1. In-cluster headless DNS (`donegal-mica-api-headless.<prod_ns>.svc.cluster.local:5000`)
-       on the KinD runner pod, querying every replica IP directly.
-    2. Local HTTPS Ingress (`https://<APP_HOST>/logs/recent`) with `Connection: close`
-       round-robin across pods when invoked from a developer laptop.
+    Resolution Tiers:
+        1. In-cluster headless DNS (`<app>-headless.<prod_ns>.svc.cluster.local:5000`),
+           directly scraping every live replica IP (3.0s timeout per pod).
+        2. Local HTTPS Ingress fallback (`https://<APP_HOST>/logs/recent`) using
+           `Connection: close` over 6 probes to sample round-robin replicas by pod name
+           when running outside the cluster (2.5s timeout per request).
+
+    Args:
+        max_rows: Maximum chronological rows to retain across all queried pods.
+
+    Returns:
+        Tuple `(rows, source_label)` where `source_label` identifies how pods were reached
+        (or `([], "")` if no pods/logs are reachable).
     """
     prod_ns = os.environ.get("PRODUCTION_NAMESPACE", "production")
     app_name = os.environ.get("APP_NAME", "donegal-mica-api")
@@ -219,7 +290,21 @@ def generate_mica_dataset(
     drift_cohort: int = 0,
     live_feature_rows: list[dict[str, Any]] | None = None,
 ) -> pd.DataFrame:
-    """Generate `n_houses` Donegal property records plus harvested live traffic or a synthetic drift cohort."""
+    """Generate `n_houses` Donegal property records plus optional drift cohort or live traffic.
+
+    Args:
+        n_houses: Baseline synthetic household count (typically `DATA_ROWS=500`).
+        seed: Reproducible PRNG seed (`RANDOM_SEED=42`).
+        inject_defects: When `True`, injects 15 `NaN` rainfall rows, 10 `-1.0` crack values,
+            and 5 duplicate `house_id` records to exercise Stage 1B (`clean.py`).
+        drift_cohort: Optional number of extra 1999-2006 coastal properties appended when
+            simulating drift retraining without reachable live inference logs.
+        live_feature_rows: Optional organic feature rows harvested from `/logs/recent`.
+
+    Returns:
+        Raw DataFrame containing all 6 observable features, `house_id`, `latent_exposure`,
+        and `mica_risk_score`.
+    """
     rng = np.random.default_rng(seed)
 
     house_id = np.arange(1, n_houses + 1, dtype=int)
@@ -383,6 +468,7 @@ def generate_mica_dataset(
 # 4. CLI Entrypoint
 # ==============================================================================
 def main() -> None:
+    """CLI entrypoint handling `--ingest-live-logs`, `--drift-cohort`, and metadata emission."""
     parser = argparse.ArgumentParser(
         description="Generate Donegal Mica raw dataset, optionally harvesting live production inference logs."
     )
