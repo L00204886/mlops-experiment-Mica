@@ -1,5 +1,8 @@
 # MLOps Pipeline: Design and Implementation
 
+**Course:** Big Data Architecture | **Module:** Big Data Architecture & MLOps  
+**Student:** Eamon Foy (L00204886) | **Lecturer:** Ms Edwina Sweeney (edwina.sweeney@atu.ie)
+
 ## 1. Introduction
 
 Defective concrete blocks containing mica and pyrrhotite affect thousands of County Donegal homes, requiring structured evaluation under Irish Standard I.S. 465:2018 (NSAI, 2018). This project delivers an automated MLOps pipeline for dwelling risk scoring (`mica_risk_score`, `0.0` to `10.0`), classifying risk as `LOW` (`< 4.0`), `MODERATE` (`4.0-6.99`), or `HIGH` (`>= 7.0`, `remediation_priority=True`). Rather than isolating notebooks from operations (Sculley et al., 2015), one repository coordinates data validation, gated ONNX packaging, multi-architecture GitOps delivery, and drift retraining through `Makefile` targets and GitHub Actions.
