@@ -5,18 +5,31 @@
 # ==============================================================================
 # Consolidated MLOps Pipeline Executor (scripts/pipeline.sh)
 # ==============================================================================
-# Shared execution layer invoked identically by `Makefile` and GitHub Actions.
+# Purpose & Context:
+#   Consolidated MLOps & Relay CI/CD executor invoked identically by `Makefile`
+#   both locally and across GitHub Actions Workflows 1-4.
+# Inputs:
+#   Subcommand `$1` plus `.env` config, artifacts, and optional CI overrides (`DOCKER_PLATFORMS`,
+#   `EXPLICIT_IMAGE_TAG`, `RELAY_IMAGE_TAG`, `COMMIT_AND_PUSH`, `TRIGGER_REASON`, `DEFER_PRODUCTION_ALIAS`).
+# Outputs:
+#   Processed CSVs, ONNX artifacts, multi-arch Docker images, updated `origin/gitops` commits,
+#   and validation/drift JSON/HTML reports.
+# Dependencies:
+#   bash, python3, docker (with buildx for multi-arch), git, curl, optional kubectl, kind, gh.
+#
 # Subcommands:
-#   - ingest-clean       : Stage 1 raw synthesis (`generate.py`) + Pandera cleaning (`clean.py`)
-#   - select-runner      : Output JSON runner array for GitHub Actions (KinD vs ubuntu-latest)
-#   - train              : Stage 2 training, MLflow `@candidate` registration, R2 >= 0.80 gate & ONNX export
-#   - ensure-artifacts   : Ensure model.onnx and reference_data.csv exist before container build or drift check
-#   - docker-build-push  : Stage 3A slim multi-arch Docker build + Docker Hub OCI manifest verification
-#   - deploy-testing     : Stage 3B push candidate newTag to `gitops` branch (`k8s/overlays/testing`) & deploy to testing
-#   - validate-testing   : Stage 3C run 5-check validation on testing namespace & align MLflow `@testing`
-#   - promote-production : Stage 3D promote validated newTag to `gitops` (`production`), verify pods & flip `@production`
-#   - verify-manifest    : Verify remote Docker Hub OCI manifest contains all required OS/CPU platforms
-#   - drift-check        : Stage 4 offline Evidently HTML drift report (`artifacts/drift_report.html`)
+#   - ingest-clean        : Stage 1 raw synthesis (`generate.py`) + Pandera cleaning (`clean.py`)
+#   - select-runner       : Output JSON runner array for GitHub Actions (`kind-cluster` vs `ubuntu-latest`)
+#   - train               : Stage 2 training, MLflow `@candidate` staging, R2 >= 0.80 gate & ONNX export
+#   - ensure-artifacts    : Ensure model.onnx and reference_data.csv exist before container build/drift check
+#   - docker-build-push   : Stage 3A slim multi-arch Docker build + Docker Hub OCI manifest verification
+#   - deploy-testing      : Stage 3B push candidate `newTag` to `gitops` (`k8s/overlays/testing`) & deploy
+#   - validate-testing    : Stage 3C run 5-check validation on `testing` & align MLflow `@testing`
+#   - promote-production  : Stage 3D promote validated `newTag` to `gitops` (`production`) & flip `@production`
+#   - verify-manifest     : Verify remote Docker Hub OCI manifest contains all required OS/CPU platforms
+#   - relay-build-push    : Stage 4R-A build multi-arch `Dockerfile.relay` & push `v<RELAY_VERSION>-gSHA`
+#   - relay-deploy-gitops : Stage 4R-B update `k8s/relay/` on `gitops` & verify ArgoCD live health
+#   - drift-check         : Stage 4 offline Evidently HTML drift report (`artifacts/drift_report.html`)
 # ==============================================================================
 
 set -euo pipefail
@@ -32,14 +45,18 @@ ACTION="${1:-help}"
 # ==============================================================================
 # 1. Shared Kustomize & GitOps Helpers
 # ==============================================================================
-# Reads the `newTag` value from a Kustomize `kustomization.yaml` file.
+# Purpose: Extracts the active `newTag` string from a Kustomize `kustomization.yaml`.
+# Args:    $1 - Path to `kustomization.yaml`.
+# Returns (stdout): Tag string with quotes stripped (empty when absent).
 read_overlay_tag() {
   local kfile="$1"
   [[ -f "${kfile}" ]] || return 0
   awk '/newTag:/ {gsub(/"/, "", $2); print $2; exit}' "${kfile}" 2>/dev/null || true
 }
 
-# Stamps `IMAGE_NAME`, `tag_val`, and matching `vX.Y.Z` SemVer labels 1:1 into an overlay.
+# Purpose: Stamps `IMAGE_NAME`, `tag_val`, and matching `vX.Y.Z` SemVer labels 1:1 into a Kustomize overlay.
+# Args:    $1 - Path to `kustomization.yaml`; $2 - Optional release tag override (default: `${IMAGE_TAG}`).
+# Side Effects: Rewrites file in place and removes temporary `.bak` backup.
 update_kustomize_version_fields() {
   local kfile="$1"
   local tag_val="${2:-${IMAGE_TAG}}"
@@ -58,9 +75,11 @@ update_kustomize_version_fields() {
   rm -f "${kfile}.bak"
 }
 
-# Verifies `<repo>:<tag>` exists on Docker Hub (or locally when `req_platforms` is empty)
-# and, when `req_platforms` is set (e.g. `linux/amd64,linux/arm64`), confirms every
-# requested OS/architecture exists in the remote OCI manifest index before GitOps rollout.
+# Purpose: Verifies `<repo>:<tag>` exists remotely on Docker Hub (or locally if `req_platforms`
+#          is empty) and contains every required `os/arch` in its OCI manifest index.
+# Args:    $1 - Repo (`owner/name`); $2 - Tag; $3 - Optional comma-separated platforms (e.g. `linux/amd64,linux/arm64`).
+# Retries: Up to 4 attempts (`1.5s` backoff, `5s` socket timeout) to absorb Docker Hub propagation lag.
+# Failures: Exits 1 when any required platform is missing or manifest lookup fails.
 verify_remote_image_manifest() {
   local repo="$1" tag="$2" req_platforms="${3:-}"
   if [[ -z "${req_platforms}" ]] && docker image inspect "${repo}:${tag}" >/dev/null 2>&1; then
@@ -125,8 +144,11 @@ sys.exit(1)
 PY
 }
 
-# Syncs full `k8s/base` + `k8s/overlays` structure from `main` into `origin/${GITOPS_BRANCH}`,
-# preserving the Last Known Good `production` tag during Stage 3B until Stage 3D promotes it.
+# Purpose: Synchronizes `k8s/base` + `k8s/overlays` from `main` into an isolated `origin/${GITOPS_BRANCH}`
+#          git worktree while preserving existing `testing`/`production` tags across stages.
+# Args:    $1 - Target environment (`testing` or `production`).
+# Env:     `EXPLICIT_IMAGE_TAG`, `DOCKER_PLATFORMS`, `COMMIT_AND_PUSH` (`true`/`false`).
+# Side Effects: Pushes `gitops` branch commit, triggers ArgoCD hard-refresh & applies if cluster reachable.
 sync_gitops_overlay() {
   local env="$1" root_dir="." wt_dir="" prev_test_tag="" prev_prod_tag=""
   local app_name="${ARGOCD_APP_NAME}" ns="${PRODUCTION_NAMESPACE}" host="${APP_HOST}"
@@ -227,7 +249,10 @@ run_ingest_clean() {
   "${py}" src/data/clean.py --input "${RAW_CSV}" --output "${CLEAN_CSV}"
 }
 
-# Resolves GitHub Actions `runs-on` JSON array (`kind-cluster` vs `ubuntu-latest`) and exports `runs_on` to `GITHUB_OUTPUT`.
+# Purpose: Resolves GitHub Actions `runs-on` JSON array (`kind-cluster` when online, else `ubuntu-latest`)
+#          and exports `runs_on` to `GITHUB_OUTPUT` (or stdout locally).
+# Env:     `REQUESTED_MODE` (`auto|kind-cluster|ubuntu-latest`), `GH_TOKEN` / `gh` CLI auth.
+# Fallbacks: Safely falls back to `["ubuntu-latest"]` if `gh` fails or no self-hosted KinD runner is online.
 run_select_runner() {
   local mode="${REQUESTED_MODE:-auto}"
   local repo="${GITHUB_REPOSITORY:-${GITHUB_REPO}}"
@@ -259,7 +284,9 @@ run_select_runner() {
   fi
 }
 
-# Stage 2: Trains RandomForest, enforces Gate 1 (`R2 >= MIN_R2`), stages `@candidate` in MLflow, and exports `model.onnx` + `reference_data.csv`.
+# Purpose: Executes Stage 2 training: verifies cleaned dataset, computes published version floor,
+#          runs `train.py` (`R2 >= MIN_R2`), and logs `@candidate` + ONNX into MLflow.
+# Env:     `TRIGGER_REASON`, `MIN_MODEL_VER`, `MIN_R2`, `MLFLOW_TRACKING_SERVER_CERT_PATH`.
 run_train() {
   ensure_venv_if_needed
   local py floor="0"
@@ -281,7 +308,8 @@ run_train() {
     --min-r2 "${MIN_R2}"
 }
 
-# Lazily runs Stage 2 training if `model.onnx` or `reference_data.csv` is absent, then syncs `model_metadata.json`.
+# Purpose: Lazily executes `run_train` when `model.onnx` or `reference_data.csv` is missing,
+#          then aligns `model_metadata.json` SHA-256 and release metadata.
 run_ensure_artifacts() {
   if [[ ! -f "${ONNX_OUT}" ]] || [[ ! -f "${REFERENCE_OUT}" ]]; then
     echo "[pipeline:ensure-artifacts] Missing ${ONNX_OUT} or ${REFERENCE_OUT}. Running training pipeline..."
@@ -295,7 +323,11 @@ run_ensure_artifacts() {
 # ==============================================================================
 # 3. Stage 3: Slim Container Build, `testing` Gate & `production` Promotion
 # ==============================================================================
-# Stage 3A: Builds slim 5-package ONNX container (`v1.2.N-gSHA`, `v1.2.N`, `latest`), loads KinD if local, and pushes multi-arch to Docker Hub.
+# Purpose: Stage 3A: Builds slim ONNX serving container (`v1.2.N-gSHA`, `v1.2.N`, `latest`), loads
+#          into local KinD if present, pushes multi-arch to Docker Hub when credentials are set,
+#          and runs `verify_remote_image_manifest`.
+# Env:     `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DOCKER_PLATFORMS`, `BUILDX_BUILDER`.
+# Notes:   Automatically bootstraps `mica-multiarch` buildx driver locally if multi-arch requested.
 run_docker_build_push() {
   run_ensure_artifacts
   local semver_tag="v${SEMVER}"
@@ -366,13 +398,14 @@ run_docker_build_push() {
   fi
 }
 
-# Stage 3B: Pushes candidate `newTag` to `gitops` (`k8s/overlays/testing`) and rolls out candidate pod in `testing`.
+# Purpose: Stage 3B: Syncs metadata and deploys candidate `newTag` to `gitops` (`k8s/overlays/testing`).
 run_deploy_testing() {
   sync_mlflow_metadata
   sync_gitops_overlay "testing"
 }
 
-# Stage 3C: Executes 5-check validation gate against `testing` (`validate_gate.py`) and promotes `@testing` -> `@production` in MLflow.
+# Purpose: Stage 3C: Runs 5-check validation gate against `testing` (`validate_gate.py`)
+#          and promotes `@testing` (deferring `@production` if `DEFER_PRODUCTION_ALIAS=true`).
 run_validate_testing() {
   ensure_venv_if_needed
   local py
@@ -386,7 +419,8 @@ run_validate_testing() {
     --report-out "${VALIDATION_REPORT_OUT}"
 }
 
-# Stage 3D: Promotes the exact validated `testing` `newTag` to `gitops` (`k8s/overlays/production`), waits for `production` rollout, and flips MLflow `@production`.
+# Purpose: Stage 3D: Promotes validated `testing` `newTag` to `gitops` (`k8s/overlays/production`),
+#          waits across every replica IP before flipping `@production`, and updates `:production` alias tag.
 run_promote_production() {
   sync_mlflow_metadata
   sync_gitops_overlay "production"
@@ -410,8 +444,8 @@ run_promote_production() {
 # ==============================================================================
 # 4. Stage 4: Offline Evidently HTML Drift Report (`make drift-check`)
 # ==============================================================================
-# Generates standalone Evidently `DataDriftPreset` HTML report (`artifacts/drift_report.html`).
-# Live continuous retraining is triggered directly by Grafana's `MicaDataDriftAutoHeal` webhook.
+# Purpose: Stage 4: Generates standalone Evidently `DataDriftPreset` HTML report (`artifacts/drift_report.html`).
+# Notes:   Live continuous retraining is triggered by Grafana's `MicaDataDriftAutoHeal` alert -> relay.
 run_drift_check() {
   ensure_venv_if_needed
   local py sim_flag=""
@@ -428,7 +462,8 @@ run_drift_check() {
     --no-exit-code
 }
 
-# Stamps `k8s/relay/kustomization.yaml` image name, `newTag`, and component version label.
+# Purpose: Stamps `k8s/relay/kustomization.yaml` image name, `newTag`, and component version label.
+# Args:    $1 - Path to `k8s/relay/kustomization.yaml`; $2 - Target Docker tag (`v<RELAY_VERSION>-g<sha7>`).
 update_relay_kustomize_fields() {
   local kfile="$1"
   local tag_val="$2"
@@ -442,7 +477,9 @@ update_relay_kustomize_fields() {
   rm -f "${kfile}.bak"
 }
 
-# Builds & pushes multi-arch `docker/Dockerfile.relay` (`v<RELAY_VERSION>-g<sha7>`, `v<RELAY_VERSION>`, `latest`).
+# Purpose: Builds & pushes multi-arch `docker/Dockerfile.relay` (`v<RELAY_VERSION>-g<sha7>`,
+#          `v<RELAY_VERSION>`, `latest`), loads into KinD when present, and verifies OCI manifest.
+# Env:     `RELAY_VERSION`, `RELAY_IMAGE_NAME`, `RELAY_IMAGE_TAG`, `DOCKER_PLATFORMS`, `DOCKERHUB_*`.
 run_relay_build_push() {
   local relay_ver="${RELAY_VERSION}"
   local semver_tag="v${relay_ver}"
@@ -505,7 +542,9 @@ run_relay_build_push() {
   fi
 }
 
-# Updates ONLY `k8s/relay/` on `origin/${GITOPS_BRANCH}` so ArgoCD reconciles `donegal-mica-relay` without touching ML model overlays.
+# Purpose: Updates ONLY `k8s/relay/` on `origin/${GITOPS_BRANCH}` so ArgoCD reconciles `donegal-mica-relay`
+#          without disturbing `k8s/overlays/*`, then verifies `/health` (`version`) and `/metrics`.
+# Timeouts: Up to 90s (`45 x 2s`) HTTP Service poll when executed on zero-RBAC in-cluster runner.
 run_relay_deploy_gitops() {
   local relay_ver="${RELAY_VERSION}"
   local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"

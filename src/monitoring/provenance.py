@@ -3,9 +3,23 @@
 # Author:      Eamon Foy (L00204886)
 """Lightweight MLflow Registry & ONNX Provenance Tracker (`src/monitoring/provenance.py`).
 
-Queries the in-cluster MLflow Model Registry (`1.0s` TTL cache) using stdlib `urllib`
-so serving pods stay minimal (`requirements/serving.txt`) and contain zero simulation
-or CI/CD orchestration code.
+Purpose & Context:
+    Verifies inside each live serving pod (`testing` and `production`) that the baked
+    `model.onnx` binary SHA-256 and container SemVer match the Kubernetes namespace's
+    target MLflow Model Registry alias (`@testing` or `@production`).
+
+Why It Exists:
+    Enables real-time cryptographic provenance alignment checks (`GET /health/deep` and
+    `mica_model_alignment_status` gauge) using pure stdlib `urllib` with zero heavy `mlflow`
+    or CI credentials packaged into serving pods.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: Flask `app.config`, baked `model.onnx` + `model_metadata.json`, `MLFLOW_TRACKING_URI`,
+      `APP_ENVIRONMENT`, `APP_VERSION`, and `IMAGE_NAME`.
+    - Outputs: Cached provenance dict (`1.0s` monotonic TTL) + Prometheus gauge updates
+      (`MODEL_ALIGNMENT_GAUGE`, `BUILD_INFO_GAUGE`).
+    - Dependencies: Python stdlib (`json`, `urllib.*`, `time`, `os`, `pathlib`), `flask`,
+      `src.common.domain`, `src.monitoring.metrics`.
 """
 
 from __future__ import annotations
@@ -40,7 +54,15 @@ DEFAULT_CLUSTER_MLFLOW_URI = "http://mlflow-tracking.mlops-infra.svc.cluster.loc
 # 1. Stdlib HTTP Helper (Keeps Serving Image Free of `mlflow` / `requests` Deps)
 # ==============================================================================
 def _http_get_json(url: str, timeout: float = 1.5) -> tuple[int, dict[str, Any]]:
-    """Fetch JSON over HTTP/HTTPS using stdlib `urllib`."""
+    """Fetch JSON over HTTP/HTTPS using stdlib `urllib`, grading errors to `(0, {})`.
+
+    Args:
+        url: Full HTTP or HTTPS endpoint URL.
+        timeout: Request timeout in seconds (`1.5s` keeps Kubernetes probes bounded).
+
+    Returns:
+        Tuple `(status_code, decoded_dict)`, returning `(0, {})` on network/JSON errors.
+    """
     req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
     ctx = build_local_ssl_context() if url.startswith("https://") else None
     try:
@@ -63,6 +85,13 @@ class MLflowProvenanceTracker:
         baked_meta: dict[str, Any] | None = None,
         onnx_sha256: str | None = None,
     ) -> None:
+        """Initialize immutable pod provenance cache and configure `APP_*` defaults.
+
+        Args:
+            app: Parent Flask application.
+            baked_meta: Pre-loaded `model_metadata.json` dict (reused from `InferenceEngine`).
+            onnx_sha256: Pre-computed hex digest of `model.onnx`.
+        """
         self.app = app
         self._cache_ts = 0.0
         self._cache_val: dict[str, Any] | None = None
@@ -77,6 +106,17 @@ class MLflowProvenanceTracker:
         app.config.setdefault("MAJOR_MINOR", default_mm)
 
     def _get_version_tags(self, base: str, encoded_name: str, version: str) -> dict[str, str]:
+        """Fetch key/value registry tags and `run_id` for a specific MLflow model version.
+
+        Args:
+            base: MLflow tracking server base URL without trailing slash.
+            encoded_name: URL-escaped registered model name.
+            version: Numeric MLflow model version string (e.g. `"43"`).
+
+        Returns:
+            Dictionary mapping MLflow tag keys to values (plus `"_run_id"` if present),
+            or `{}` on HTTP/registry errors.
+        """
         if not version:
             return {}
         code, data = _http_get_json(
@@ -91,10 +131,18 @@ class MLflowProvenanceTracker:
         return out
 
     def fetch_mlflow_registry_state(self, force: bool = False) -> dict[str, Any]:
-        """Return live `@production` and `@testing` registry metadata (cached for 1.0s).
+        """Query live `@production` and `@testing` registry metadata under a `1.0s` monotonic TTL.
 
-        A 1.0s monotonic cache absorbs overlapping 2s Prometheus scrapes and 5s K8s
-        readiness probes without contending on MLflow's SQLite backend.
+        Absorbs overlapping 2s Prometheus scrapes and 5s Kubernetes readiness probes without
+        contending on MLflow's SQLite store. Degrades gracefully to `connected=False` when
+        offline (e.g. unit tests or cloud CI without an active MLflow server).
+
+        Args:
+            force: Bypass the 1.0s cache TTL and query MLflow immediately.
+
+        Returns:
+            Dictionary describing MLflow connection state, resolved `@production` / `@testing`
+            versions, `latest_run_id`, and registered `onnx_sha256` digests.
         """
         now = time.monotonic()
         if not force and self._cache_val is not None and (now - self._cache_ts) < 1.0:
@@ -150,7 +198,15 @@ class MLflowProvenanceTracker:
         return state
 
     def get_model_provenance(self) -> dict[str, Any]:
-        """Compare the cached ONNX SHA-256 + baked SemVer to MLflow and update alignment + build_info gauges."""
+        """Verify baked ONNX SHA-256 and SemVer alignment against MLflow and update gauges.
+
+        Compares the pod's baked artifact digest and SemVer tag against MLflow's active alias
+        (`@testing` in `testing` pods, `@production` in `production` pods) and updates
+        `MODEL_ALIGNMENT_GAUGE` (`1.0` ALIGNED / `0.0` VERSION_DRIFT) + `BUILD_INFO_GAUGE`.
+
+        Returns:
+            Provenance report exposed directly inside `GET /health/deep`.
+        """
         live_sha = self._live_sha
         baked_meta = self._baked_meta
 

@@ -6,14 +6,12 @@
 # Compact Kubernetes Status, HTTPS (:443) Subdomains & Docker Hub Inspector
 # (scripts/k8s_status.sh)
 # ==============================================================================
-# Prints a 5-section operational dashboard for the local 3-node KinD cluster:
-#   [1/5] KinD nodes & role labels (`ingress-ready`, `serving-worker`)
-#   [2/5] MLOps workload pods (`testing`, `production`, `mlops-infra`)
-#   [3/5] ArgoCD GitOps sync & health status
-#   [4/5] Live HTTPS (:443) endpoints, `/health/deep` canary & ArgoCD password
-#   [5/5] Real-time Docker Hub OCI Registry tags & SHA-256 manifest digests
-#
-# Subcommands: {all|status|info|dockerhub}
+# Purpose & Context:
+#   Prints a 5-section operational dashboard for the local 3-node KinD cluster covering
+#   node roles, workload pods, ArgoCD sync state, HTTPS endpoints, and Docker Hub digests.
+# Inputs:  Subcommand `{all|status|info|dockerhub}` + `.env` vars.
+# Outputs: Formatted terminal tables summarizing live cluster & registry state.
+# Dependencies: bash, kubectl, curl, python3.
 # ==============================================================================
 
 set -euo pipefail
@@ -30,7 +28,7 @@ MODE="${1:-all}"
 # ==============================================================================
 # 1. Formatting & HTTPS/Canary Probe Helpers
 # ==============================================================================
-# Prints a full-width section banner for the 5-part status dashboard.
+# Purpose: Print a standardized section header banner (`$1` = title).
 print_header() {
   echo ""
   echo "=============================================================================================================="
@@ -43,7 +41,9 @@ print_endpoint_row() {
   printf "%-17s %-13s %-32s %-38s %s\n" "$1" "$2" "$3" "$4" "$5"
 }
 
-# Queries `/health/deep` (`-k` allows local mkcert TLS even without CA env vars) and formats canary latency/score.
+# Purpose: Probes `${1}/health/deep` (3s timeout, `-k` allows mkcert dev TLS) and formats canary summary.
+# Args:    $1 - Base HTTPS URL (e.g. `https://mica-prod.localtest.me`).
+# Returns (stdout): Formatted canary status string or `DOWN / UNREACHABLE`.
 probe_canary_status() {
   local url="$1" json
   if json=$(curl -kfsS --max-time 3 "${url}/health/deep" 2>/dev/null); then
@@ -64,7 +64,9 @@ except Exception:
   fi
 }
 
-# Checks HTTP reachability; accepts 2xx/3xx because ArgoCD & UIs may redirect on `/`.
+# Purpose: Checks HTTP(S) reachability accepting 2xx/3xx redirect status codes (3s timeout).
+# Args:    $1 - Target URL.
+# Returns (stdout): `"200 OK"` or `"DOWN (HTTP <code>)"`.
 probe_http_status() {
   local url="$1" code
   code=$(curl -kfsS -o /dev/null -w "%{http_code}" --max-time 3 "${url}" 2>/dev/null || echo "000")

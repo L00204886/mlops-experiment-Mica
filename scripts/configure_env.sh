@@ -5,10 +5,16 @@
 # ==============================================================================
 # Portable Environment & Manifest Configurator (scripts/configure_env.sh)
 # ==============================================================================
-# Keeps `.env` as the single source of truth across local dev, Kubernetes/KinD,
-# Kustomize, ArgoCD, and GitHub Actions variables/secrets.
-#
-# Subcommands: {init|check|configure|github-secrets|github-rules|github-rules-off}
+# Purpose & Context:
+#   Keeps `.env` as the single source of truth across local dev, Kubernetes/KinD,
+#   Kustomize overlays (`testing`, `production`, `infra`, `relay`), ArgoCD, and GitHub Actions.
+# Inputs:
+#   CLI action (`init|check|configure|github-secrets|github-rules|github-rules-off`),
+#   `.env.example`, `.env`, and Kubernetes/Grafana/Prometheus templates.
+# Outputs:
+#   Synchronized YAML manifests, `.env`, and GitHub repository variables/secrets/rulesets.
+# Dependencies:
+#   bash, python3 (with PyYAML), sed, optional `kubectl` and `gh`.
 # ==============================================================================
 
 set -euo pipefail
@@ -20,7 +26,8 @@ source "${SCRIPT_DIR}/common.sh"
 
 ACTION="${1:-check}"
 
-# Cross-platform (macOS + Linux) in-place `sed -E` helper that cleans up `.bak` files.
+# Purpose: Cross-platform (macOS + Linux) in-place `sed -E` wrapper cleaning up `.bak` files.
+# Args:    $1 - Target file path; $@ - One or more `-E` sed expressions.
 sed_inplace() {
   local file="$1"
   shift
@@ -35,7 +42,8 @@ sed_inplace() {
 # ==============================================================================
 # 1. Initialize & Inspect `.env`
 # ==============================================================================
-# Copies `.env.example` -> `.env` on first setup, or appends any new `.env.example` keys missing from `.env`.
+# Purpose: Creates `.env` from `.env.example` or backfills missing keys into existing `.env`.
+# Side Effects: Appends only missing variables while preserving existing user customizations.
 init_env() {
   if [[ ! -f ".env" ]]; then
     cp ".env.example" ".env"
@@ -62,7 +70,7 @@ init_env() {
   fi
 }
 
-# Prints active GitHub, Docker Hub (token redacted), KinD HTTPS (:443), MLOps gate, and Observability settings.
+# Purpose: Displays resolved configuration summary with secrets (`DOCKERHUB_TOKEN`, password) redacted.
 check_env() {
   load_project_env
   local token_status="NOT SET (local-only image builds)"
@@ -105,7 +113,10 @@ EOF
 # ==============================================================================
 # 2. Propagate `.env` Values into Kubernetes, Kustomize & KinD Manifests
 # ==============================================================================
-# Updates embedded Prometheus, Grafana Alerting, Dashboard JSON, and Ingress/Env fields in `monitoring.yaml`.
+# Purpose: Safely parses and re-renders embedded YAML/JSON ConfigMap documents inside
+#          `k8s/infra/monitoring.yaml` (`prometheus.yml`, `datasource.yml`, `alerting.yml`,
+#          `donegal-mica-mlops.json`) plus relay env vars inside `k8s/relay/`.
+# Notes:   Round-tripping via PyYAML/json preserves surrounding comments while updating thresholds.
 sync_monitoring_manifest() {
   local py
   py=$(resolve_python)
@@ -288,7 +299,9 @@ relay_kustom_path.write_text(relay_kustom, encoding="utf-8")
 PYEOF
 }
 
-# Propagates `.env` repo URLs, image names, namespaces, thresholds, and `*.localtest.me` hosts into K8s/Kustomize YAMLs.
+# Purpose: Propagates `.env` settings into KinD, ArgoCD, base, overlay, infra, and relay YAMLs,
+#          then runs `kubectl kustomize` dry-runs to catch syntax errors before commit/apply.
+# Failures: Exits non-zero if any Kustomize build fails.
 sync_manifests() {
   load_project_env
   echo "[configure_env] Synchronizing Kubernetes, Kustomize & KinD manifests from .env..."
@@ -348,7 +361,8 @@ sync_manifests() {
 # ==============================================================================
 # 3. Push Variables & Secrets to GitHub Actions (`gh` CLI)
 # ==============================================================================
-# Pushes the 12 MLOps repository variables and Docker Hub/GitHub PAT secrets to GitHub Actions via `gh`.
+# Purpose: Pushes 13 `.env` variables and `DOCKERHUB_*`/`GH_PAT` secrets to GitHub Actions via `gh`.
+# Failures: Exits 1 when `gh` CLI is unavailable.
 sync_github_secrets() {
   load_project_env
   if ! command -v gh >/dev/null 2>&1; then
@@ -384,7 +398,9 @@ sync_github_secrets() {
 # ==============================================================================
 # 4. Apply GitHub Repository Rulesets (`main` PR-gated + `gitops` automated)
 # ==============================================================================
-# Idempotently creates/updates `main` (PR + WF1 status check) and `gitops` (no force-push/delete) rulesets.
+# Purpose: Idempotently configures branch protection rulesets on `main` (PR + WF1 check)
+#          and `gitops` (deletion + non-fast-forward blocked while allowing automated CI tag pushes).
+# Args:    $1 - Enforcement mode ("active" or "disabled", default "active").
 sync_github_rules() {
   local enforcement="${1:-active}"
   load_project_env

@@ -3,13 +3,21 @@
 # Author:      Eamon Foy (L00204886)
 """Core MLOps Pipeline Test Suite (`tests/test_pipeline.py`).
 
-Design Principles:
-- Zero hardcoded row counts or quality thresholds: reads `DATA_ROWS`, `RANDOM_SEED`,
-  `MIN_R2`, and `DRIFT_THRESHOLD` dynamically from `.env` / environment variables.
-- Isolated execution: runs `generate -> clean -> train` once per test session inside
-  `tmp_path_factory`, pointing `MLFLOW_TRACKING_URI` to a temporary directory so running
-  `make test` never pollutes `./mlruns` or the live Kubernetes MLflow Registry.
-- Covers the 4 bare-essential MLOps stages without brittle HTML string checks.
+Purpose & Context:
+    Verifies all 4 core MLOps stages (`generate` -> `clean` -> `train/ONNX` -> `Flask API`
+    -> `Evidently drift`) in a single isolated pytest session.
+
+Why It Exists:
+    Enforces end-to-end contract parity without hardcoding counts/thresholds and without
+    touching `./mlruns` or the live Kubernetes MLflow Registry (`tmp_path_factory` isolation).
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `.env.example`, `.env`, caller env overrides (`DATA_ROWS`, `RANDOM_SEED`,
+      `MIN_R2`, `DRIFT_THRESHOLD`).
+    - Outputs: 4 pytest assertions verifying data integrity, R²/ONNX parity, Flask API/logs
+      isolation, and drift report generation.
+    - Dependencies: `pytest`, `pandas`, `src.data.*`, `src.training.train`, `src.inference.app`,
+      `src.monitoring.drift_cli`, `src.common.domain`.
 """
 
 from __future__ import annotations
@@ -42,7 +50,11 @@ from src.training.train import train_and_export
 # 1. Dynamic Environment Configuration Loader (`.env.example` -> `.env` -> `os.environ`)
 # ==============================================================================
 def _load_env_config() -> dict[str, Any]:
-    """Resolve pipeline test parameters from environment variables or `.env` files."""
+    """Resolve pipeline test parameters from `.env.example`, `.env`, and process environment.
+
+    Returns:
+        Dictionary with typed keys `data_rows`, `seed`, `min_r2`, and `drift_threshold`.
+    """
     values: dict[str, str] = {}
     for filename in (".env.example", ".env"):
         env_path = REPO_ROOT / filename
@@ -73,7 +85,17 @@ ENV_CFG = _load_env_config()
 # ==============================================================================
 @pytest.fixture(scope="session")
 def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """Execute Stage 1 (Generate + Clean) and Stage 2 (Train + ONNX Export) once."""
+    """Execute Stage 1 (Generate + Clean) and Stage 2 (Train + ONNX Export) once per session.
+
+    Temporarily redirects `MLFLOW_TRACKING_URI` into `tmp_path_factory` (and restores it
+    in `finally`) so unit tests stay 100% hermetic.
+
+    Args:
+        tmp_path_factory: Pytest built-in session temporary directory fixture.
+
+    Returns:
+        Dictionary of artifact `Path`s and Stage 2 `train_summary` metrics.
+    """
     base_dir = tmp_path_factory.mktemp("mica_pipeline")
     raw_csv = base_dir / "mica_houses.csv"
     clean_csv = base_dir / "clean_mica.csv"
@@ -118,7 +140,11 @@ def pipeline_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, An
 # 3. Four Core MLOps Stage Tests
 # ==============================================================================
 def test_data_generation_and_cleaning(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 1: Verify cleaned CSV has `DATA_ROWS` rows, no leakage columns, and passes Pandera."""
+    """Stage 1: Verify cleaned CSV row count, leakage column stripping, Pandera contract, and live augmentation.
+
+    Args:
+        pipeline_artifacts: Session fixture providing Stage 1/2 output paths.
+    """
     assert pipeline_artifacts["raw_csv"].exists()
     assert pipeline_artifacts["clean_csv"].exists()
 
@@ -143,7 +169,11 @@ def test_data_generation_and_cleaning(pipeline_artifacts: dict[str, Any]) -> Non
 
 
 def test_model_training_and_onnx_export(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 2: Verify model passes `MIN_R2` gate and exports numerically identical ONNX binary."""
+    """Stage 2: Verify holdout `R2 >= MIN_R2`, ONNX numerical parity (`< 1e-4`), and baseline schema.
+
+    Args:
+        pipeline_artifacts: Session fixture providing Stage 1/2 artifacts and training summary.
+    """
     summary = pipeline_artifacts["train_summary"]
     assert pipeline_artifacts["onnx_model"].exists()
     assert pipeline_artifacts["reference_csv"].exists()
@@ -155,7 +185,11 @@ def test_model_training_and_onnx_export(pipeline_artifacts: dict[str, Any]) -> N
 
 
 def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 3: Verify `/health/deep` canary probe, `/predict` (200 & 400), and `/metrics`."""
+    """Stage 3: Verify `/health/deep`, synthetic UI log isolation, `/logs/recent`, HTTP 400, and `/metrics`.
+
+    Args:
+        pipeline_artifacts: Session fixture providing ONNX model and reference CSV.
+    """
     app = create_app(
         model_path=pipeline_artifacts["onnx_model"],
         inference_log_path=pipeline_artifacts["base_dir"] / "inference_logs.csv",
@@ -215,7 +249,11 @@ def test_flask_api_inference_and_health(pipeline_artifacts: dict[str, Any]) -> N
 
 
 def test_drift_detection(pipeline_artifacts: dict[str, Any]) -> None:
-    """Stage 4: Verify Evidently flags distribution shift above `DRIFT_THRESHOLD`."""
+    """Stage 4: Verify Evidently detects synthetic coastal drift above `DRIFT_THRESHOLD` and writes HTML.
+
+    Args:
+        pipeline_artifacts: Session fixture providing reference training CSV.
+    """
     report_html = pipeline_artifacts["base_dir"] / "drift_report.html"
     drift_summary = run_drift_check(
         reference_path=pipeline_artifacts["reference_csv"],

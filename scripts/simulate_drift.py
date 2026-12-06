@@ -4,9 +4,22 @@
 # Author:      Eamon Foy (L00204886)
 """External Coastal-Surge Drift Traffic Client (`scripts/simulate_drift.py`).
 
-Sends 300 realistic high-risk Inishowen coastal property requests (`POST /predict`)
-to `https://mica-prod.localtest.me` so Prometheus & Grafana detect >= 30% feature
-drift across both `production` replicas and trigger closed-loop auto-healing.
+Purpose & Context:
+    Sends 300 realistic high-risk Inishowen coastal property requests (`POST /predict`)
+    to production (`make simulate-drift`) to demonstrate closed-loop drift detection and
+    automated Grafana-triggered retraining live on KinD.
+
+Why It Exists:
+    Simulates real external user traffic without cluster secrets or `kubectl`; uses HTTP
+    `Connection: close` so NGINX Ingress distributes requests roughly 50/50 across both
+    production replicas instead of pinning keep-alive to one pod.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `APP_HOST`, `GRAFANA_HOST`, `TARGET_URL`, `DRIFT_SAMPLES` env vars and
+      optional `certs/rootCA.pem`.
+    - Outputs: Logged `/predict` traffic inside `production` pods and stdout throughput report;
+      exits with status `1` if the endpoint is unreachable.
+    - Dependencies: Python standard library only (`concurrent.futures`, `ssl`, `urllib.request`).
 """
 
 from __future__ import annotations
@@ -26,7 +39,11 @@ import urllib.request
 # 1. Trusted Local CA Context & High-Risk Coastal Surge Payload Generator
 # ==============================================================================
 def _build_ssl_context() -> ssl.SSLContext:
-    """Trust `./certs/rootCA.pem` (`mkcert`) when available, else allow local self-signed TLS."""
+    """Trust `./certs/rootCA.pem` (`mkcert`) when available, else fall back to unverified TLS.
+
+    Returns:
+        Configured `ssl.SSLContext` for `https://*.localtest.me` Ingress calls.
+    """
     ca_path = Path("certs/rootCA.pem")
     if ca_path.exists():
         return ssl.create_default_context(cafile=str(ca_path))
@@ -34,7 +51,14 @@ def _build_ssl_context() -> ssl.SSLContext:
 
 
 def _make_coastal_surge_payload(rng: random.Random) -> bytes:
-    """Synthesize a 2001-2007 Inishowen coastal property shifting all 6 features simultaneously."""
+    """Synthesize one JSON-encoded 2001-2007 Inishowen coastal property shifting all 6 features.
+
+    Args:
+        rng: Seeded `random.Random` instance for deterministic request sequences.
+
+    Returns:
+        UTF-8 encoded JSON bytes ready for `POST /predict`.
+    """
     return json.dumps(
         {
             "year_built": rng.randint(2001, 2007),
@@ -51,6 +75,10 @@ def _make_coastal_surge_payload(rng: random.Random) -> bytes:
 # 2. Concurrent Round-Robin Traffic Dispatcher (`make simulate-drift`)
 # ==============================================================================
 def main() -> None:
+    """Dispatch concurrent drifted `POST /predict` traffic and report request throughput.
+
+    Exits with code `1` if any target endpoint connection fails.
+    """
     host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
     grafana_host = os.environ.get("GRAFANA_HOST", "grafana.localtest.me")
     url = os.environ.get("TARGET_URL", f"https://{host}/predict")

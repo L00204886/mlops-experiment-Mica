@@ -1,7 +1,23 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
-"""Unit and Packaging Verification Tests for Standalone `github-dispatch-relay` (`tests/test_relay.py`)."""
+"""Unit and Packaging Verification Tests for Standalone `github-dispatch-relay` (`tests/test_relay.py`).
+
+Purpose & Context:
+    Validates `src/monitoring/relay.py` stdlib purity, isolated `k8s/relay/` manifest
+    structure, HTTP endpoint framing, 300s cooldown lock, and env-var reusability.
+
+Why It Exists:
+    Enables fast (~0.06s) sandbox-safe testing of the relay HTTP handler and GitHub dispatch
+    state machine without opening real TCP listening sockets or calling external GitHub APIs.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `src/monitoring/relay.py`, `k8s/relay/{deployment,kustomization}.yaml`,
+      `k8s/infra/kustomization.yaml`.
+    - Outputs: 4 passing pytest test cases.
+    - Dependencies: `pytest`, `pyyaml`, stdlib `ast`/`io`/`json`/`urllib.request`,
+      `src.monitoring.relay`.
+"""
 
 from __future__ import annotations
 
@@ -21,19 +37,25 @@ from src.monitoring.relay import RelayService, encode_run_state, make_handler
 
 
 class _FakeClock:
+    """Deterministic manual monotonic clock replacing `time.monotonic` in unit tests."""
+
     def __init__(self, initial: float = 100.0) -> None:
         self.now = initial
 
     def __call__(self) -> float:
+        """Return the current simulated monotonic timestamp."""
         return self.now
 
 
 class _FakeHTTPResponse:
+    """Minimal context-managed stub mimicking `urllib.request.urlopen` response objects."""
+
     def __init__(self, status: int, body: dict) -> None:
         self.status = status
         self._raw = json.dumps(body).encode("utf-8")
 
     def read(self) -> bytes:
+        """Return JSON response body bytes."""
         return self._raw
 
     def __enter__(self) -> _FakeHTTPResponse:
@@ -51,13 +73,26 @@ class _InMemorySocket:
         self.wfile = io.BytesIO()
 
     def makefile(self, mode: str, *_args: object) -> io.BytesIO:
+        """Expose in-memory read or write byte stream matching Python's `socket.makefile`."""
         return self._rfile if "r" in mode else self.wfile
 
     def sendall(self, data: bytes) -> None:
+        """Append raw HTTP response bytes to internal buffer."""
         self.wfile.write(data)
 
 
 def _dispatch_http(handler_cls: type, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
+    """Execute one full HTTP/1.1 request/response cycle through `RelayHandler` in memory.
+
+    Args:
+        handler_cls: `BaseHTTPRequestHandler` subclass returned by `make_handler(...)`.
+        method: HTTP verb (`"GET"` or `"POST"`).
+        path: Request target path (`/health`, `/metrics`, `/webhook`).
+        body: Optional JSON request body dictionary.
+
+    Returns:
+        Tuple `(http_status_code, raw_response_body_bytes)`.
+    """
     raw_body = json.dumps(body).encode("utf-8") if body is not None else b""
     headers = (
         f"{method} {path} HTTP/1.1\r\n"

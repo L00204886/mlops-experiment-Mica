@@ -3,18 +3,23 @@
 # Author:      Eamon Foy (L00204886)
 """Stage 2: Model Training, MLflow Registry Lineage, Quality Gate & ONNX Export (`src/training/train.py`).
 
-Pipeline Role:
-- Loads Pandera-validated `data/processed/clean_mica.csv` from Stage 1B and asserts
-  that leakage/identifier columns (`house_id`, `latent_exposure`) are absent.
-- Splits data 80/20 (`random_state=42`), trains a `RandomForestRegressor`, and runs
-  5-fold shuffled cross-validation to verify out-of-sample generalization.
-- Enforces the mandatory `R2 >= MIN_R2` (`0.80`) quality gate BEFORE compiling the
-  model to ONNX (`opset=15`, `artifacts/model.onnx`) and asserting numerical parity
-  between `scikit-learn` and `onnxruntime` (`CPUExecutionProvider`).
-- Logs rich lineage (parameters, holdout + CV metrics, dataset SHA-256, `mlflow.data`,
-  diagnostic plots, and `ModelSignature`) to MLflow and stages the new model version
-  under `donegal-mica-api` with the `@candidate` alias and visible SemVer tags (so live
-  `@testing` / `@production` aliases flip only when each Kubernetes rollout completes).
+Purpose & Context:
+    Trains the Donegal Mica `RandomForestRegressor` on Pandera-validated data from Stage 1B,
+    enforces the `R2 >= MIN_R2` holdout gate, compiles `artifacts/model.onnx`, logs full
+    lineage to MLflow, and stages the model version under `@candidate`.
+
+Why It Exists:
+    Acts as the automated CT quality gate preventing degraded models (`R2 < 0.80`) or
+    numerically divergent ONNX exports from ever entering Stage 3 container builds, while
+    maintaining strict monotonic `v1.2.<N>` SemVer parity across ephemeral/persisted registries.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `data/processed/clean_mica.csv`, optional `ingestion_metadata.json`, and env vars
+      (`MIN_R2`, `MIN_MODEL_VER`, `IMAGE_NAME`, `TRIGGER_REASON`, `MLFLOW_TRACKING_URI`).
+    - Outputs: `artifacts/model.onnx`, `artifacts/reference_data.csv`, `artifacts/model_metadata.json`,
+      and an MLflow run + `@candidate` Registered Model Version.
+    - Dependencies: `scikit-learn`, `skl2onnx`, `onnxruntime`, `mlflow`, `matplotlib`,
+      `pandas`, `numpy`, `src.common.domain`, `src.training.reporting`.
 """
 
 from __future__ import annotations
@@ -78,6 +83,15 @@ MIN_R2_QUALITY_GATE = float(os.environ.get("MIN_R2", "0.80"))
 # 1. Git & SHA-256 Lineage Helpers
 # ==============================================================================
 def _git_cmd(args: list[str], fallback: str) -> str:
+    """Execute a read-only Git command, returning `fallback` outside Git checkouts.
+
+    Args:
+        args: Full CLI arguments list passed to `subprocess.check_output`.
+        fallback: Safe default string if Git fails or returns empty output.
+
+    Returns:
+        Stripped command stdout or `fallback`.
+    """
     try:
         out = subprocess.check_output(args, stderr=subprocess.DEVNULL, text=True).strip()
         return out or fallback
@@ -86,6 +100,11 @@ def _git_cmd(args: list[str], fallback: str) -> str:
 
 
 def _get_git_sha() -> str:
+    """Resolve current commit SHA from CI env (`GITHUB_SHA`/`GIT_COMMIT_SHA`) or `git rev-parse`.
+
+    Returns:
+        Full commit SHA string, falling back to `"local-dev"`.
+    """
     return os.environ.get("GITHUB_SHA") or os.environ.get("GIT_COMMIT_SHA") or _git_cmd(["git", "rev-parse", "HEAD"], "local-dev")
 
 
@@ -101,7 +120,25 @@ def train_and_export(
     max_depth: int = 12,
     random_state: int = 42,
 ) -> dict[str, Any]:
-    """Train RandomForestRegressor, log enriched metadata to MLflow, enforce R2 gate, and export ONNX."""
+    """Train `RandomForestRegressor`, enforce `R2 >= min_r2`, export ONNX, and stage `@candidate`.
+
+    Args:
+        clean_path: Pandera-validated training CSV (`data/processed/clean_mica.csv`).
+        onnx_path: Output path for compiled ONNX (`opset=15`) model.
+        reference_path: Output path for `X_train` drift baseline CSV.
+        min_r2: Minimum holdout R² required before ONNX compilation is permitted.
+        n_estimators: Number of trees in `RandomForestRegressor`.
+        max_depth: Maximum depth per tree to control overfitting.
+        random_state: Deterministic seed shared across splits, model, and 5-fold CV.
+
+    Returns:
+        Summary dictionary persisted identically to `artifacts/model_metadata.json`.
+
+    Raises:
+        FileNotFoundError: When `clean_path` is missing.
+        ValueError: When `house_id` or `latent_exposure` leakage columns appear in `clean_path`.
+        RuntimeError: When holdout R² falls below `min_r2` (aborts before ONNX export).
+    """
     if not clean_path.exists():
         raise FileNotFoundError(
             f"Cleaned dataset not found at {clean_path}. Run src/data/clean.py first."
@@ -529,6 +566,7 @@ def train_and_export(
 # 3. CLI Entrypoint
 # ==============================================================================
 def main() -> None:
+    """CLI entrypoint parsing training/output flags and running Stage 2 model training."""
     parser = argparse.ArgumentParser(
         description="Train Donegal Mica RandomForestRegressor, log enriched metadata to MLflow, and export ONNX."
     )

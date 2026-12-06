@@ -2,18 +2,24 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
-"""Reusable Grafana Webhook -> GitHub Actions Dispatch Relay & Pipeline Exporter.
+"""Reusable Grafana Webhook -> GitHub Actions Dispatch Relay & Pipeline Exporter (`src/monitoring/relay.py`).
 
-Pipeline Role (runs inside `mlops-infra` as `Deployment/github-dispatch-relay`):
-1. Receives `POST /webhook` from Grafana Unified Alerting (`MicaDataDriftAutoHeal`),
-   guards against duplicate triggers via a configurable cooldown lock (default 300s),
-   and dispatches `RELAY_DISPATCH_WORKFLOW` with `RELAY_DISPATCH_INPUTS`.
-2. Polls GitHub Actions REST API (5s TTL cache + 10s optimistic QUEUED state on dispatch)
-   so Prometheus and Grafana render live pipeline stage tiles without storing GitHub
-   credentials in Grafana or serving pods.
+Purpose & Context:
+    Runs inside `mlops-infra` (`Deployment/github-dispatch-relay`, port 9095) as the bridge
+    between Grafana drift alerts and GitHub Actions retraining (`2-train-register.yml`).
 
-Runtime Constraint: Uses Python standard library modules ONLY so it packages cleanly
-into `docker/Dockerfile.relay` (`python:3.11-slim`) and works across any repository via env vars.
+Why It Exists:
+    1. Isolates `GITHUB_PAT` and dispatch orchestration from serving pods (`testing`/`production`)
+       and from Grafana itself so dashboard restarts never wipe the single-flight cooldown lock.
+    2. Exports live `WF1 / WF2 / WF3` GitHub workflow status metrics for Grafana stat panels.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `POST /webhook` JSON alerts (`status`), `GITHUB_PAT`, `GITHUB_REPO`, `GIT_BRANCH`,
+      `RELAY_COOLDOWN_SECONDS`, `GITHUB_STATUS_CACHE_SECONDS`, `RELAY_DISPATCH_WORKFLOW`,
+      `RELAY_DISPATCH_INPUTS`, `RELAY_STATUS_WORKFLOWS`, `RELAY_METRICS_PREFIX`, `RELAY_PORT`,
+      `RELAY_VERSION`.
+    - Outputs: GitHub `workflow_dispatch` POSTs, `GET /health` JSON, and Prometheus `/metrics`.
+    - Dependencies: Python standard library ONLY (`http.server`, `json`, `threading`, `urllib.request`).
 """
 
 from __future__ import annotations
@@ -41,7 +47,11 @@ DEFAULT_DISPATCH_INPUTS: dict[str, Any] = {
 
 
 def _resolve_relay_version() -> str:
-    """Resolve component version from `RELAY_VERSION` env var or bundled `RELAY_VERSION` file."""
+    """Resolve component SemVer from `RELAY_VERSION` env var or bundled `RELAY_VERSION` file.
+
+    Returns:
+        Version string (e.g. `"1.0.0"`), falling back to `"dev"` if unconfigured.
+    """
     env_ver = os.environ.get("RELAY_VERSION", "").strip()
     if env_ver and env_ver != "dev":
         return env_ver
@@ -57,7 +67,14 @@ def _resolve_relay_version() -> str:
 
 
 def _load_status_workflows() -> tuple[tuple[str, str], ...]:
-    """Parse `RELAY_STATUS_WORKFLOWS` (JSON object or `k=v` CSV) or fall back to `WORKFLOW_MAP`."""
+    """Parse `RELAY_STATUS_WORKFLOWS` (JSON object or `k=v` CSV) or fall back to `WORKFLOW_MAP`.
+
+    Returns:
+        Immutable tuple of `(stage_label, workflow_filename_suffix)` pairs.
+
+    Raises:
+        ValueError: When `RELAY_STATUS_WORKFLOWS` is malformed or resolves to an empty mapping.
+    """
     raw = os.environ.get("RELAY_STATUS_WORKFLOWS", "").strip()
     if not raw:
         return WORKFLOW_MAP
@@ -76,7 +93,14 @@ def _load_status_workflows() -> tuple[tuple[str, str], ...]:
 
 
 def _load_dispatch_inputs() -> dict[str, Any]:
-    """Parse optional JSON `RELAY_DISPATCH_INPUTS` or return Donegal Mica defaults."""
+    """Parse JSON `RELAY_DISPATCH_INPUTS` or return Donegal Mica defaults.
+
+    Returns:
+        Dictionary passed as `"inputs"` in GitHub's `workflow_dispatch` JSON body.
+
+    Raises:
+        ValueError: When `RELAY_DISPATCH_INPUTS` parses to a non-dict JSON type.
+    """
     raw = os.environ.get("RELAY_DISPATCH_INPUTS", "").strip()
     if not raw:
         return dict(DEFAULT_DISPATCH_INPUTS)
@@ -87,7 +111,15 @@ def _load_dispatch_inputs() -> dict[str, Any]:
 
 
 def encode_run_state(run: dict[str, Any]) -> int:
-    """Map GitHub workflow run status/conclusion to Grafana Stat threshold codes (0..3)."""
+    """Map a GitHub Actions workflow run dictionary to Grafana numeric Stat codes (`0..3`).
+
+    Args:
+        run: Single element from GitHub REST `/actions/runs` (`workflow_runs` array).
+
+    Returns:
+        `3` for `in_progress` (RUNNING), `2` for queued/waiting states (QUEUED),
+        `1` for completed+success or unknown (SUCCESS), `0` for completed non-success (FAILED).
+    """
     st = str(run.get("status") or "")
     if st == "in_progress":
         return 3  # RUNNING (blue)
@@ -114,6 +146,20 @@ class RelayService:
         clock: Callable[[], float] = time.monotonic,
         urlopen: Callable[..., Any] = urllib.request.urlopen,
     ) -> None:
+        """Initialize relay configuration, cooldown state, and injectable clock/HTTP transport.
+
+        Args:
+            cooldown_s: Single-flight cooldown seconds between dispatches (`RELAY_COOLDOWN_SECONDS`).
+            gh_cache_ttl_s: GitHub `/actions/runs` poll cache TTL (`GITHUB_STATUS_CACHE_SECONDS`).
+            prod_env: Environment label exported on Prometheus gauges (`PRODUCTION_NAMESPACE`).
+            dispatch_workflow: Target workflow filename to dispatch (`RELAY_DISPATCH_WORKFLOW`).
+            dispatch_inputs: Payload inputs sent on dispatch (`RELAY_DISPATCH_INPUTS`).
+            status_workflows: Ordered `(stage, suffix)` pairs monitored for `/metrics`.
+            metrics_prefix: Prometheus metric name prefix (`RELAY_METRICS_PREFIX`).
+            version: Reported component version string (`RELAY_VERSION`).
+            clock: Monotonic time source (injectable for deterministic unit tests).
+            urlopen: HTTP opener callable (injectable for sandboxed/mocked unit tests).
+        """
         self.cooldown_s = (
             float(os.environ.get("RELAY_COOLDOWN_SECONDS", "300"))
             if cooldown_s is None
@@ -154,13 +200,24 @@ class RelayService:
         self._urlopen = urlopen
         self._lock = threading.Lock()
         self._dispatches = 0
+        # Initialize `_last_ts` / `_gh_cache_ts` in the past so the first webhook dispatch
+        # and first `/metrics` scrape are never suppressed immediately after startup.
         self._last_ts = -self.cooldown_s
         self._optimistic_until = 0.0
         self._gh_cache_ts = -self.gh_cache_ttl_s
         self._gh_states: dict[str, int] = {stage: 1 for stage, _ in self.status_workflows}
 
     def get_workflow_states(self) -> dict[str, int]:
-        """Return latest watched workflow state codes on `GIT_BRANCH` with TTL caching."""
+        """Fetch latest monitored workflow run states on `GIT_BRANCH` with TTL caching.
+
+        Degrades gracefully by advancing `_gh_cache_ts` on GitHub API failures (4s timeout)
+        so failing polls never flood GitHub every 2s. During the 10s optimistic window after
+        a successful dispatch, promotes the dispatched stage from `<= 1` to `2` (`QUEUED`)
+        so Grafana tiles reflect pending dispatches before GitHub registers the run.
+
+        Returns:
+            Mapping from stage label (e.g. `"wf1"`) to numeric status code (`0..3`).
+        """
         now = self._clock()
         with self._lock:
             cached_age = now - self._gh_cache_ts
@@ -207,7 +264,12 @@ class RelayService:
         return snapshot
 
     def render_metrics(self) -> str:
-        """Render Prometheus exposition text for `/metrics`."""
+        """Render Prometheus exposition text for `GET /metrics`.
+
+        Returns:
+            UTF-8 OpenMetrics text containing dispatch counter, active cooldown indicator,
+            and per-stage workflow status gauges.
+        """
         with self._lock:
             in_cd = 1 if (self._clock() - self._last_ts) < self.cooldown_s else 0
             dispatches = self._dispatches
@@ -225,7 +287,16 @@ class RelayService:
         return "\n".join(lines) + "\n"
 
     def handle_alert(self, payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
-        """Process a Grafana Unified Alerting webhook payload under single-flight cooldown."""
+        """Process a Grafana Unified Alerting webhook under the single-flight cooldown lock.
+
+        Args:
+            payload: Parsed JSON request body from Grafana (checks `payload["status"]`).
+
+        Returns:
+            Tuple `(http_status, result_dict)`:
+            - `200` with `ignored_non_firing`, `cooldown_skipped`, `missing_pat`, or `dispatched`.
+            - `502` with `dispatch_error` if GitHub rejects or times out (6s) the dispatch POST.
+        """
         if payload.get("status") != "firing":
             print(f"[relay] Alert state={payload.get('status')} (no dispatch needed)", flush=True)
             return 200, {"action": "ignored_non_firing"}
@@ -274,13 +345,22 @@ class RelayService:
 
 
 def make_handler(service: RelayService) -> type[BaseHTTPRequestHandler]:
-    """Bind a `BaseHTTPRequestHandler` subclass to a specific `RelayService` instance."""
+    """Bind a `BaseHTTPRequestHandler` subclass to a specific `RelayService` instance.
+
+    Args:
+        service: Shared thread-safe `RelayService` managing cooldown and GitHub polls.
+
+    Returns:
+        HTTP request handler class ready for `ThreadingHTTPServer`.
+    """
 
     class RelayHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
+            """Silence default BaseHTTPRequestHandler stderr logs (relay emits structured `[relay]` lines)."""
             pass
 
         def _reply(self, code: int, body: str, ctype: str = "application/json") -> None:
+            """Write HTTP status, headers, and UTF-8 payload."""
             data = body.encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -289,11 +369,13 @@ def make_handler(service: RelayService) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(data)
 
         def do_GET(self) -> None:
+            """Serve `/metrics` Prometheus exposition text or `/health` readiness JSON."""
             if self.path == "/metrics":
                 return self._reply(200, service.render_metrics(), "text/plain; version=0.0.4")
             self._reply(200, json.dumps({"status": "ok", "version": service.version}))
 
         def do_POST(self) -> None:
+            """Decode Grafana webhook JSON payload and delegate to `RelayService.handle_alert`."""
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length).decode("utf-8") if length > 0 else ""
             payload = json.loads(raw or "{}")
@@ -308,7 +390,16 @@ def run_server(
     port: int | None = None,
     service: RelayService | None = None,
 ) -> ThreadingHTTPServer:
-    """Create the `ThreadingHTTPServer` bound to `(host, port)`."""
+    """Create the multi-threaded HTTP server bound to `(host, port)`.
+
+    Args:
+        host: Bind address (`0.0.0.0` inside containers).
+        port: TCP port (defaults to `RELAY_PORT` env var or `9095`).
+        service: Optional pre-built `RelayService` instance.
+
+    Returns:
+        Configured `ThreadingHTTPServer` ready for `.serve_forever()`.
+    """
     listen_port = int(os.environ.get("RELAY_PORT", "9095")) if port is None else port
     return ThreadingHTTPServer((host, listen_port), make_handler(service or RelayService()))
 

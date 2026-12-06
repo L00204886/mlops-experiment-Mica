@@ -3,24 +3,24 @@
 # Author:      Eamon Foy (L00204886)
 """Stage 3C/3D: Pre-Production `testing` Gate & Rollout-Synced MLflow Promotion (`src/training/validate_gate.py`).
 
-Pipeline Role:
-- Stage 3C (`run_testing_validation`): Waits (0.5s poll) for ArgoCD to roll out the
-  candidate Model-Baked ONNX container in `testing` (`https://mica-test.localtest.me`),
-  atomically flips `@testing`, and runs 5 live contract/canary/provenance gates before
-  `production` (`https://mica-prod.localtest.me`) is ever modified.
-- Stage 3D (`--finalize-production` / `finalize_production_rollout`): Resolves every
-  replica IP via `donegal-mica-api-headless.production.svc.cluster.local`, waits until
-  all `production` pods serve the promoted tag, and atomically flips `@production`
-  (clearing `@candidate`).
-- Automatically falls back to an in-process Flask test client when executed on a
-  cloud GitHub Actions runner where no local KinD cluster is attached.
+Purpose & Context:
+    Executes the 5-check Stage 3C release gate against the live `testing` pod (with an
+    in-process Flask test client fallback for offline Cloud CI), promotes `@testing` ->
+    `@production` after all `production` replica IPs serve the promoted release tag (Stage 3D).
 
-Validation Gates Enforced (Stage 3C):
-1. Liveness & Canary Readiness (`GET /health` & `GET /health/deep` finite score in [0, 10])
-2. Golden Property Scenario Suite (4 Donegal archetypes + strict `High > Moderate > Low` ordering)
-3. Negative Input Contract Gate (`POST /predict` out-of-bounds payload rejected with HTTP `400`)
-4. Prometheus Telemetry Gate (`GET /metrics` exporting `mica_predictions_total`)
-5. Cryptographic Provenance Gate (ONNX SHA-256 alignment check)
+Why It Exists:
+    Prevents broken ONNX containers, latency regressions, boundary violations, or stale
+    weights from reaching `production` (`https://mica-prod.localtest.me`), and prevents
+    MLflow aliases from shifting ahead of ArgoCD Kubernetes pod rollouts (`VERSION_DRIFT` alerts).
+
+Inputs, Outputs & Dependencies:
+    - Inputs: CLI args (`--target-url`, `--host-header`, `--model-path`, `--metadata-path`,
+      `--report-out`, `--no-mlflow-promote`, `--finalize-production`) + env (`EXPLICIT_IMAGE_TAG`,
+      `DEFER_PRODUCTION_ALIAS`, `WAIT_FOR_TESTING_ROLLOUT`, `GITHUB_ACTIONS`, `TESTING_NAMESPACE`,
+      `PRODUCTION_NAMESPACE`, `APP_NAME`, `APP_HOST`, `APP_TEST_HOST`, `INGRESS_HTTPS_PORT`).
+    - Outputs: `artifacts/testing_validation_report.json` + MLflow metric/tags/aliases.
+    - Dependencies: `mlflow`, `urllib.request`, `src.common.domain`, `src.training.reporting`,
+      optional `src.inference.app` (Cloud CI fallback).
 """
 
 from __future__ import annotations
@@ -71,7 +71,18 @@ def _make_http_requester(
     base_url: str,
     host_header: str | None = None,
 ) -> Requester:
-    """Build an HTTP requester callable against a live Kubernetes service or Ingress URL."""
+    """Build an HTTP requester adapter against a live Kubernetes Service or Ingress endpoint.
+
+    Automatically sets `X-Validation-Gate: true` so validation probes never increment
+    organic counters or pollute `inference_logs.csv`.
+
+    Args:
+        base_url: Root Service or Ingress URL (`http://...` or `https://...`).
+        host_header: Optional explicit HTTP `Host` header (when probing `https://localhost`).
+
+    Returns:
+        Callable `(method, path, json_body) -> (status_code, json_or_text)`.
+    """
     base = base_url.rstrip("/")
 
     def _request(
@@ -114,7 +125,14 @@ def _make_http_requester(
 def _make_flask_client_requester(
     model_path: Path = DEFAULT_ONNX_PATH,
 ) -> Requester:
-    """Build an in-process Flask test client requester when no Kubernetes cluster is reachable."""
+    """Build an in-process Flask `test_client()` requester when no Kubernetes cluster is online.
+
+    Args:
+        model_path: Path to baked `model.onnx` used by `create_app()`.
+
+    Returns:
+        Callable `(method, path, json_body) -> (status_code, json_or_text)`.
+    """
     from src.inference.app import create_app
 
     app = create_app(
@@ -141,10 +159,15 @@ def _make_flask_client_requester(
 
 
 def _probe_namespace_endpoint(namespace: str, host: str) -> tuple[Requester, str] | None:
-    """Return the first live endpoint for `namespace` answering `GET /health` (`status=ok`) and its label.
+    """Probe cluster Service DNS, HTTPS Ingress, and localhost+Host to locate a live namespace endpoint.
 
-    Candidates (in order): in-cluster Service DNS -> HTTPS Ingress -> `localhost` with `Host` header.
-    Labels start with `k8s-` so callers can tell a real cluster endpoint from the in-process fallback.
+    Args:
+        namespace: Target Kubernetes namespace (`testing` or `production`).
+        host: Ingress TLS hostname (`mica-test.localtest.me` or `mica-prod.localtest.me`).
+
+    Returns:
+        `(requester, label)` for the first healthy `GET /health` responder (labels prefixed
+        `k8s-`), or `None` when no live cluster endpoint is reachable.
     """
     app_name = os.environ.get("APP_NAME", "donegal-mica-api")
     ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
@@ -182,7 +205,16 @@ def resolve_testing_requester(
     host_header: str | None = None,
     model_path: Path = DEFAULT_ONNX_PATH,
 ) -> tuple[Requester, str]:
-    """Auto-detect live Kubernetes testing namespace endpoint or fall back to local test client."""
+    """Select live `testing` Kubernetes requester or fall back to in-process Flask client.
+
+    Args:
+        target_url: Optional explicit URL override (`--target-url`).
+        host_header: Optional `Host` header override.
+        model_path: ONNX path passed to in-process fallback when cluster is offline.
+
+    Returns:
+        Tuple `(requester, target_label)`.
+    """
     if target_url:
         req_fn = _make_http_requester(target_url, host_header=host_header)
         try:
@@ -208,9 +240,16 @@ def _wait_for_release(
     wait_msg: Callable[[list[str]], str],
     timeout_s: float = 90.0,
 ) -> tuple[bool, list[str]]:
-    """Poll every 0.5s until every live version equals `expected_tag`; return `(matched, last_versions)`.
+    """Poll every 0.5s until every reported replica version matches `expected_tag`.
 
-    `fetch_versions()` returns `(versions, sync_msg)`; `sync_msg` is printed only if we had to wait.
+    Args:
+        fetch_versions: Zero-arg probe returning `(versions_list, sync_done_message)`.
+        expected_tag: Required `app_version` across every replica.
+        wait_msg: Formatter producing a single status message if waiting is required.
+        timeout_s: Maximum wait window in seconds (`90s` default absorbs ArgoCD `15s` poll).
+
+    Returns:
+        Tuple `(matched, last_seen_versions)`.
     """
     deadline = time.monotonic() + timeout_s
     logged_wait = False
@@ -236,7 +275,16 @@ def _resolve_target_model_version(
     model_name: str,
     metadata_path: Path = DEFAULT_METADATA_PATH,
 ) -> str | None:
-    """Resolve the MLflow Model Version matching `EXPLICIT_IMAGE_TAG`, `metadata_path`, or `@candidate`."""
+    """Resolve the MLflow Model Version matching `EXPLICIT_IMAGE_TAG`, `metadata_path`, or `@candidate`.
+
+    Args:
+        client: Active `MlflowClient`.
+        model_name: Registered MLflow Model name (`donegal-mica-api`).
+        metadata_path: Path to Stage 2 `model_metadata.json`.
+
+    Returns:
+        Matched numeric version string, or `None` if no versions exist in MLflow.
+    """
     explicit_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
     meta = load_metadata(metadata_path)
     meta_ver: str | None = str(meta["registered_model_version"]) if meta.get("registered_model_version") else None
@@ -274,7 +322,16 @@ def _set_registry_aliases(
     aliases: tuple[str, ...] = ("testing",),
     clear_aliases: tuple[str, ...] = (),
 ) -> str | None:
-    """Atomically align MLflow Model Registry aliases the instant a Kubernetes rollout completes."""
+    """Atomically update MLflow Model Registry aliases without failing offline CI if MLflow is unreachable.
+
+    Args:
+        metadata_path: Path to `model_metadata.json`.
+        aliases: Alias names to point at the resolved model version.
+        clear_aliases: Obsolete alias names (e.g. `("candidate",)`) to delete after promotion.
+
+    Returns:
+        Resolved model version string if set, or `None` if MLflow sync was skipped.
+    """
     _, client = mlflow_client()
     model_name = load_metadata(metadata_path).get("registered_model_name", REGISTERED_MODEL_NAME)
 
@@ -300,7 +357,18 @@ def promote_model_in_mlflow(
     report_path: Path = DEFAULT_REPORT_PATH,
     defer_production_alias: bool = False,
 ) -> dict[str, Any]:
-    """Log testing namespace validation metrics/report to MLflow and update registry aliases."""
+    """Log testing validation results to MLflow and update `@testing` / `@production` aliases.
+
+    Args:
+        validation_report: Completed 5-check report returned by `run_testing_validation`.
+        metadata_path: Path to Stage 2 `model_metadata.json`.
+        report_path: Path to written `testing_validation_report.json` artifact.
+        defer_production_alias: When `True` (Stage 3C), promotes only `@testing` so Stage 3D
+            can atomically flip `@production` after all production pods roll out.
+
+    Returns:
+        Dictionary recording `tracking_uri`, `run_id`, `promoted_model_version`, and `promoted_aliases`.
+    """
     tracking_uri, client = mlflow_client()
     meta = load_metadata(metadata_path)
     run_id: str | None = meta.get("run_id")
@@ -357,7 +425,17 @@ def promote_model_in_mlflow(
 def finalize_production_rollout(
     metadata_path: Path = DEFAULT_METADATA_PATH,
 ) -> dict[str, Any]:
-    """Wait for live `production` pods to serve `expected_release_tag`, then flip MLflow `@production`."""
+    """Wait until every `production` replica IP serves `expected_release_tag`, then flip `@production`.
+
+    Resolves pod A-records via headless DNS (`resolve_headless_pod_ips`) so multi-replica
+    deployments across `worker` and `worker2` are verified completely before alias flip.
+
+    Args:
+        metadata_path: Path to `model_metadata.json`.
+
+    Returns:
+        Dictionary containing `promoted_model_version` and `release_tag`.
+    """
     meta = load_metadata(metadata_path)
     expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip() or str(meta.get("release_tag") or "").strip()
     run_id: str | None = meta.get("run_id")
@@ -430,7 +508,23 @@ def run_testing_validation(
     report_path: Path = DEFAULT_REPORT_PATH,
     promote_mlflow: bool = True,
 ) -> dict[str, Any]:
-    """Execute all 5 testing environment validation checks and promote in MLflow on success."""
+    """Execute all 5 Stage 3C validation checks against `testing` and promote in MLflow on pass.
+
+    Args:
+        target_url: Optional explicit target base URL (`--target-url`).
+        host_header: Optional HTTP `Host` header override.
+        model_path: Baked ONNX path used if falling back to in-process Flask client.
+        metadata_path: Stage 2 `model_metadata.json` path.
+        report_path: Destination JSON report path.
+        promote_mlflow: When `True`, logs validation results and flips `@testing` (and `@production`
+            unless `DEFER_PRODUCTION_ALIAS=true`).
+
+    Returns:
+        Structured validation report dictionary written to `report_path`.
+
+    Raises:
+        RuntimeError: On rollout timeout or failure of any of the 5 verification gates (halts Stage 3D).
+    """
     start_time = time.perf_counter()
     req_fn, target_label = resolve_testing_requester(
         target_url=target_url,
@@ -651,6 +745,7 @@ def run_testing_validation(
 # 4. CLI Entrypoint
 # ==============================================================================
 def main() -> None:
+    """CLI entrypoint dispatching Stage 3C `testing` gate or Stage 3D `--finalize-production`."""
     parser = argparse.ArgumentParser(
         description="Validate Donegal Mica API in testing namespace and promote model in MLflow."
     )

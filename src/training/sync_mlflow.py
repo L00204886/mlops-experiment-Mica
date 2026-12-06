@@ -3,17 +3,23 @@
 # Author:      Eamon Foy (L00204886)
 """Single-Run MLflow Provenance Hydrator & Legacy Bootstrap Cleaner (`src/training/sync_mlflow.py`).
 
-Ensures KinD's MLflow Tracking & Model Registry accurately reflect the deployed
-Last Known Good Container (`origin/gitops` / Docker Hub) without ever generating
-hollow `bootstrap-sync-v*` dummy runs:
-1. Purges any legacy `bootstrap-sync-v*` runs and associated placeholder model versions.
-2. Checks if MLflow Model Registry already holds a real run for the deployed `v1.2.<N>`
-   model (e.g., persisted via `.mlflow-data/` across `make kind-recreate`).
-3. If `vN` was built in Cloud CI (`ubuntu-latest`) while KinD was offline (or after
-   `make mlflow-reset`), extracts `/app/artifacts/{model.onnx, reference_data.csv,
-   model_metadata.json}` from the container image, logs ONE complete run (`v1.2.N-gSHA`)
-   with dataset lineage, metrics, plots, and `mlflow.onnx` model flavor, advances
-   Registry to `Version N` (`@production`), and removes temporary stepping versions.
+Purpose & Context:
+    Reconciles KinD's in-cluster MLflow Registry (`make kind-up` / `make mlflow-reset`) with
+    the live production container deployed from `origin/gitops` without creating hollow
+    `bootstrap-sync-v*` dummy runs.
+
+Why It Exists:
+    When a model version `vN` is trained in Cloud CI (`ubuntu-latest`) while local KinD is
+    offline—or when `./.mlflow-data` is wiped—this tool extracts baked `/app/artifacts` from
+    the live container and hydrates a complete rich run aligned to `@production` and `@testing`.
+
+Inputs, Outputs & Dependencies:
+    - Inputs: `--tracking-uri`, `--app-host`, HTTPS `/health/deep`, local Docker image or
+      repo `./artifacts/{model.onnx,reference_data.csv,model_metadata.json}`.
+    - Outputs: Synchronized MLflow run + `@production`/`@testing` aliases (and deleted
+      legacy `bootstrap-sync-*` runs).
+    - Dependencies: `mlflow`, `onnx`, `onnxruntime`, `matplotlib`, `numpy`, `pandas`, Docker CLI,
+      `src.common.domain`, `src.training.reporting`.
 """
 
 from __future__ import annotations
@@ -75,7 +81,18 @@ import pandas as pd
 # 1. Live Container Provenance Probe & Baked Artifact Extraction
 # ==============================================================================
 def _fetch_deployed_provenance(app_host: str) -> dict[str, Any]:
-    """Query `https://<app_host>/health/deep` for the live production container's provenance."""
+    """Query `https://<app_host>/health/deep` for the live production container's provenance.
+
+    Args:
+        app_host: Production Ingress hostname (e.g. `mica-prod.localtest.me`).
+
+    Returns:
+        Dictionary containing `target_version`, `baked_semver`, `release_tag`,
+        `container_image`, and `onnx_sha256`.
+
+    Raises:
+        urllib.error.URLError: When production HTTPS `/health/deep` is unreachable.
+    """
     ctx = build_local_ssl_context()
     with urlrequest.urlopen(f"https://{app_host}/health/deep", timeout=5, context=ctx) as resp:
         deep = json.loads(resp.read().decode("utf-8"))
@@ -95,7 +112,18 @@ def _fetch_deployed_provenance(app_host: str) -> dict[str, Any]:
 
 
 def _extract_container_artifacts(container_image: str, dest_dir: Path) -> Path:
-    """Copy `/app/artifacts` from the local Docker image, falling back to repo `./artifacts`."""
+    """Copy `/app/artifacts` from `container_image`, falling back per-file to repo `./artifacts`.
+
+    Uses `docker create` + `docker cp` (always cleaning up the ephemeral container via
+    `finally: docker rm -f`) so hydration succeeds even without a running container mount.
+
+    Args:
+        container_image: Full Docker image ref (e.g. `l00204886/donegal-mica-api:v1.2.43-g...`).
+        dest_dir: Temporary workspace directory to populate `artifacts/` inside.
+
+    Returns:
+        Path to the extracted `artifacts` directory.
+    """
     extracted = dest_dir / "artifacts"
     extracted.mkdir(parents=True, exist_ok=True)
     cid = ""
@@ -134,7 +162,15 @@ def _extract_container_artifacts(container_image: str, dest_dir: Path) -> Path:
 # 2. Legacy Placeholder Cleanup & Single-Run MLflow Registry Hydration
 # ==============================================================================
 def _purge_bootstrap_runs(client: MlflowClient, experiment_id: str) -> int:
-    """Delete any legacy `bootstrap-sync-v*` runs and associated dummy model versions."""
+    """Delete legacy `bootstrap-sync-v*` runs and associated placeholder model versions.
+
+    Args:
+        client: Active `MlflowClient`.
+        experiment_id: MLflow Experiment ID holding Donegal Mica runs.
+
+    Returns:
+        Number of purged legacy bootstrap run IDs.
+    """
     runs = client.search_runs(
         experiment_ids=[experiment_id],
         run_view_type=ViewType.ACTIVE_ONLY,
@@ -175,7 +211,20 @@ def sync_deployed_model_to_mlflow(
     container_image: str,
     artifacts_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Ensure `target_version` (`@production`) exists in MLflow backed by a single rich run."""
+    """Ensure `target_version` (`@production`) exists in MLflow backed by a single rich run.
+
+    Args:
+        tracking_uri: Target MLflow Tracking URI (`https://mlflow.localtest.me`).
+        target_version: Desired numeric Registry version aligned to live pods.
+        baked_semver: Display SemVer (`vX.Y.Z`).
+        release_tag: Full release tag (`vX.Y.Z-g<sha7>`).
+        container_image: Full Docker image reference.
+        artifacts_dir: Optional directory containing baked artifacts (skips `docker cp` when set).
+
+    Returns:
+        Summary dict describing `action` (`reused_existing_version` or `hydrated_single_rich_run`),
+        `purged_bootstrap_runs`, resolved `version`, `run_id`, and `release_tag`.
+    """
     configure_mlflow_tls(tracking_uri)
     mlflow.set_tracking_uri(tracking_uri)
     client = MlflowClient(tracking_uri=tracking_uri)
@@ -449,6 +498,7 @@ def sync_deployed_model_to_mlflow(
 
 
 def main() -> None:
+    """CLI entrypoint fetching live production provenance and hydrating KinD MLflow."""
     parser = argparse.ArgumentParser(description="Hydrate deployed container provenance cleanly into MLflow.")
     parser.add_argument(
         "--tracking-uri",
