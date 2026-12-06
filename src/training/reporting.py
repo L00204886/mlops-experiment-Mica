@@ -46,6 +46,17 @@ def configure_mlflow_tls(tracking_uri: str) -> None:
         os.environ.setdefault("MLFLOW_TRACKING_SERVER_CERT_PATH", str(ca_bundle.resolve()))
 
 
+def mlflow_client(default_uri: str = "./mlruns") -> tuple[str, Any]:
+    """Resolve `MLFLOW_TRACKING_URI`, configure TLS + tracking URI once, and return `(uri, MlflowClient)`."""
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
+    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", default_uri)
+    configure_mlflow_tls(tracking_uri)
+    mlflow.set_tracking_uri(tracking_uri)
+    return tracking_uri, MlflowClient(tracking_uri=tracking_uri)
+
+
 PANDERA_CONTRACT_SUMMARY: dict[str, Any] = {
     "contract_engine": "pandera.pandas.DataFrameSchema",
     "strict": True,

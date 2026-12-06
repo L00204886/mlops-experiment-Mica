@@ -50,14 +50,18 @@ from src.common.domain import (
     REGISTERED_MODEL_NAME,
     VALIDATION_SCENARIOS as GOLDEN_SCENARIOS,
     build_local_ssl_context,
+    load_metadata,
     resolve_headless_pod_ips,
 )
-from src.training.reporting import configure_mlflow_tls
+from src.training.reporting import mlflow_client
 
 
 DEFAULT_METADATA_PATH = Path("artifacts/model_metadata.json")
 DEFAULT_REPORT_PATH = Path("artifacts/testing_validation_report.json")
 DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
+
+# `(method, path, json_body) -> (status_code, parsed_json_or_text)` for live HTTP or in-process Flask
+Requester = Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]]
 
 
 # ==============================================================================
@@ -66,7 +70,7 @@ DEFAULT_ONNX_PATH = Path("artifacts/model.onnx")
 def _make_http_requester(
     base_url: str,
     host_header: str | None = None,
-) -> Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]]:
+) -> Requester:
     """Build an HTTP requester callable against a live Kubernetes service or Ingress URL."""
     base = base_url.rstrip("/")
 
@@ -109,7 +113,7 @@ def _make_http_requester(
 
 def _make_flask_client_requester(
     model_path: Path = DEFAULT_ONNX_PATH,
-) -> Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]]:
+) -> Requester:
     """Build an in-process Flask test client requester when no Kubernetes cluster is reachable."""
     from src.inference.app import create_app
 
@@ -136,42 +140,32 @@ def _make_flask_client_requester(
     return _request
 
 
-def resolve_testing_requester(
-    target_url: str | None = None,
-    host_header: str | None = None,
-    model_path: Path = DEFAULT_ONNX_PATH,
-) -> tuple[Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]], str]:
-    """Auto-detect live Kubernetes testing namespace endpoint or fall back to local test client."""
-    testing_ns = os.environ.get("TESTING_NAMESPACE", "testing")
+def _probe_namespace_endpoint(namespace: str, host: str) -> tuple[Requester, str] | None:
+    """Return the first live endpoint for `namespace` answering `GET /health` (`status=ok`) and its label.
+
+    Candidates (in order): in-cluster Service DNS -> HTTPS Ingress -> `localhost` with `Host` header.
+    Labels start with `k8s-` so callers can tell a real cluster endpoint from the in-process fallback.
+    """
     app_name = os.environ.get("APP_NAME", "donegal-mica-api")
-    app_test_host = host_header or os.environ.get("APP_TEST_HOST", "mica-test.localtest.me")
     ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
     https_suffix = "" if ingress_https_port == "443" else f":{ingress_https_port}"
-
-    candidates: list[tuple[str, str | None, str]] = []
-    if target_url:
-        candidates.append((target_url, host_header, f"explicit:{target_url}"))
-    else:
-        candidates.extend(
-            [
-                (
-                    f"http://{app_name}.{testing_ns}.svc.cluster.local:5000",
-                    None,
-                    f"k8s-in-cluster:{app_name}.{testing_ns}.svc.cluster.local:5000",
-                ),
-                (
-                    f"https://{app_test_host}{https_suffix}",
-                    None,
-                    f"k8s-https-ingress:https://{app_test_host}{https_suffix}",
-                ),
-                (
-                    f"https://localhost{https_suffix}",
-                    app_test_host,
-                    f"k8s-https-host-header:https://localhost{https_suffix} (Host: {app_test_host})",
-                ),
-            ]
-        )
-
+    candidates: list[tuple[str, str | None, str]] = [
+        (
+            f"http://{app_name}.{namespace}.svc.cluster.local:5000",
+            None,
+            f"k8s-in-cluster:{app_name}.{namespace}.svc.cluster.local:5000",
+        ),
+        (
+            f"https://{host}{https_suffix}",
+            None,
+            f"k8s-https-ingress:https://{host}{https_suffix}",
+        ),
+        (
+            f"https://localhost{https_suffix}",
+            host,
+            f"k8s-https-host-header:https://localhost{https_suffix} (Host: {host})",
+        ),
+    ]
     for base_url, hdr, label in candidates:
         req_fn = _make_http_requester(base_url, host_header=hdr)
         try:
@@ -180,8 +174,58 @@ def resolve_testing_requester(
                 return req_fn, label
         except Exception:
             continue
+    return None
+
+
+def resolve_testing_requester(
+    target_url: str | None = None,
+    host_header: str | None = None,
+    model_path: Path = DEFAULT_ONNX_PATH,
+) -> tuple[Requester, str]:
+    """Auto-detect live Kubernetes testing namespace endpoint or fall back to local test client."""
+    if target_url:
+        req_fn = _make_http_requester(target_url, host_header=host_header)
+        try:
+            code, body = req_fn("GET", "/health", None)
+            if code == 200 and isinstance(body, dict) and body.get("status") == "ok":
+                return req_fn, f"explicit:{target_url}"
+        except Exception:
+            pass
+    else:
+        found = _probe_namespace_endpoint(
+            os.environ.get("TESTING_NAMESPACE", "testing"),
+            host_header or os.environ.get("APP_TEST_HOST", "mica-test.localtest.me"),
+        )
+        if found is not None:
+            return found
 
     return _make_flask_client_requester(model_path=model_path), "in-process-flask-testing-gate"
+
+
+def _wait_for_release(
+    fetch_versions: Callable[[], tuple[list[str], str]],
+    expected_tag: str,
+    wait_msg: Callable[[list[str]], str],
+    timeout_s: float = 90.0,
+) -> tuple[bool, list[str]]:
+    """Poll every 0.5s until every live version equals `expected_tag`; return `(matched, last_versions)`.
+
+    `fetch_versions()` returns `(versions, sync_msg)`; `sync_msg` is printed only if we had to wait.
+    """
+    deadline = time.monotonic() + timeout_s
+    logged_wait = False
+    while True:
+        versions, sync_msg = fetch_versions()
+        if versions and all(v == expected_tag for v in versions):
+            if logged_wait:
+                print(sync_msg)
+            return True, versions
+        if time.monotonic() >= deadline:
+            return False, versions
+        if not logged_wait:
+            print(wait_msg(versions))
+            logged_wait = True
+        time.sleep(0.5)
 
 
 # ==============================================================================
@@ -194,17 +238,9 @@ def _resolve_target_model_version(
 ) -> str | None:
     """Resolve the MLflow Model Version matching `EXPLICIT_IMAGE_TAG`, `metadata_path`, or `@candidate`."""
     explicit_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
-    meta_ver: str | None = None
-    meta_release = explicit_tag
-    if metadata_path.exists():
-        try:
-            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
-            if meta.get("registered_model_version"):
-                meta_ver = str(meta["registered_model_version"])
-            if not meta_release and meta.get("release_tag"):
-                meta_release = str(meta["release_tag"]).strip()
-        except Exception:
-            pass
+    meta = load_metadata(metadata_path)
+    meta_ver: str | None = str(meta["registered_model_version"]) if meta.get("registered_model_version") else None
+    meta_release = explicit_tag or str(meta.get("release_tag") or "").strip()
 
     versions = list(client.search_model_versions(f"name='{model_name}'"))
     if not versions:
@@ -239,18 +275,8 @@ def _set_registry_aliases(
     clear_aliases: tuple[str, ...] = (),
 ) -> str | None:
     """Atomically align MLflow Model Registry aliases the instant a Kubernetes rollout completes."""
-    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
-    configure_mlflow_tls(tracking_uri)
-    mlflow.set_tracking_uri(tracking_uri)
-    client = MlflowClient(tracking_uri=tracking_uri)
-
-    model_name = REGISTERED_MODEL_NAME
-    if metadata_path.exists():
-        try:
-            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
-            model_name = meta.get("registered_model_name", model_name)
-        except Exception:
-            pass
+    _, client = mlflow_client()
+    model_name = load_metadata(metadata_path).get("registered_model_name", REGISTERED_MODEL_NAME)
 
     try:
         model_version = _resolve_target_model_version(client, model_name, metadata_path)
@@ -275,21 +301,10 @@ def promote_model_in_mlflow(
     defer_production_alias: bool = False,
 ) -> dict[str, Any]:
     """Log testing namespace validation metrics/report to MLflow and update registry aliases."""
-    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
-    configure_mlflow_tls(tracking_uri)
-    mlflow.set_tracking_uri(tracking_uri)
-    client = MlflowClient(tracking_uri=tracking_uri)
-
-    run_id: str | None = None
-    model_name = REGISTERED_MODEL_NAME
-
-    if metadata_path.exists():
-        try:
-            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
-            run_id = meta.get("run_id")
-            model_name = meta.get("registered_model_name", model_name)
-        except Exception:
-            pass
+    tracking_uri, client = mlflow_client()
+    meta = load_metadata(metadata_path)
+    run_id: str | None = meta.get("run_id")
+    model_name = meta.get("registered_model_name", REGISTERED_MODEL_NAME)
 
     # Verify run_id exists on the active tracking server; otherwise locate latest run
     if run_id:
@@ -343,91 +358,52 @@ def finalize_production_rollout(
     metadata_path: Path = DEFAULT_METADATA_PATH,
 ) -> dict[str, Any]:
     """Wait for live `production` pods to serve `expected_release_tag`, then flip MLflow `@production`."""
-    expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
-    run_id: str | None = None
-    if metadata_path.exists():
-        try:
-            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
-            run_id = meta.get("run_id")
-            if not expected_release_tag and meta.get("release_tag"):
-                expected_release_tag = str(meta["release_tag"]).strip()
-        except Exception:
-            pass
+    meta = load_metadata(metadata_path)
+    expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip() or str(meta.get("release_tag") or "").strip()
+    run_id: str | None = meta.get("run_id")
 
     prod_ns = os.environ.get("PRODUCTION_NAMESPACE", "production")
     app_name = os.environ.get("APP_NAME", "donegal-mica-api")
-    app_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
-    ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
-    https_suffix = "" if ingress_https_port == "443" else f":{ingress_https_port}"
+    found = _probe_namespace_endpoint(prod_ns, os.environ.get("APP_HOST", "mica-prod.localtest.me"))
 
-    req_fn: Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]] | None = None
-    for base_url, hdr in (
-        (f"http://{app_name}.{prod_ns}.svc.cluster.local:5000", None),
-        (f"https://{app_host}{https_suffix}", None),
-        (f"https://localhost{https_suffix}", app_host),
-    ):
-        cand_fn = _make_http_requester(base_url, host_header=hdr)
-        try:
-            c, b = cand_fn("GET", "/health", None)
-            if c == 200 and isinstance(b, dict) and b.get("status") == "ok":
-                req_fn = cand_fn
-                break
-        except Exception:
-            continue
+    if found is not None and expected_release_tag:
+        req_fn = found[0]
 
-    if req_fn is not None and expected_release_tag:
-        deadline = time.monotonic() + 90.0
-        logged_wait = False
-        live_versions: list[str] = []
-        while True:
-            live_versions = []
+        def _fetch_prod_versions() -> tuple[list[str], str]:
             # Query the headless service A-records so we verify EVERY anti-affinity replica IP
             # in `production` (not just whichever single pod ClusterIP round-robin hits first).
             pod_ips = resolve_headless_pod_ips(app_name, prod_ns)
-
             if pod_ips:
-                all_matched = True
+                versions: list[str] = []
                 for ip in pod_ips:
                     try:
-                        p_fn = _make_http_requester(f"http://{ip}:5000")
-                        d_code, d_body = p_fn("GET", "/health/deep", None)
-                        v_str = str(d_body.get("app_version") or "") if (d_code == 200 and isinstance(d_body, dict)) else ""
-                        live_versions.append(v_str or "starting")
-                        if v_str != expected_release_tag:
-                            all_matched = False
+                        d_code, d_body = _make_http_requester(f"http://{ip}:5000")("GET", "/health/deep", None)
+                        ok = d_code == 200 and isinstance(d_body, dict)
+                        versions.append((str(d_body.get("app_version") or "") if ok else "") or "starting")
                     except Exception:
-                        live_versions.append("starting")
-                        all_matched = False
-                if all_matched and len(pod_ips) >= 1:
-                    if logged_wait:
-                        print(f"  [SYNC] All {len(pod_ips)} production pod(s) serving '{expected_release_tag}'.")
-                    break
-            else:
-                try:
-                    d_code, d_body = req_fn("GET", "/health/deep", None)
-                    if d_code == 200 and isinstance(d_body, dict):
-                        v_str = str(d_body.get("app_version") or "")
-                        live_versions = [v_str]
-                        if v_str == expected_release_tag:
-                            if logged_wait:
-                                print(f"  [SYNC] Production endpoint serving '{expected_release_tag}'.")
-                            break
-                except Exception:
-                    pass
+                        versions.append("starting")
+                return versions, f"  [SYNC] All {len(pod_ips)} production pod(s) serving '{expected_release_tag}'."
+            try:
+                d_code, d_body = req_fn("GET", "/health/deep", None)
+                if d_code == 200 and isinstance(d_body, dict):
+                    return [str(d_body.get("app_version") or "")], f"  [SYNC] Production endpoint serving '{expected_release_tag}'."
+            except Exception:
+                pass
+            return [], ""
 
-            if time.monotonic() >= deadline:
-                print(
-                    f"[validate_gate] Note: Production rollout wait reached 90s "
-                    f"(expected '{expected_release_tag}', saw {live_versions}); finalizing alias."
-                )
-                break
-            if not logged_wait:
-                print(
-                    f"  [WAIT] Holding MLflow @production until production pods roll out "
-                    f"'{expected_release_tag}' (currently {live_versions})..."
-                )
-                logged_wait = True
-            time.sleep(0.5)
+        matched, live_versions = _wait_for_release(
+            _fetch_prod_versions,
+            expected_release_tag,
+            lambda vs: (
+                f"  [WAIT] Holding MLflow @production until production pods roll out "
+                f"'{expected_release_tag}' (currently {vs})..."
+            ),
+        )
+        if not matched:
+            print(
+                f"[validate_gate] Note: Production rollout wait reached 90s "
+                f"(expected '{expected_release_tag}', saw {live_versions}); finalizing alias."
+            )
 
     promoted_ver = _set_registry_aliases(
         metadata_path=metadata_path,
@@ -436,11 +412,7 @@ def finalize_production_rollout(
     )
     if run_id:
         try:
-            tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
-            configure_mlflow_tls(tracking_uri)
-            MlflowClient(tracking_uri=tracking_uri).set_tag(
-                run_id, "promotion_status", "PROMOTED_TO_PRODUCTION"
-            )
+            mlflow_client()[1].set_tag(run_id, "promotion_status", "PROMOTED_TO_PRODUCTION")
         except Exception:
             pass
     print(f"  [PASS] MLflow @production synchronized to v{promoted_ver} ({expected_release_tag}).")
@@ -473,43 +445,35 @@ def run_testing_validation(
         os.environ.get("GITHUB_ACTIONS") == "true"
         or os.environ.get("WAIT_FOR_TESTING_ROLLOUT", "").lower() == "true"
     )
-    expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip()
-    if not expected_release_tag and metadata_path.exists():
-        try:
-            meta = json.loads(metadata_path.read_text(encoding="utf-8"))
-            expected_release_tag = str(meta.get("release_tag") or "").strip()
-        except Exception:
-            expected_release_tag = ""
+    expected_release_tag = os.environ.get("EXPLICIT_IMAGE_TAG", "").strip() or str(
+        load_metadata(metadata_path).get("release_tag") or ""
+    ).strip()
 
     if wait_for_rollout and target_label.startswith("k8s-") and expected_release_tag:
-        deadline = time.monotonic() + 90.0
-        logged_wait = False
-        live_ver = "unknown"
-        while True:
+        last_seen = ["unknown"]
+
+        def _fetch_testing_version() -> tuple[list[str], str]:
             try:
                 d_code, d_body = req_fn("GET", "/health/deep", None)
                 if d_code == 200 and isinstance(d_body, dict):
-                    live_ver = str(d_body.get("app_version") or "")
-                    if live_ver == expected_release_tag:
-                        if logged_wait:
-                            print(
-                                f"  [SYNC] ArgoCD rolled out candidate '{expected_release_tag}' in testing."
-                            )
-                        break
+                    last_seen[0] = str(d_body.get("app_version") or "")
             except Exception:
                 pass
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"Testing rollout timeout: expected app_version='{expected_release_tag}', "
-                    f"still serving '{live_ver}' after 90s"
-                )
-            if not logged_wait:
-                print(
-                    f"  [WAIT] Holding MLflow @testing until ArgoCD rolls out '{expected_release_tag}' "
-                    f"(currently '{live_ver}')..."
-                )
-                logged_wait = True
-            time.sleep(0.5)
+            return [last_seen[0]], f"  [SYNC] ArgoCD rolled out candidate '{expected_release_tag}' in testing."
+
+        matched, _ = _wait_for_release(
+            _fetch_testing_version,
+            expected_release_tag,
+            lambda vs: (
+                f"  [WAIT] Holding MLflow @testing until ArgoCD rolls out '{expected_release_tag}' "
+                f"(currently '{vs[0]}')..."
+            ),
+        )
+        if not matched:
+            raise RuntimeError(
+                f"Testing rollout timeout: expected app_version='{expected_release_tag}', "
+                f"still serving '{last_seen[0]}' after 90s"
+            )
 
     # Atomically flip `@testing` the instant the `testing` pod is serving the candidate container
     if promote_mlflow and target_label.startswith("k8s-") and expected_release_tag:

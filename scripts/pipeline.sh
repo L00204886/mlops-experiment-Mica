@@ -262,7 +262,7 @@ run_select_runner() {
 # Stage 2: Trains RandomForest, enforces Gate 1 (`R2 >= MIN_R2`), stages `@candidate` in MLflow, and exports `model.onnx` + `reference_data.csv`.
 run_train() {
   ensure_venv_if_needed
-  local py tracking_uri ca_env="" floor="0"
+  local py floor="0"
   py=$(resolve_python)
 
   if [[ ! -f "${CLEAN_CSV}" ]] || [[ "${TRIGGER_REASON:-}" == *drift* ]]; then
@@ -271,13 +271,10 @@ run_train() {
   fi
 
   # Pass `certs/rootCA.pem` via MLflow's native `MLFLOW_TRACKING_SERVER_CERT_PATH` so HTTPS is verified without touching public SSL CAs.
-  tracking_uri=$(resolve_mlflow_uri)
-  if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
-    ca_env="${PWD}/certs/rootCA.pem"
-  fi
+  resolve_mlflow_tls_env
   floor=$(resolve_published_version_floor)
-  echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${tracking_uri}, R2 gate >= ${MIN_R2}, published floor=${floor})..."
-  MIN_MODEL_VER="${MIN_MODEL_VER:-${floor}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/train.py \
+  echo "[pipeline:train] Running Stage 2 training (MLFLOW_TRACKING_URI=${MLFLOW_URI}, R2 gate >= ${MIN_R2}, published floor=${floor})..."
+  MIN_MODEL_VER="${MIN_MODEL_VER:-${floor}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${MLFLOW_CA:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${MLFLOW_URI}" "${py}" src/training/train.py \
     --input "${CLEAN_CSV}" \
     --onnx-out "${ONNX_OUT}" \
     --reference-out "${REFERENCE_OUT}" \
@@ -378,15 +375,12 @@ run_deploy_testing() {
 # Stage 3C: Executes 5-check validation gate against `testing` (`validate_gate.py`) and promotes `@testing` -> `@production` in MLflow.
 run_validate_testing() {
   ensure_venv_if_needed
-  local py tracking_uri ca_env=""
+  local py
   py=$(resolve_python)
-  tracking_uri=$(resolve_mlflow_uri)
-  if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
-    ca_env="${PWD}/certs/rootCA.pem"
-  fi
-  echo "[pipeline:validate-testing] Running 5-Check Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${tracking_uri})..."
+  resolve_mlflow_tls_env
+  echo "[pipeline:validate-testing] Running 5-Check Testing Validation & MLflow @production Promotion (MLFLOW_TRACKING_URI=${MLFLOW_URI})..."
   # Pass local CA to both Python `urllib` (`SSL_CERT_FILE`) and MLflow (`MLFLOW_TRACKING_SERVER_CERT_PATH`).
-  SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
+  SSL_CERT_FILE="${MLFLOW_CA:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${MLFLOW_CA:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${MLFLOW_URI}" "${py}" src/training/validate_gate.py \
     --model-path "${ONNX_OUT}" \
     --metadata-path "${METADATA_OUT}" \
     --report-out "${VALIDATION_REPORT_OUT}"
@@ -398,13 +392,10 @@ run_promote_production() {
   sync_gitops_overlay "production"
 
   ensure_venv_if_needed
-  local py tracking_uri ca_env=""
+  local py
   py=$(resolve_python)
-  tracking_uri=$(resolve_mlflow_uri)
-  if [[ "${tracking_uri}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
-    ca_env="${PWD}/certs/rootCA.pem"
-  fi
-  EXPLICIT_IMAGE_TAG="${IMAGE_TAG}" SSL_CERT_FILE="${ca_env:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${ca_env:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${tracking_uri}" "${py}" src/training/validate_gate.py \
+  resolve_mlflow_tls_env
+  EXPLICIT_IMAGE_TAG="${IMAGE_TAG}" SSL_CERT_FILE="${MLFLOW_CA:-${SSL_CERT_FILE:-}}" MLFLOW_TRACKING_SERVER_CERT_PATH="${MLFLOW_CA:-${MLFLOW_TRACKING_SERVER_CERT_PATH:-}}" MLFLOW_TRACKING_URI="${MLFLOW_URI}" "${py}" src/training/validate_gate.py \
     --finalize-production \
     --metadata-path "${METADATA_OUT}"
 

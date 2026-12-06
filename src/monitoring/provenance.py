@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import re
 import time
 from typing import Any
 import urllib.parse as urlparse
@@ -26,6 +25,7 @@ from src.common.domain import (
     build_local_ssl_context,
     compute_file_sha256,
     detect_major_minor,
+    load_metadata,
 )
 from src.monitoring.metrics import (
     MODEL_ALIGNMENT_GAUGE,
@@ -57,10 +57,20 @@ def _http_get_json(url: str, timeout: float = 1.5) -> tuple[int, dict[str, Any]]
 class MLflowProvenanceTracker:
     """Resolves baked ONNX SHA-256 and SemVer alignment against MLflow Model Registry."""
 
-    def __init__(self, app: Flask) -> None:
+    def __init__(
+        self,
+        app: Flask,
+        baked_meta: dict[str, Any] | None = None,
+        onnx_sha256: str | None = None,
+    ) -> None:
         self.app = app
         self._cache_ts = 0.0
         self._cache_val: dict[str, Any] | None = None
+        # The image is immutable, so baked metadata and the ONNX hash are read once (normally passed in
+        # from `InferenceEngine`) instead of on every 2s scrape and 5s readiness probe.
+        onnx_file: Path = app.config["MODEL_ONNX_PATH"]
+        self._baked_meta = baked_meta if baked_meta is not None else load_metadata(onnx_file.parent / "model_metadata.json")
+        self._live_sha = onnx_sha256 if onnx_sha256 is not None else compute_file_sha256(onnx_file)
         default_mm = detect_major_minor()
         app.config.setdefault("APP_ENVIRONMENT", os.environ.get("APP_ENVIRONMENT", "production"))
         app.config.setdefault("APP_VERSION", os.environ.get("APP_VERSION", f"v{default_mm}.1-local"))
@@ -140,17 +150,9 @@ class MLflowProvenanceTracker:
         return state
 
     def get_model_provenance(self) -> dict[str, Any]:
-        """Compute live ONNX SHA-256 and update Prometheus alignment + build_info gauges."""
-        onnx_file: Path = self.app.config["MODEL_ONNX_PATH"]
-        meta_file: Path = onnx_file.parent / "model_metadata.json"
-        live_sha = compute_file_sha256(onnx_file)
-
-        baked_meta: dict[str, Any] = {}
-        if meta_file.exists():
-            try:
-                baked_meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            except Exception:
-                baked_meta = {}
+        """Compare the cached ONNX SHA-256 + baked SemVer to MLflow and update alignment + build_info gauges."""
+        live_sha = self._live_sha
+        baked_meta = self._baked_meta
 
         mf = self.fetch_mlflow_registry_state()
         env_name = str(self.app.config.get("APP_ENVIRONMENT", "production"))

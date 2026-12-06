@@ -51,7 +51,7 @@ def create_app(
         model_path=app.config["MODEL_ONNX_PATH"],
         inference_log_path=app.config["INFERENCE_LOG_PATH"],
     )
-    provenance = MLflowProvenanceTracker(app)
+    provenance = MLflowProvenanceTracker(app, baked_meta=engine.baked_meta, onnx_sha256=engine.onnx_sha256)
 
     def refresh_drift() -> dict:
         return evaluate_live_drift_gauges(
