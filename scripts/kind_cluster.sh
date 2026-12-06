@@ -261,9 +261,26 @@ align_mlflow_to_deployed_version() {
     "${py}" src/training/sync_mlflow.py || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
 }
 
+# Builds `docker/Dockerfile.relay` (`donegal-mica-relay:local`) and loads it into KinD nodes.
+build_and_load_relay_image() {
+  echo "[kind_cluster:relay] Building and loading donegal-mica-relay:local..."
+  docker build -f docker/Dockerfile.relay -t donegal-mica-relay:local . >/dev/null
+  kind load docker-image donegal-mica-relay:local --name "${CLUSTER_NAME}" >/dev/null
+}
+
+# Rebuilds the relay container image, applies `k8s/infra`, cleans up any legacy ConfigMap, and restarts the relay.
+deploy_relay() {
+  build_and_load_relay_image
+  kubectl delete configmap github-dispatch-relay-script -n "${INFRA_NAMESPACE}" --ignore-not-found >/dev/null 2>&1 || true
+  kubectl apply -k k8s/infra
+  kubectl rollout restart deployment/github-dispatch-relay -n "${INFRA_NAMESPACE}" >/dev/null
+  wait_rollout "${INFRA_NAMESPACE}" "github-dispatch-relay" "120s"
+}
+
 # Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or builds monotonic `v1.2.<floor+1>` if missing/regressed).
 bootstrap_and_promote() {
   echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana, Auto-Heal Relay)..."
+  build_and_load_relay_image
   kubectl apply -k k8s/infra
   [[ "${INSTALL_RUNNER}" == "true" ]] && register_in_cluster_runner
 
@@ -412,8 +429,9 @@ case "${ACTION}" in
   delete|clean)        delete_cluster ;;
   tls|certs)           setup_tls_certificates ;;
   register-runner)     register_in_cluster_runner ;;
+  relay-deploy)        deploy_relay ;;
   *)
-    echo "Usage: bash scripts/kind_cluster.sh {up|recreate|mlflow-reset|start|stop|delete|tls|register-runner}"
+    echo "Usage: bash scripts/kind_cluster.sh {up|recreate|mlflow-reset|start|stop|delete|tls|register-runner|relay-deploy}"
     exit 1
     ;;
 esac

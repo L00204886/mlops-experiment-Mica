@@ -1,7 +1,7 @@
 # Module:      DATA_IT901 - Big Data Architecture (2026/27)
 # Assessment:  Final MLOps Pipeline
 # Author:      Eamon Foy (L00204886)
-"""Unit and Sync Verification Tests for Standalone `github-dispatch-relay` (`tests/test_relay.py`)."""
+"""Unit and Packaging Verification Tests for Standalone `github-dispatch-relay` (`tests/test_relay.py`)."""
 
 from __future__ import annotations
 
@@ -74,8 +74,8 @@ def _dispatch_http(handler_cls: type, method: str, path: str, body: dict | None 
     return status, resp_body
 
 
-def test_relay_is_stdlib_only_and_synced_to_k8s_yaml() -> None:
-    """Ensure `relay.py` uses Python stdlib only and matches `k8s/infra/relay.yaml` verbatim."""
+def test_relay_is_stdlib_only_and_uses_dedicated_image() -> None:
+    """Ensure `relay.py` uses Python stdlib only and `relay.yaml` embeds no duplicate ConfigMap code."""
     relay_src = (REPO_ROOT / "src" / "monitoring" / "relay.py").read_text(encoding="utf-8")
     tree = ast.parse(relay_src)
     mods = {
@@ -87,8 +87,9 @@ def test_relay_is_stdlib_only_and_synced_to_k8s_yaml() -> None:
     assert non_stdlib == [], f"Unexpected non-stdlib imports in relay.py: {non_stdlib}"
 
     docs = list(yaml.safe_load_all((REPO_ROOT / "k8s" / "infra" / "relay.yaml").read_text(encoding="utf-8")))
-    cm = next(d for d in docs if d.get("kind") == "ConfigMap")
-    assert cm["data"]["relay.py"].rstrip("\n") == relay_src.rstrip("\n")
+    assert [d.get("kind") for d in docs] == ["Deployment", "Service"]
+    container = docs[0]["spec"]["template"]["spec"]["containers"][0]
+    assert container["image"] == "donegal-mica-relay:local"
 
 
 def test_encode_run_state_codes() -> None:

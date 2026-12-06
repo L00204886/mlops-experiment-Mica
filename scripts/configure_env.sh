@@ -259,9 +259,8 @@ for key_name, content_str in (
 
 path.write_text(text, encoding="utf-8")
 
-# 3. Sync `src/monitoring/relay.py` and `.env` relay settings into standalone `k8s/infra/relay.yaml`
+# 3. Sync `.env` namespace and relay settings into standalone `k8s/infra/relay.yaml`
 relay_yaml_path = Path("k8s/infra/relay.yaml")
-relay_src_path = Path("src/monitoring/relay.py")
 relay_text = relay_yaml_path.read_text(encoding="utf-8")
 relay_text = re.sub(r"(^\s*namespace:\s*)[a-z0-9-]+", rf"\g<1>{infra_ns}", relay_text, flags=re.MULTILINE)
 for env_key, env_val in (
@@ -276,13 +275,6 @@ for env_key, env_val in (
         lambda m, v=env_val: f'{m.group(1)}"{v}"',
         relay_text,
     )
-relay_pat = re.compile(r"(  relay\.py: \|\n)(?:    .*\n|\n)+?(?=---)", re.MULTILINE)
-relay_text, rn = relay_pat.subn(
-    lambda m, c=_indent_block(relay_src_path.read_text(encoding="utf-8")): m.group(1) + c,
-    relay_text,
-    count=1,
-)
-assert rn == 1, f"Failed embedding relay.py into relay.yaml (matches={rn})"
 relay_yaml_path.write_text(relay_text, encoding="utf-8")
 PYEOF
 }

@@ -27,7 +27,7 @@ export PYTHON_BIN := $(PYTHON)
         docker-build-push deploy-testing validate-testing promote-production \
         drift-check simulate-drift all \
         kind-up kind-recreate mlflow-reset kind-start kind-stop kind-delete \
-        k8s-status dockerhub-status
+        relay-deploy k8s-status dockerhub-status
 
 ##@ 1. Configuration (.env)
 help: ## Show available .env configuration, MLOps pipeline, and KinD cluster targets
@@ -102,6 +102,9 @@ kind-stop: ## Stop KinD containers without losing cluster state
 
 kind-delete: ## Destroy the 3-node KinD cluster completely
 	bash scripts/kind_cluster.sh delete
+
+relay-deploy: ## Build docker/Dockerfile.relay, load into KinD, and roll out github-dispatch-relay
+	bash scripts/kind_cluster.sh relay-deploy
 
 k8s-status: ## 5-section dashboard: Nodes, Pods, ArgoCD, HTTPS (:443) Health/Creds & Docker Hub
 	bash scripts/k8s_status.sh all
