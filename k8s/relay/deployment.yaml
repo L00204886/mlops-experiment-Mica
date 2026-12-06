@@ -1,0 +1,83 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# Standalone Auto-Heal Webhook Relay & Pipeline Exporter (`k8s/relay/deployment.yaml`)
+# ==============================================================================
+# Deployed independently of Grafana into `mlops-infra` by ArgoCD (`donegal-mica-relay`)
+# so dashboard restarts never reset the 300s cooldown lock and model releases never
+# bounce the relay. Env vars are synchronized from `.env` via `make configure`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-dispatch-relay
+  namespace: mlops-infra
+  labels:
+    app: github-dispatch-relay
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: github-dispatch-relay
+  template:
+    metadata:
+      labels:
+        app: github-dispatch-relay
+    spec:
+      containers:
+        - name: github-dispatch-relay
+          image: l00204886/donegal-mica-relay:v1.0.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: GITHUB_REPO
+              value: "L00204886/mlops-experiment-Mica"
+            - name: GIT_BRANCH
+              value: "main"
+            - name: PRODUCTION_NAMESPACE
+              value: "production"
+            - name: RELAY_COOLDOWN_SECONDS
+              value: "300"
+            - name: GITHUB_STATUS_CACHE_SECONDS
+              value: "5"
+            - name: RELAY_DISPATCH_WORKFLOW
+              value: "2-train-register.yml"
+            - name: RELAY_METRICS_PREFIX
+              value: "mica"
+            - name: GITHUB_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: github-ops-secret
+                  key: GITHUB_PAT
+                  optional: true
+          ports:
+            - containerPort: 9095
+              name: relay
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9095
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "48Mi"
+            limits:
+              cpu: "100m"
+              memory: "96Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: github-dispatch-relay
+  namespace: mlops-infra
+  labels:
+    app: github-dispatch-relay
+spec:
+  type: ClusterIP
+  selector:
+    app: github-dispatch-relay
+  ports:
+    - name: relay
+      port: 9095
+      targetPort: 9095
