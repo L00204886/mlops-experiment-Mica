@@ -162,24 +162,23 @@ EOF
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
-# Purpose: Mints an ephemeral runner registration token via `gh api` and deploys `github-runner.yaml`.
-# Fallbacks: Logs notice and continues cleanly when `gh` is unauthenticated; CI falls back to `ubuntu-latest`.
+# Purpose: Ensures `github-ops-secret` exists and deploys the self-healing `github-runner.yaml`
+#          Deployment (where the `token-refresher` sidecar mints fresh 1h registration tokens on restart).
+# Fallbacks: Logs notice and continues cleanly when `GITHUB_PAT` / `gh` is unavailable; CI falls back to `ubuntu-latest`.
 register_in_cluster_runner() {
-  ensure_namespaces "mlops-infra"
-  if command -v gh >/dev/null 2>&1; then
-    local reg_token
-    reg_token=$(gh api -X POST "repos/${GITHUB_REPO}/actions/runners/registration-token" --jq '.token' 2>/dev/null || echo "")
-    if [[ -n "${reg_token}" ]]; then
-      kubectl create secret generic github-runner-secret -n mlops-infra \
-        --from-literal=RUNNER_TOKEN="${reg_token}" \
-        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-      kubectl apply -f k8s/infra/github-runner.yaml
-      kubectl rollout restart deployment/github-actions-runner -n mlops-infra >/dev/null 2>&1 || true
-      echo "[kind_cluster:runner] In-cluster GitHub Actions runner deployed (labels: ${RUNNER_LABELS})."
-      return 0
-    fi
+  ensure_namespaces "${INFRA_NAMESPACE}"
+  if ! kubectl get secret github-ops-secret -n "${INFRA_NAMESPACE}" >/dev/null 2>&1; then
+    configure_argocd_repo_secret
   fi
-  echo "[kind_cluster:runner] Note: Could not mint runner token via gh CLI; workflows will fall back to ubuntu-latest."
+  if kubectl get secret github-ops-secret -n "${INFRA_NAMESPACE}" >/dev/null 2>&1; then
+    # Remove any legacy static 1h registration token secret left behind by older bootstraps.
+    kubectl delete secret github-runner-secret -n "${INFRA_NAMESPACE}" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl apply -f k8s/infra/github-runner.yaml
+    kubectl rollout restart deployment/github-actions-runner -n "${INFRA_NAMESPACE}" >/dev/null 2>&1 || true
+    echo "[kind_cluster:runner] Self-healing in-cluster GitHub Actions runner deployed (labels: ${RUNNER_LABELS})."
+    return 0
+  fi
+  echo "[kind_cluster:runner] Note: Could not provision github-ops-secret (missing GITHUB_PAT/gh auth); workflows will fall back to ubuntu-latest."
 }
 
 # ==============================================================================
