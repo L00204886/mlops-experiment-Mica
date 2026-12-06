@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
-import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -28,15 +27,12 @@ import pandas as pd
 from evidently.metric_preset import DataDriftPreset
 from evidently.report import Report
 
-from src.common.domain import FEATURE_COLUMNS
+from src.common.domain import FEATURE_COLUMNS, drift_settings
 
 
 DEFAULT_REFERENCE_PATH = Path("artifacts/reference_data.csv")
 DEFAULT_CURRENT_PATH = Path("data/inference_logs.csv")
 DEFAULT_REPORT_PATH = Path("artifacts/drift_report.html")
-DEFAULT_WINDOW_SIZE = int(os.environ.get("DRIFT_WINDOW_SIZE", "300"))
-DEFAULT_MIN_SAMPLES = int(os.environ.get("DRIFT_MIN_SAMPLES", "100"))
-DEFAULT_LOOKBACK_DAYS = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
 
 
 # ==============================================================================
@@ -45,7 +41,7 @@ DEFAULT_LOOKBACK_DAYS = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
 def generate_current_sample(
     reference_df: pd.DataFrame,
     simulate_drift: bool = False,
-    n_samples: int = DEFAULT_WINDOW_SIZE,
+    n_samples: int | None = None,
     seed: int = 99,
 ) -> pd.DataFrame:
     """Build an active feature window when live CSV logs are absent or `--simulate-drift` is set.
@@ -55,6 +51,8 @@ def generate_current_sample(
       properties with severe cracking and high quarry risk to test automated retraining.
     """
     rng = np.random.default_rng(seed)
+    if n_samples is None:
+        n_samples = drift_settings().window_size
     sampled = (
         reference_df[FEATURE_COLUMNS]
         .sample(n=min(n_samples, len(reference_df)), replace=True, random_state=seed)
@@ -113,14 +111,15 @@ def run_drift_check(
     # Prefer real logged production traffic within the rolling lookback window when >= DRIFT_MIN_SAMPLES exist;
     # otherwise fall back to `generate_current_sample()`.
     current_df: pd.DataFrame | None = None
+    cfg = drift_settings()
     if not simulate_drift and current_path is not None and current_path.exists():
         loaded_df = pd.read_csv(current_path)
-        if "timestamp_utc" in loaded_df.columns and DEFAULT_LOOKBACK_DAYS > 0:
+        if "timestamp_utc" in loaded_df.columns and cfg.lookback_days > 0:
             ts_col = pd.to_datetime(loaded_df["timestamp_utc"], utc=True, errors="coerce")
-            cutoff = datetime.now(timezone.utc) - timedelta(days=DEFAULT_LOOKBACK_DAYS)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=cfg.lookback_days)
             loaded_df = loaded_df[ts_col.isna() | (ts_col >= cutoff)]
-        if len(loaded_df) >= DEFAULT_MIN_SAMPLES and all(col in loaded_df.columns for col in FEATURE_COLUMNS):
-            current_df = loaded_df[FEATURE_COLUMNS].tail(DEFAULT_WINDOW_SIZE).copy()
+        if len(loaded_df) >= cfg.min_samples and all(col in loaded_df.columns for col in FEATURE_COLUMNS):
+            current_df = loaded_df[FEATURE_COLUMNS].tail(cfg.window_size).copy()
 
     if current_df is None:
         current_df = generate_current_sample(
@@ -177,7 +176,7 @@ def main() -> None:
     parser.add_argument(
         "--threshold",
         type=float,
-        default=float(os.environ.get("DRIFT_THRESHOLD", "0.30")),
+        default=drift_settings().threshold,
     )
     parser.add_argument("--no-exit-code", action="store_true")
     args = parser.parse_args()

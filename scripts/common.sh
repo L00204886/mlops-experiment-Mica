@@ -238,6 +238,16 @@ resolve_mlflow_uri() {
   fi
 }
 
+# Sets `MLFLOW_URI` (auto-detected tracking endpoint) and `MLFLOW_CA` (`certs/rootCA.pem` only when the
+# endpoint is HTTPS, the CA exists, and `MLFLOW_TRACKING_INSECURE_TLS` is not "true"; otherwise empty).
+resolve_mlflow_tls_env() {
+  MLFLOW_URI=$(resolve_mlflow_uri)
+  MLFLOW_CA=""
+  if [[ "${MLFLOW_URI}" == https://* ]] && [[ -f "certs/rootCA.pem" ]] && [[ "${MLFLOW_TRACKING_INSECURE_TLS:-false}" != "true" ]]; then
+    MLFLOW_CA="${PWD}/certs/rootCA.pem"
+  fi
+}
+
 # Extracts `SEMVER` (`X.Y.Z`) and `MODEL_VER` (`Z`) directly from a `vX.Y.Z*` image tag.
 derive_semver_from_tag() {
   local tag="$1"

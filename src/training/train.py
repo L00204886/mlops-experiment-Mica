@@ -47,9 +47,9 @@ from src.training.reporting import (
     build_model_version_description,
     build_registered_model_description,
     build_run_markdown_card,
-    configure_mlflow_tls,
     create_diagnostics_figure,
     create_feature_importance_figure,
+    mlflow_client,
 )
 
 import matplotlib.pyplot as plt
@@ -58,7 +58,6 @@ import mlflow.data
 from mlflow.data.sources import LocalArtifactDatasetSource
 from mlflow.models import infer_signature
 import mlflow.sklearn
-from mlflow.tracking import MlflowClient
 import numpy as np
 import onnxruntime as ort
 import pandas as pd
@@ -203,9 +202,7 @@ def train_and_export(
             except Exception:
                 pass
 
-    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "./mlruns")
-    configure_mlflow_tls(tracking_uri)
-    mlflow.set_tracking_uri(tracking_uri)
+    tracking_uri, client = mlflow_client()
     experiment = mlflow.set_experiment(EXPERIMENT_NAME)
 
     try:
@@ -392,7 +389,6 @@ def train_and_export(
     min_model_ver = int(os.environ.get("MIN_MODEL_VER", "0") or "0")
     registered_version = getattr(model_info, "registered_model_version", None)
     try:
-        client = MlflowClient(tracking_uri=tracking_uri)
         client.update_registered_model(
             name=REGISTERED_MODEL_NAME,
             description=build_registered_model_description(image_repo_name),

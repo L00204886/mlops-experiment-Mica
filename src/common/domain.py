@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import socket
@@ -24,8 +25,39 @@ from typing import Any
 
 
 # ==============================================================================
-# 0. Shared Stdlib Helpers (SHA-256, Local TLS Trust & Headless Pod Discovery)
+# 0. Shared Stdlib Helpers (Metadata, SHA-256, Local TLS, Pod Discovery & Drift Settings)
 # ==============================================================================
+def load_metadata(path: Path) -> dict[str, Any]:
+    """Read a JSON metadata file (e.g. `model_metadata.json`), returning `{}` if missing or unreadable."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@dataclass(frozen=True)
+class DriftSettings:
+    """Rolling-window drift configuration shared by `metrics.py`, `drift_cli.py`, and `/logs/recent`."""
+
+    threshold: float
+    window_size: int
+    min_samples: int
+    lookback_days: int
+
+
+def drift_settings() -> DriftSettings:
+    """Read `DRIFT_*` env vars at call time (defaults: 30% share, 300 window, 100 min, 30 days)."""
+    return DriftSettings(
+        threshold=float(os.environ.get("DRIFT_THRESHOLD", "0.30")),
+        window_size=int(os.environ.get("DRIFT_WINDOW_SIZE", "300")),
+        min_samples=int(os.environ.get("DRIFT_MIN_SAMPLES", "100")),
+        lookback_days=int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30")),
+    )
+
+
 def compute_file_sha256(path: Path) -> str:
     """Return the SHA-256 hex digest of `path` (streamed in 64 KiB chunks), or `""` if missing."""
     if not path.exists():
@@ -61,13 +93,8 @@ def detect_major_minor(hint: str = "") -> str:
     # Tier 1: Explicit caller hint, `MAJOR_MINOR` env override, or K8s Downward API `APP_VERSION`
     candidates = [hint, os.environ.get("MAJOR_MINOR", ""), os.environ.get("APP_VERSION", "")]
     # Tier 2: Baked container provenance (`artifacts/model_metadata.json`) inside serving pods
-    meta_file = repo_root / "artifacts" / "model_metadata.json"
-    if meta_file.exists():
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            candidates.extend([str(meta.get("semver") or ""), str(meta.get("release_tag") or "")])
-        except Exception:
-            pass
+    meta = load_metadata(repo_root / "artifacts" / "model_metadata.json")
+    candidates.extend([str(meta.get("semver") or ""), str(meta.get("release_tag") or "")])
     for item in candidates:
         m = re.match(r"^v?(\d+\.\d+)", str(item).strip())
         if m:

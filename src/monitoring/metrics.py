@@ -15,7 +15,6 @@ from __future__ import annotations
 import csv
 from datetime import datetime, timedelta, timezone
 import math
-import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,13 +28,7 @@ from prometheus_client import (
     generate_latest,
 )
 
-from src.common.domain import FEATURE_ORDER, detect_major_minor
-
-
-DEFAULT_DRIFT_THRESHOLD = float(os.environ.get("DRIFT_THRESHOLD", "0.30"))
-DEFAULT_DRIFT_WINDOW_SIZE = int(os.environ.get("DRIFT_WINDOW_SIZE", "300"))
-DEFAULT_DRIFT_MIN_SAMPLES = int(os.environ.get("DRIFT_MIN_SAMPLES", "100"))
-DEFAULT_DRIFT_LOOKBACK_DAYS = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
+from src.common.domain import FEATURE_ORDER, detect_major_minor, drift_settings
 
 
 # ==============================================================================
@@ -199,9 +192,10 @@ def evaluate_live_drift_gauges(
     lookback_days: int | None = None,
 ) -> dict[str, Any]:
     """Compare active rolling inference window (`last 30d`, `N=300`, `min>=100`) against `reference_data.csv`."""
-    eff_window = window_size if window_size is not None else int(os.environ.get("DRIFT_WINDOW_SIZE", str(DEFAULT_DRIFT_WINDOW_SIZE)))
-    eff_min = min_samples if min_samples is not None else int(os.environ.get("DRIFT_MIN_SAMPLES", str(DEFAULT_DRIFT_MIN_SAMPLES)))
-    eff_days = lookback_days if lookback_days is not None else int(os.environ.get("DRIFT_LOOKBACK_DAYS", str(DEFAULT_DRIFT_LOOKBACK_DAYS)))
+    cfg = drift_settings()
+    eff_window = window_size if window_size is not None else cfg.window_size
+    eff_min = min_samples if min_samples is not None else cfg.min_samples
+    eff_days = lookback_days if lookback_days is not None else cfg.lookback_days
 
     ref_cols, ref_rows = load_csv_columns(reference_path)
     cur_cols, cur_rows = load_csv_columns(inference_log_path, lookback_days=eff_days)
@@ -244,7 +238,7 @@ def evaluate_live_drift_gauges(
     # scraped every 2s by Prometheus and evaluated by Grafana's `MicaDataDriftAutoHeal` rule.
     total_features = len(FEATURE_ORDER)
     drift_share = round(drifted_count / float(total_features), 4)
-    drift_detected = bool(drift_share >= DEFAULT_DRIFT_THRESHOLD)
+    drift_detected = bool(drift_share >= cfg.threshold)
     DRIFT_SHARE_GAUGE.set(drift_share)
 
     recent_rows = cur_rows[-eff_window:]
@@ -260,7 +254,7 @@ def evaluate_live_drift_gauges(
         "min_samples": eff_min,
         "lookback_days": eff_days,
         "sample_gate_ready": has_sufficient_logs,
-        "drift_threshold": DEFAULT_DRIFT_THRESHOLD,
+        "drift_threshold": cfg.threshold,
         "drifted_count": drifted_count,
         "total_features": total_features,
         "drift_share": drift_share,

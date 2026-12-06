@@ -44,6 +44,7 @@ from src.common.domain import (
     build_local_ssl_context,
     compute_file_sha256,
     detect_major_minor,
+    load_metadata,
 )
 from src.training.reporting import (
     PANDERA_CONTRACT_SUMMARY,
@@ -234,12 +235,7 @@ def sync_deployed_model_to_mlflow(
         ref_path = src_dir / "reference_data.csv"
         meta_path = src_dir / "model_metadata.json"
 
-        meta: dict[str, Any] = {}
-        if meta_path.exists():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                meta = {}
+        meta = load_metadata(meta_path)
 
         clean_csv = Path("data/processed/clean_mica.csv")
         eval_df = pd.read_csv(clean_csv) if clean_csv.exists() else (pd.read_csv(ref_path) if ref_path.exists() else pd.DataFrame())

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
-import json
 import math
 import os
 from pathlib import Path
@@ -33,6 +32,8 @@ from src.common.domain import (
     classify_risk_tier,
     compute_file_sha256,
     detect_major_minor,
+    drift_settings,
+    load_metadata,
 )
 from src.monitoring.metrics import (
     CANARY_LATENCY_GAUGE,
@@ -64,12 +65,17 @@ class InferenceEngine:
     def _load_baked_metadata(self) -> None:
         """Cache baked `model_metadata.json` and ONNX SHA-256 in memory for zero-I/O `/predict` responses."""
         self._onnx_sha256 = compute_file_sha256(self.model_path)
-        meta_file = self.model_path.parent / "model_metadata.json"
-        if meta_file.exists():
-            try:
-                self._baked_meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            except Exception:
-                self._baked_meta = {}
+        self._baked_meta = load_metadata(self.model_path.parent / "model_metadata.json")
+
+    @property
+    def baked_meta(self) -> dict[str, Any]:
+        """Baked `model_metadata.json` loaded once at startup (the image is immutable)."""
+        return self._baked_meta
+
+    @property
+    def onnx_sha256(self) -> str:
+        """SHA-256 of the baked `model.onnx`, computed once at startup."""
+        return self._onnx_sha256
 
     def get_serving_metadata(self, app: Flask) -> dict[str, str]:
         """Return fast in-memory container and ONNX model provenance without external HTTP calls."""
@@ -322,14 +328,13 @@ def create_api_blueprint(
     @bp.get("/logs/recent")
     def recent_logs() -> tuple[Response, int]:
         """Export recent organic feature vectors (stripping `y_hat` predictions) for Stage 1 drift retraining."""
-        default_limit = int(os.environ.get("DRIFT_WINDOW_SIZE", "300"))
+        cfg = drift_settings()
         try:
-            limit = max(1, min(int(request.args.get("limit", default_limit)), 1000))
+            limit = max(1, min(int(request.args.get("limit", cfg.window_size)), 1000))
         except (TypeError, ValueError):
-            limit = default_limit
+            limit = cfg.window_size
 
-        lookback = int(os.environ.get("DRIFT_LOOKBACK_DAYS", "30"))
-        _, raw_rows = load_csv_columns(engine.inference_log_path, lookback_days=lookback)
+        _, raw_rows = load_csv_columns(engine.inference_log_path, lookback_days=cfg.lookback_days)
 
         # Strip `mica_risk_score`, `risk_tier`, and `remediation_priority` (`y_hat`) at the API
         # boundary so downstream retraining never self-trains on the old model's predictions.
