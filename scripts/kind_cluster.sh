@@ -263,11 +263,12 @@ align_mlflow_to_deployed_version() {
 
 # Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or builds monotonic `v1.2.<floor+1>` if missing/regressed).
 bootstrap_and_promote() {
-  echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana)..."
+  echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana, Auto-Heal Relay)..."
   kubectl apply -k k8s/infra
   [[ "${INSTALL_RUNNER}" == "true" ]] && register_in_cluster_runner
 
-  wait_rollout "mlops-infra" "mlflow-tracking" "120s"
+  wait_rollout "${INFRA_NAMESPACE}" "mlflow-tracking" "120s"
+  wait_rollout "${INFRA_NAMESPACE}" "github-dispatch-relay" "120s"
   wait_https_health "${MLFLOW_HOST}" "/health"
 
   local last_good_prod last_good_test floor prod_ver=0

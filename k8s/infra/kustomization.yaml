@@ -3,7 +3,7 @@
 # Author:      Eamon Foy (L00204886)
 # Infrastructure Kustomize bundle applied by `make kind-up`:
 # deploys MLflow Registry (`mlflow.yaml`), ArgoCD TLS Ingress (`argocd-ingress.yaml`),
-# and Prometheus + Grafana Unified Alerting + Auto-Heal Relay (`monitoring.yaml`).
+# Prometheus + Grafana (`monitoring.yaml`), and Standalone Auto-Heal Relay (`relay.yaml`).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -11,3 +11,4 @@ resources:
   - mlflow.yaml
   - argocd-ingress.yaml
   - monitoring.yaml
+  - relay.yaml

@@ -147,20 +147,8 @@ slo_sec = float(os.environ["LATENCY_SLO_SECONDS"])
 slo_ms = round(slo_sec * 1000, 2)
 slo_ms_str = str(int(slo_ms)) if slo_ms == int(slo_ms) else str(slo_ms)
 
-# 1. Update outer K8s metadata namespaces, relay env vars, and Ingress hosts/TLS secrets
+# 1. Update outer K8s metadata namespaces and Ingress hosts/TLS secrets
 text = re.sub(r"(^\s*namespace:\s*)[a-z0-9-]+", rf"\g<1>{infra_ns}", text, flags=re.MULTILINE)
-for env_key, env_val in (
-    ("GITHUB_REPO", github_repo),
-    ("GIT_BRANCH", git_branch),
-    ("PRODUCTION_NAMESPACE", prod_ns),
-    ("RELAY_COOLDOWN_SECONDS", cooldown_s),
-    ("GITHUB_STATUS_CACHE_SECONDS", gh_cache_s),
-):
-    text = re.sub(
-        rf"(- name: {env_key}\n\s*value: )\"[^\"]*\"",
-        lambda m, v=env_val: f'{m.group(1)}"{v}"',
-        text,
-    )
 
 text = re.sub(r"(secretName:\s*)[a-z0-9.-]+", rf"\g<1>{tls_secret}", text)
 text = re.sub(
@@ -187,7 +175,7 @@ for job in prom_cfg["scrape_configs"]:
             if rel.get("source_labels") == ["__meta_kubernetes_pod_label_app"]:
                 rel["regex"] = app_name
     elif job["job_name"] == "grafana-auto-heal-relay":
-        job["static_configs"][0]["targets"] = [f"grafana.{infra_ns}.svc.cluster.local:9095"]
+        job["static_configs"][0]["targets"] = [f"github-dispatch-relay.{infra_ns}.svc.cluster.local:9095"]
 
 graf_cm = next(d for d in docs if d.get("metadata", {}).get("name") == "grafana-provisioning")["data"]
 ds_cfg = yaml.safe_load(graf_cm["datasource.yml"])
@@ -195,6 +183,9 @@ ds_cfg["datasources"][0]["url"] = f"http://prometheus.{infra_ns}.svc.cluster.loc
 ds_cfg["datasources"][0]["jsonData"]["timeInterval"] = scrape_iv
 
 alert_cfg = yaml.safe_load(graf_cm["alerting.yml"])
+alert_cfg["contactPoints"][0]["receivers"][0]["settings"]["url"] = (
+    f"http://github-dispatch-relay.{infra_ns}.svc.cluster.local:9095/webhook"
+)
 alert_cfg["policies"][0]["repeat_interval"] = alert_repeat
 alert_cfg["groups"][0]["interval"] = alert_eval
 rule = alert_cfg["groups"][0]["rules"][0]
@@ -267,6 +258,32 @@ for key_name, content_str in (
     assert n == 1, f"Failed updating {key_name} (matches={n})"
 
 path.write_text(text, encoding="utf-8")
+
+# 3. Sync `src/monitoring/relay.py` and `.env` relay settings into standalone `k8s/infra/relay.yaml`
+relay_yaml_path = Path("k8s/infra/relay.yaml")
+relay_src_path = Path("src/monitoring/relay.py")
+relay_text = relay_yaml_path.read_text(encoding="utf-8")
+relay_text = re.sub(r"(^\s*namespace:\s*)[a-z0-9-]+", rf"\g<1>{infra_ns}", relay_text, flags=re.MULTILINE)
+for env_key, env_val in (
+    ("GITHUB_REPO", github_repo),
+    ("GIT_BRANCH", git_branch),
+    ("PRODUCTION_NAMESPACE", prod_ns),
+    ("RELAY_COOLDOWN_SECONDS", cooldown_s),
+    ("GITHUB_STATUS_CACHE_SECONDS", gh_cache_s),
+):
+    relay_text = re.sub(
+        rf"(- name: {env_key}\n\s*value: )\"[^\"]*\"",
+        lambda m, v=env_val: f'{m.group(1)}"{v}"',
+        relay_text,
+    )
+relay_pat = re.compile(r"(  relay\.py: \|\n)(?:    .*\n|\n)+?(?=---)", re.MULTILINE)
+relay_text, rn = relay_pat.subn(
+    lambda m, c=_indent_block(relay_src_path.read_text(encoding="utf-8")): m.group(1) + c,
+    relay_text,
+    count=1,
+)
+assert rn == 1, f"Failed embedding relay.py into relay.yaml (matches={rn})"
+relay_yaml_path.write_text(relay_text, encoding="utf-8")
 PYEOF
 }
 
