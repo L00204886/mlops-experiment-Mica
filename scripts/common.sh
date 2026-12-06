@@ -209,6 +209,15 @@ is_k8s_cluster_reachable() {
   command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1
 }
 
+# Returns 0 if KinD cluster `${1:-CLUSTER_NAME}` exists. Captures output into a variable instead of
+# piping into `grep -q`, so `set -o pipefail` can never false-negative on SIGPIPE (exit 141).
+kind_cluster_exists() {
+  local name="${1:-${CLUSTER_NAME}}" clusters=""
+  command -v kind >/dev/null 2>&1 || return 1
+  clusters=$(kind get clusters 2>/dev/null || true)
+  [[ $'\n'"${clusters}"$'\n' == *$'\n'"${name}"$'\n'* ]]
+}
+
 # ==============================================================================
 # 3. MLflow URI Auto-Detection & Metadata Synchronization
 # ==============================================================================

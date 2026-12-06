@@ -20,7 +20,6 @@ Pipeline Role:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -40,6 +39,7 @@ from src.common.domain import (
     REGISTERED_MODEL_NAME,
     TARGET_COLUMN,
     detect_major_minor,
+    compute_file_sha256,
 )
 from src.training.reporting import (
     PANDERA_CONTRACT_SUMMARY,
@@ -88,18 +88,6 @@ def _git_cmd(args: list[str], fallback: str) -> str:
 
 def _get_git_sha() -> str:
     return os.environ.get("GITHUB_SHA") or os.environ.get("GIT_COMMIT_SHA") or _git_cmd(["git", "rev-parse", "HEAD"], "local-dev")
-
-
-def _get_git_branch() -> str:
-    return os.environ.get("GITHUB_REF_NAME") or _git_cmd(["git", "rev-parse", "--abbrev-ref", "HEAD"], "main")
-
-
-def _compute_file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 # ==============================================================================
@@ -194,7 +182,7 @@ def train_and_export(
         for rank_idx, col_idx in enumerate(np.argsort(importances)[::-1])
     ]
 
-    dataset_sha = _compute_file_sha256(clean_path)
+    dataset_sha = compute_file_sha256(clean_path)
     git_sha = _get_git_sha()
     major_minor = detect_major_minor()
     image_repo_name = os.environ.get("IMAGE_NAME", "l00204886/donegal-mica-api")
@@ -295,7 +283,7 @@ def train_and_export(
         initial_type = [("float_input", FloatTensorType([None, len(FEATURE_COLUMNS)]))]
         onnx_bytes = convert_sklearn(model, initial_types=initial_type, target_opset=15).SerializeToString()
         onnx_path.write_bytes(onnx_bytes)
-        onnx_sha256 = _compute_file_sha256(onnx_path)
+        onnx_sha256 = compute_file_sha256(onnx_path)
 
         ort_session = ort.InferenceSession(onnx_bytes, providers=["CPUExecutionProvider"])
         ort_input_name = ort_session.get_inputs()[0].name

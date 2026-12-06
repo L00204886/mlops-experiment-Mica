@@ -12,12 +12,47 @@ Pipeline Role:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import subprocess
 from typing import Any
+
+
+# ==============================================================================
+# 0. Shared Stdlib Helpers (SHA-256, Local TLS Trust & Headless Pod Discovery)
+# ==============================================================================
+def compute_file_sha256(path: Path) -> str:
+    """Return the SHA-256 hex digest of `path` (streamed in 64 KiB chunks), or `""` if missing."""
+    if not path.exists():
+        return ""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_local_ssl_context() -> ssl.SSLContext:
+    """Trust `SSL_CERT_FILE` -> `certs/rootCA.pem` (`mkcert`), else allow local self-signed TLS."""
+    ca_file = os.environ.get("SSL_CERT_FILE") or "certs/rootCA.pem"
+    if Path(ca_file).exists():
+        return ssl.create_default_context(cafile=ca_file)
+    return ssl._create_unverified_context()
+
+
+def resolve_headless_pod_ips(app_name: str, namespace: str, port: int = 5000) -> list[str]:
+    """Resolve every replica IP behind `<app_name>-headless.<namespace>` (`[]` outside the cluster)."""
+    host = f"{app_name}-headless.{namespace}.svc.cluster.local"
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except Exception:
+        return []
+    return sorted({item[4][0] for item in infos if item[4][0] != "127.0.0.1"})
 
 
 def detect_major_minor(hint: str = "") -> str:

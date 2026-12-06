@@ -20,8 +20,6 @@ import json
 import math
 import os
 from pathlib import Path
-import socket
-import ssl
 import sys
 from typing import Any
 import urllib.request
@@ -31,7 +29,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
 import pandas as pd
 
-from src.common.domain import FEATURE_BOUNDS, FEATURE_ORDER
+from src.common.domain import (
+    FEATURE_BOUNDS,
+    FEATURE_ORDER,
+    build_local_ssl_context,
+    resolve_headless_pod_ips,
+)
 
 
 DEFAULT_OUTPUT_PATH = Path("data/raw/mica_houses.csv")
@@ -70,6 +73,48 @@ def _timeline_era_multiplier(year_built: np.ndarray) -> np.ndarray:
     return np.clip(era_factor, 0.0, 1.0)
 
 
+def _latent_exposure(
+    rng: np.random.Generator,
+    era: np.ndarray,
+    supplier: np.ndarray,
+    proximity: np.ndarray,
+) -> np.ndarray:
+    """Unobservable lab mica content (0-1); kept in raw CSV but dropped by `clean.py` (leakage)."""
+    return np.clip(
+        0.48 * era
+        + 0.32 * supplier
+        + 0.20 * proximity
+        + rng.normal(0.0, 0.04, size=len(era)),
+        0.0,
+        1.0,
+    )
+
+
+def _oracle_risk_score(
+    rng: np.random.Generator,
+    crack: np.ndarray,
+    supplier: np.ndarray,
+    era: np.ndarray,
+    proximity: np.ndarray,
+    rain: np.ndarray,
+    coastal: np.ndarray,
+    latent: np.ndarray,
+) -> np.ndarray:
+    """I.S. 465 ground-truth `mica_risk_score` (0-10) shared by synthetic and harvested live rows."""
+    return np.clip(
+        3.6 * (crack / 10.0)
+        + 2.4 * supplier
+        + 1.8 * era
+        + 1.3 * proximity
+        + 0.55 * rain
+        + 0.35 * coastal
+        + 0.30 * latent
+        + rng.normal(0.0, 0.18, size=len(crack)),
+        0.0,
+        10.0,
+    )
+
+
 # ==============================================================================
 # 2. Live Production Inference Log Harvester (Headless DNS -> HTTPS Ingress)
 # ==============================================================================
@@ -104,14 +149,9 @@ def fetch_live_inference_features(
     app_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
     https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
     https_suffix = "" if https_port == "443" else f":{https_port}"
-    headless_host = f"{app_name}-headless.{prod_ns}.svc.cluster.local"
 
     # Tier 1: Direct per-pod scrape via Kubernetes Headless Service A-records
-    try:
-        infos = socket.getaddrinfo(headless_host, 5000, socket.AF_INET, socket.SOCK_STREAM)
-        pod_ips = sorted({item[4][0] for item in infos if item[4][0] != "127.0.0.1"})
-    except Exception:
-        pod_ips = []
+    pod_ips = resolve_headless_pod_ips(app_name, prod_ns)
 
     if pod_ips:
         harvested: list[dict[str, Any]] = []
@@ -138,12 +178,7 @@ def fetch_live_inference_features(
             return harvested[-max_rows:], f"k8s_headless_pods({pods_reached})"
 
     # Tier 2: Local HTTPS Ingress fallback (`Connection: close` samples each replica once by pod name)
-    ca_path = Path("certs/rootCA.pem")
-    ssl_ctx = (
-        ssl.create_default_context(cafile=str(ca_path))
-        if ca_path.exists()
-        else ssl._create_unverified_context()
-    )
+    ssl_ctx = build_local_ssl_context()
     by_pod: dict[str, list[dict[str, Any]]] = {}
     for idx in range(6):
         req = urllib.request.Request(
@@ -244,14 +279,7 @@ def generate_mica_dataset(
     # Unobservable laboratory mineralogical mica content (0-1).
     # NOTE: Kept in raw CSV to simulate a real upstream export, then explicitly dropped
     # in `src/data/clean.py` so the model never trains on target-leaking features.
-    latent_exposure = np.clip(
-        0.48 * era_factor
-        + 0.32 * supplier_risk
-        + 0.20 * proximity_factor
-        + rng.normal(0.0, 0.04, size=total_rows),
-        0.0,
-        1.0,
-    )
+    latent_exposure = _latent_exposure(rng, era_factor, supplier_risk, proximity_factor)
 
     # Observable exterior/interior crack severity (0-10) driven by mica content + weathering
     weathering_stress = 0.65 * rainfall_index + 0.35 * coastal_factor
@@ -268,17 +296,10 @@ def generate_mica_dataset(
     )
 
     # Ground-truth structural risk target (0.0 to 10.0)
-    raw_score = (
-        3.6 * (crack_severity / 10.0)
-        + 2.4 * supplier_risk
-        + 1.8 * era_factor
-        + 1.3 * proximity_factor
-        + 0.55 * rainfall_index
-        + 0.35 * coastal_factor
-        + 0.30 * latent_exposure
-        + rng.normal(0.0, 0.18, size=total_rows)
+    mica_risk_score = _oracle_risk_score(
+        rng, crack_severity, supplier_risk, era_factor, proximity_factor,
+        rainfall_index, coastal_factor, latent_exposure,
     )
-    mica_risk_score = np.clip(raw_score, 0.0, 10.0)
 
     df = pd.DataFrame(
         {
@@ -336,25 +357,9 @@ def generate_mica_dataset(
         l_era = _timeline_era_multiplier(l_years)
         l_prox = np.exp(-l_dist_zone / 28.0)
         l_coast = np.exp(-l_dist_coast / 22.0)
-        l_latent = np.clip(
-            0.48 * l_era
-            + 0.32 * l_supplier
-            + 0.20 * l_prox
-            + l_rng.normal(0.0, 0.04, size=n_live),
-            0.0,
-            1.0,
-        )
-        l_score = np.clip(
-            3.6 * (l_crack / 10.0)
-            + 2.4 * l_supplier
-            + 1.8 * l_era
-            + 1.3 * l_prox
-            + 0.55 * l_rain
-            + 0.35 * l_coast
-            + 0.30 * l_latent
-            + l_rng.normal(0.0, 0.18, size=n_live),
-            0.0,
-            10.0,
+        l_latent = _latent_exposure(l_rng, l_era, l_supplier, l_prox)
+        l_score = _oracle_risk_score(
+            l_rng, l_crack, l_supplier, l_era, l_prox, l_rain, l_coast, l_latent,
         )
         live_df = pd.DataFrame(
             {

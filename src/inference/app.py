@@ -64,7 +64,7 @@ def create_app(
     refresh_drift()
     provenance.get_model_provenance()
 
-    api_bp, _ = create_api_blueprint(
+    api_bp = create_api_blueprint(
         app=app,
         engine=engine,
         provenance_fn=provenance.get_model_provenance,

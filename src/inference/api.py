@@ -31,6 +31,7 @@ from src.common.domain import (
     FEATURE_BOUNDS,
     FEATURE_ORDER,
     classify_risk_tier,
+    compute_file_sha256,
     detect_major_minor,
 )
 from src.monitoring.metrics import (
@@ -38,7 +39,6 @@ from src.monitoring.metrics import (
     MODEL_ALIGNMENT_GAUGE,
     PREDICTION_LATENCY_SECONDS,
     PREDICTIONS_TOTAL,
-    compute_onnx_sha256,
     load_csv_columns,
     set_build_info_gauge,
 )
@@ -63,7 +63,7 @@ class InferenceEngine:
 
     def _load_baked_metadata(self) -> None:
         """Cache baked `model_metadata.json` and ONNX SHA-256 in memory for zero-I/O `/predict` responses."""
-        self._onnx_sha256 = compute_onnx_sha256(self.model_path)
+        self._onnx_sha256 = compute_file_sha256(self.model_path)
         meta_file = self.model_path.parent / "model_metadata.json"
         if meta_file.exists():
             try:
@@ -178,8 +178,8 @@ def create_api_blueprint(
     app: Flask,
     engine: InferenceEngine,
     provenance_fn: Callable[[], dict[str, Any]],
-) -> tuple[Blueprint, Callable[[], tuple[Response, int]]]:
-    """Create REST API Blueprint and return `(blueprint, health_deep_callable)`."""
+) -> Blueprint:
+    """Create the REST API Blueprint (`/health`, `/health/deep`, `/predict`, `/logs/recent`)."""
     bp = Blueprint("inference_api", __name__)
 
     # Seed build provenance and canary heartbeat gauges at startup so first scrape is complete
@@ -360,4 +360,4 @@ def create_api_blueprint(
             200,
         )
 
-    return bp, health_deep
+    return bp

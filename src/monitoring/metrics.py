@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timedelta, timezone
-import hashlib
 import math
 import os
 from pathlib import Path
@@ -124,7 +123,7 @@ for _tier in ("LOW", "MODERATE", "HIGH"):
 
 
 # ==============================================================================
-# 2. Pure-NumPy Kolmogorov-Smirnov Drift Evaluation & SHA-256 Helpers
+# 2. Pure-NumPy Kolmogorov-Smirnov Drift Evaluation & CSV Window Loader
 # ==============================================================================
 def two_sample_ks_statistic(
     ref_vals: np.ndarray, cur_vals: np.ndarray
@@ -190,17 +189,6 @@ def load_csv_columns(
                     except ValueError:
                         pass
     return cols, rows
-
-
-def compute_onnx_sha256(onnx_path: Path) -> str:
-    """Compute SHA-256 hash of the baked ONNX model binary for provenance checks."""
-    if not onnx_path.exists():
-        return ""
-    h = hashlib.sha256()
-    with onnx_path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def evaluate_live_drift_gauges(
