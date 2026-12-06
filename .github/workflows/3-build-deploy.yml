@@ -69,7 +69,7 @@ jobs:
       - id: detect
         env:
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
-        run: bash scripts/pipeline.sh select-runner
+        run: make select-runner
 
   # Job 2: Builds & pushes multi-arch (`linux/amd64,linux/arm64`) container to Docker Hub
   # on `ubuntu-latest` and commits candidate `newTag` (`v1.2.<N>-g<sha7>`) to `origin/gitops` (`testing`).

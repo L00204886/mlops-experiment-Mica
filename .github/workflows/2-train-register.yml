@@ -49,7 +49,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Job 1: Queries the GitHub Runner API (`scripts/pipeline.sh select-runner`).
+  # Job 1: Queries the GitHub Runner API (`make select-runner` -> `scripts/pipeline.sh select-runner`).
   # Routes to `["self-hosted","kind-cluster"]` when the local KinD runner pod is
   # online, or `["ubuntu-latest"]` when offline so cloud CI never hangs.
   select-runner:
@@ -65,7 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           REQUESTED_MODE: ${{ inputs.runner_mode || 'auto' }}
-        run: bash scripts/pipeline.sh select-runner
+        run: make select-runner
 
   # Job 2: Dynamically routes training to KinD or GitHub-hosted cloud VM.
   train-and-register:
