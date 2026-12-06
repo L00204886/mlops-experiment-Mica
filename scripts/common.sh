@@ -47,6 +47,15 @@ except Exception:
 ' "${meta_file}" 2>/dev/null || true
 }
 
+# Reads the standalone relay component version from `RELAY_VERSION`.
+read_relay_version() {
+  local raw="1.0.0"
+  if [[ -f "RELAY_VERSION" ]]; then
+    raw=$(tr -d '[:space:]' < RELAY_VERSION)
+  fi
+  echo "${raw#v}"
+}
+
 # Loads defaults from `.env.example` then `.env` without clobbering CI secrets, and exports `SEMVER` + `IMAGE_TAG`.
 load_project_env() {
   local env_file key val
@@ -75,6 +84,9 @@ load_project_env() {
   export DOCKERHUB_USER_LOWER
   export IMAGE_REPO="${IMAGE_REPO:-donegal-mica-api}"
   export IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${IMAGE_REPO}}"
+  export RELAY_IMAGE_REPO="${RELAY_IMAGE_REPO:-donegal-mica-relay}"
+  export RELAY_IMAGE_NAME="${RELAY_IMAGE_NAME:-${DOCKERHUB_USER_LOWER}/${RELAY_IMAGE_REPO}}"
+  export RELAY_VERSION="$(read_relay_version)"
 
   export CLUSTER_NAME="${CLUSTER_NAME:-donegal-mica-mlops}"
   export APP_NAME="${APP_NAME:-donegal-mica-api}"
@@ -82,6 +94,7 @@ load_project_env() {
   export PRODUCTION_NAMESPACE="${PRODUCTION_NAMESPACE:-production}"
   export ARGOCD_TEST_APP_NAME="${ARGOCD_TEST_APP_NAME:-donegal-mica-testing}"
   export ARGOCD_APP_NAME="${ARGOCD_APP_NAME:-donegal-mica-production}"
+  export ARGOCD_RELAY_APP_NAME="${ARGOCD_RELAY_APP_NAME:-donegal-mica-relay}"
 
   export INGRESS_HTTP_PORT="${INGRESS_HTTP_PORT:-80}"
   export INGRESS_HTTPS_PORT="${INGRESS_HTTPS_PORT:-443}"

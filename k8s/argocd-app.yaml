@@ -4,11 +4,12 @@
 # ==============================================================================
 # ArgoCD Dual-Environment GitOps Applications (`k8s/argocd-app.yaml`)
 # ==============================================================================
-# Both Applications watch the dedicated `gitops` state branch (polled every 15s via
+# All Applications watch the dedicated `gitops` state branch (polled every 15s via
 # `argocd-cm` `timeout.reconciliation: 15s`) rather than `main`, decoupling application
 # source-code commits from declarative Kubernetes rollout state:
 #   1. `donegal-mica-testing`    -> `k8s/overlays/testing`    (updated in Stage 3B)
 #   2. `donegal-mica-production` -> `k8s/overlays/production` (updated in Stage 3D only after 5-check gate passes)
+#   3. `donegal-mica-relay`      -> `k8s/relay`               (updated independently by Workflow 4)
 # `prune: true` + `selfHeal: true` automatically reconcile manual cluster drift back to Git.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -49,6 +50,29 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: production
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: donegal-mica-relay
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/L00204886/mlops-experiment-Mica.git
+    targetRevision: gitops
+    path: k8s/relay
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mlops-infra
   syncPolicy:
     automated:
       prune: true

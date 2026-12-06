@@ -428,6 +428,154 @@ run_drift_check() {
     --no-exit-code
 }
 
+# Stamps `k8s/relay/kustomization.yaml` image name, `newTag`, and component version label.
+update_relay_kustomize_fields() {
+  local kfile="$1"
+  local tag_val="$2"
+  [[ -f "${kfile}" ]] || return 0
+  sed -i.bak -E \
+    -e "s|^([[:space:]]*-[[:space:]]*name:[[:space:]]*)[^[:space:]]+|\\1${RELAY_IMAGE_NAME}|g" \
+    -e "s|newName: .*|newName: ${RELAY_IMAGE_NAME}|g" \
+    -e "s|newTag: .*|newTag: \"${tag_val}\"|g" \
+    -e "s|app\.kubernetes\.io/version: .*|app.kubernetes.io/version: \"${tag_val}\"|g" \
+    "${kfile}"
+  rm -f "${kfile}.bak"
+}
+
+# Builds & pushes multi-arch `docker/Dockerfile.relay` (`v<RELAY_VERSION>-g<sha7>`, `v<RELAY_VERSION>`, `latest`).
+run_relay_build_push() {
+  local relay_ver="${RELAY_VERSION}"
+  local semver_tag="v${relay_ver}"
+  local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"
+  local platforms="${DOCKER_PLATFORMS:-linux/amd64,linux/arm64}"
+
+  _relay_build_local() {
+    docker build \
+      --build-arg RELAY_VERSION="${relay_ver}" \
+      -f docker/Dockerfile.relay \
+      -t "${RELAY_IMAGE_NAME}:${relay_tag}" \
+      -t "${RELAY_IMAGE_NAME}:${semver_tag}" \
+      -t "${RELAY_IMAGE_NAME}:latest" \
+      .
+  }
+
+  if kind_cluster_exists; then
+    echo "[pipeline:relay-docker] Building local relay image and loading into '${CLUSTER_NAME}'..."
+    _relay_build_local
+    kind load docker-image "${RELAY_IMAGE_NAME}:${relay_tag}" "${RELAY_IMAGE_NAME}:${semver_tag}" "${RELAY_IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
+  fi
+
+  if [[ -n "${DOCKERHUB_USERNAME:-}" ]] && [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
+    echo "[pipeline:relay-docker] Logging in to Docker Hub as ${DOCKERHUB_USER_LOWER}..."
+    echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USER_LOWER}" --password-stdin
+
+    local inspect_out="" builder_args=()
+    [[ -n "${BUILDX_BUILDER:-}" ]] && builder_args=(--builder "${BUILDX_BUILDER}")
+    inspect_out=$(docker buildx inspect "${builder_args[@]}" 2>/dev/null || true)
+    if [[ "${platforms}" == *,* ]] && [[ ! "${inspect_out}" =~ Driver:[[:space:]]*docker-container ]]; then
+      docker buildx use mica-multiarch >/dev/null 2>&1 || \
+        docker buildx create --name mica-multiarch --driver docker-container --use --bootstrap >/dev/null
+      builder_args=()
+      inspect_out=$(docker buildx inspect 2>/dev/null || true)
+    fi
+
+    if [[ "${inspect_out}" =~ Driver:[[:space:]]*docker-container ]]; then
+      echo "[pipeline:relay-docker] Building & pushing multi-arch (${platforms}) ${RELAY_IMAGE_NAME}:{${relay_tag},${semver_tag},latest}..."
+      docker buildx build \
+        "${builder_args[@]}" \
+        --platform "${platforms}" \
+        --build-arg RELAY_VERSION="${relay_ver}" \
+        --push \
+        -f docker/Dockerfile.relay \
+        -t "${RELAY_IMAGE_NAME}:${relay_tag}" \
+        -t "${RELAY_IMAGE_NAME}:${semver_tag}" \
+        -t "${RELAY_IMAGE_NAME}:latest" \
+        .
+      verify_remote_image_manifest "${RELAY_IMAGE_NAME}" "${relay_tag}" "${platforms}"
+    else
+      docker image inspect "${RELAY_IMAGE_NAME}:${relay_tag}" >/dev/null 2>&1 || _relay_build_local
+      docker push "${RELAY_IMAGE_NAME}:${relay_tag}"
+      docker push "${RELAY_IMAGE_NAME}:${semver_tag}"
+      docker push "${RELAY_IMAGE_NAME}:latest"
+      verify_remote_image_manifest "${RELAY_IMAGE_NAME}" "${relay_tag}" "${platforms}"
+    fi
+  else
+    docker image inspect "${RELAY_IMAGE_NAME}:${relay_tag}" >/dev/null 2>&1 || _relay_build_local
+    echo "[pipeline:relay-docker] DOCKERHUB_USERNAME / DOCKERHUB_TOKEN not set; skipped remote push."
+  fi
+}
+
+# Updates ONLY `k8s/relay/` on `origin/${GITOPS_BRANCH}` so ArgoCD reconciles `donegal-mica-relay` without touching ML model overlays.
+run_relay_deploy_gitops() {
+  local relay_ver="${RELAY_VERSION}"
+  local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"
+  local expected_ver="${relay_ver}"
+  if [[ "${relay_tag}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+    expected_ver="${BASH_REMATCH[1]}"
+  fi
+  local platforms="${DOCKER_PLATFORMS:-}"
+  local wt_dir="" root_dir="."
+
+  if [[ -n "${platforms}" ]]; then
+    verify_remote_image_manifest "${RELAY_IMAGE_NAME}" "${relay_tag}" "${platforms}"
+  fi
+
+  if [[ "${COMMIT_AND_PUSH:-true}" == "true" ]] && git fetch origin "${GITOPS_BRANCH}" >/dev/null 2>&1; then
+    wt_dir=$(mktemp -d "${TMPDIR:-/tmp}/mica-relay-gitops-XXXXXX")
+    trap '[[ -n "${wt_dir:-}" ]] && { git worktree remove --force "${wt_dir}" >/dev/null 2>&1 || rm -rf "${wt_dir}"; }; trap - RETURN' RETURN
+    git worktree add --detach "${wt_dir}" FETCH_HEAD >/dev/null 2>&1
+    rm -rf "${wt_dir}/k8s/relay"
+    mkdir -p "${wt_dir}/k8s"
+    cp -R k8s/relay "${wt_dir}/k8s/"
+    root_dir="${wt_dir}"
+  fi
+
+  update_relay_kustomize_fields "${root_dir}/k8s/relay/kustomization.yaml" "${relay_tag}"
+  command -v kubectl >/dev/null 2>&1 && kubectl kustomize "${root_dir}/k8s/relay" >/dev/null
+
+  if [[ -n "${wt_dir}" ]]; then
+    git -C "${wt_dir}" add -A
+    git -C "${wt_dir}" diff --cached --quiet || {
+      git -C "${wt_dir}" \
+        -c user.name="${GIT_AUTHOR_NAME:-github-actions[bot]}" \
+        -c user.email="${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}" \
+        commit -m "chore(gitops): deploy ${RELAY_IMAGE_NAME}:${relay_tag} to ${INFRA_NAMESPACE}" >/dev/null
+      git -C "${wt_dir}" push origin "HEAD:refs/heads/${GITOPS_BRANCH}"
+    }
+  fi
+
+  if is_k8s_cluster_reachable; then
+    kubectl apply -f k8s/argocd-app.yaml >/dev/null 2>&1 || true
+    kubectl annotate application "${ARGOCD_RELAY_APP_NAME}" -n argocd argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
+    kubectl apply -k "${root_dir}/k8s/relay"
+    kubectl rollout status deployment/github-dispatch-relay -n "${INFRA_NAMESPACE}" --timeout=120s
+    kubectl exec -n "${INFRA_NAMESPACE}" deploy/github-dispatch-relay -- \
+      python3 -c 'import json, urllib.request; h=json.loads(urllib.request.urlopen("http://127.0.0.1:9095/health", timeout=3).read()); m=urllib.request.urlopen("http://127.0.0.1:9095/metrics", timeout=3).read().decode(); assert h.get("status")=="ok" and "_github_workflow_status" in m; print("RELAY_LIVE_OK", h)'
+  elif curl -fsS --max-time 2 "http://github-dispatch-relay.${INFRA_NAMESPACE}.svc.cluster.local:9095/health" >/dev/null 2>&1; then
+    echo "[pipeline:relay-gitops] Waiting for ArgoCD to reconcile ${ARGOCD_RELAY_APP_NAME} (target version=${expected_ver})..."
+    python3 - "${INFRA_NAMESPACE}" "${expected_ver}" <<'PY'
+import json, sys, time, urllib.request
+
+ns, expected_ver = sys.argv[1], sys.argv[2]
+base = f"http://github-dispatch-relay.{ns}.svc.cluster.local:9095"
+for _ in range(45):
+    try:
+        health = json.loads(urllib.request.urlopen(f"{base}/health", timeout=3).read())
+        metrics = urllib.request.urlopen(f"{base}/metrics", timeout=3).read().decode()
+        if health.get("status") == "ok" and health.get("version") == expected_ver and "_github_workflow_status" in metrics:
+            print(f"[pipeline:relay-gitops] RELAY_LIVE_OK version={expected_ver}")
+            sys.exit(0)
+    except Exception:
+        pass
+    time.sleep(2)
+print("[pipeline:relay-gitops] ERROR: Timed out waiting for relay rollout in cluster", file=sys.stderr)
+sys.exit(1)
+PY
+  else
+    echo "[pipeline:relay-gitops] Synced k8s/relay (${RELAY_IMAGE_NAME}:${relay_tag}) to '${GITOPS_BRANCH}'."
+  fi
+}
+
 # ==============================================================================
 # 5. CLI Mode Dispatcher
 # ==============================================================================
@@ -441,9 +589,11 @@ case "${ACTION}" in
   validate-testing)   run_validate_testing ;;
   promote-production) run_promote_production ;;
   verify-manifest)    verify_remote_image_manifest "${2:-${IMAGE_NAME}}" "${3:-${IMAGE_TAG}}" "${4:-${DOCKER_PLATFORMS:-}}" ;;
+  relay-build-push)   run_relay_build_push ;;
+  relay-deploy-gitops) run_relay_deploy_gitops ;;
   drift-check)        run_drift_check ;;
   *)
-    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|verify-manifest|drift-check}"
+    echo "Usage: bash scripts/pipeline.sh {ingest-clean|select-runner|train|ensure-artifacts|docker-build-push|deploy-testing|validate-testing|promote-production|verify-manifest|relay-build-push|relay-deploy-gitops|drift-check}"
     exit 1
     ;;
 esac

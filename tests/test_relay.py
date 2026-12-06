@@ -74,8 +74,8 @@ def _dispatch_http(handler_cls: type, method: str, path: str, body: dict | None 
     return status, resp_body
 
 
-def test_relay_is_stdlib_only_and_uses_dedicated_image() -> None:
-    """Ensure `relay.py` uses Python stdlib only and `relay.yaml` embeds no duplicate ConfigMap code."""
+def test_relay_is_stdlib_only_and_uses_isolated_k8s_bundle() -> None:
+    """Ensure `relay.py` uses Python stdlib only and `k8s/relay/` has zero embedded ConfigMap code."""
     relay_src = (REPO_ROOT / "src" / "monitoring" / "relay.py").read_text(encoding="utf-8")
     tree = ast.parse(relay_src)
     mods = {
@@ -86,10 +86,17 @@ def test_relay_is_stdlib_only_and_uses_dedicated_image() -> None:
     non_stdlib = sorted(m for m in mods if m and m not in sys.stdlib_module_names)
     assert non_stdlib == [], f"Unexpected non-stdlib imports in relay.py: {non_stdlib}"
 
-    docs = list(yaml.safe_load_all((REPO_ROOT / "k8s" / "infra" / "relay.yaml").read_text(encoding="utf-8")))
+    docs = list(yaml.safe_load_all((REPO_ROOT / "k8s" / "relay" / "deployment.yaml").read_text(encoding="utf-8")))
     assert [d.get("kind") for d in docs] == ["Deployment", "Service"]
     container = docs[0]["spec"]["template"]["spec"]["containers"][0]
-    assert container["image"] == "donegal-mica-relay:local"
+    assert "donegal-mica-relay" in container["image"]
+
+    kustom = yaml.safe_load((REPO_ROOT / "k8s" / "relay" / "kustomization.yaml").read_text(encoding="utf-8"))
+    assert "deployment.yaml" in kustom["resources"]
+    assert "donegal-mica-relay" in kustom["images"][0]["newName"]
+
+    infra_kustom = yaml.safe_load((REPO_ROOT / "k8s" / "infra" / "kustomization.yaml").read_text(encoding="utf-8"))
+    assert "relay.yaml" not in infra_kustom["resources"]
 
 
 def test_encode_run_state_codes() -> None:
@@ -129,7 +136,7 @@ def test_webhook_dispatch_cooldown_and_metrics(monkeypatch) -> None:
 
     # 1. Health endpoint
     code, body = _dispatch_http(handler_cls, "GET", "/health")
-    assert code == 200 and json.loads(body) == {"status": "ok"}
+    assert code == 200 and json.loads(body) == {"status": "ok", "version": "1.0.0"}
 
     # 2. Non-firing alert is ignored without touching GitHub
     code, body = _dispatch_http(handler_cls, "POST", "/webhook", {"status": "resolved"})
@@ -149,9 +156,55 @@ def test_webhook_dispatch_cooldown_and_metrics(monkeypatch) -> None:
     clock.now -= 25.0  # t=1005.0, inside 10s optimistic WF2 window
     code, body = _dispatch_http(handler_cls, "GET", "/metrics")
     assert code == 200
-    metrics_text = body.decode("utf-8")
-    assert 'mica_retrain_triggers_total{environment="production",mode="grafana_alert_webhook"} 1' in metrics_text
-    assert 'mica_relay_cooldown_active{environment="production"} 1' in metrics_text
-    assert 'mica_github_workflow_status{stage="wf1"} 1' in metrics_text
-    assert 'mica_github_workflow_status{stage="wf2"} 2' in metrics_text
-    assert 'mica_github_workflow_status{stage="wf3"} 3' in metrics_text
+    text = body.decode("utf-8")
+    assert 'mica_retrain_triggers_total{environment="production",mode="grafana_alert_webhook"} 1' in text
+    assert 'mica_relay_cooldown_active{environment="production"} 1' in text
+    assert 'mica_github_workflow_status{stage="wf1"} 1' in text
+    assert 'mica_github_workflow_status{stage="wf2"} 2' in text
+    assert 'mica_github_workflow_status{stage="wf3"} 3' in text
+
+
+def test_reusable_env_parameterization_and_health_version(monkeypatch) -> None:
+    """Verify env vars customize workflow targets, dispatch payload, metric prefix, and /health version."""
+    monkeypatch.setenv("GITHUB_PAT", "test-token")
+    monkeypatch.setenv("GITHUB_REPO", "other-org/other-service")
+    monkeypatch.setenv("GIT_BRANCH", "release")
+    monkeypatch.setenv("RELAY_VERSION", "9.9.9")
+    monkeypatch.setenv("RELAY_DISPATCH_WORKFLOW", "retrain.yml")
+    monkeypatch.setenv("RELAY_DISPATCH_INPUTS", '{"env":"staging"}')
+    monkeypatch.setenv("RELAY_STATUS_WORKFLOWS", '{"build":"ci.yml","retrain":"retrain.yml"}')
+    monkeypatch.setenv("RELAY_METRICS_PREFIX", "custom")
+
+    seen: list[tuple[str, str, bytes | None]] = []
+
+    def fake_urlopen(req: urllib.request.Request, timeout: int = 5) -> _FakeHTTPResponse:
+        seen.append((req.get_method(), req.full_url, req.data))
+        if req.get_method() == "POST":
+            return _FakeHTTPResponse(204, {})
+        return _FakeHTTPResponse(
+            200,
+            {
+                "workflow_runs": [
+                    {"path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success"},
+                    {"path": ".github/workflows/retrain.yml", "status": "completed", "conclusion": "success"},
+                ]
+            },
+        )
+
+    handler_cls = make_handler(RelayService(clock=_FakeClock(500.0), urlopen=fake_urlopen))
+
+    code, body = _dispatch_http(handler_cls, "GET", "/health")
+    assert code == 200 and json.loads(body) == {"status": "ok", "version": "9.9.9"}
+
+    code, body = _dispatch_http(handler_cls, "POST", "/webhook", {"status": "firing"})
+    assert code == 200 and json.loads(body) == {"action": "dispatched"}
+    post = next(item for item in seen if item[0] == "POST")
+    assert "/repos/other-org/other-service/actions/workflows/retrain.yml/dispatches" in post[1]
+    assert json.loads(post[2].decode("utf-8")) == {"ref": "release", "inputs": {"env": "staging"}}
+
+    code, body = _dispatch_http(handler_cls, "GET", "/metrics")
+    text = body.decode("utf-8")
+    assert code == 200
+    assert 'custom_retrain_triggers_total{environment="production",mode="grafana_alert_webhook"} 1' in text
+    assert 'custom_github_workflow_status{stage="build"} 1' in text
+    assert 'custom_github_workflow_status{stage="retrain"} 2' in text

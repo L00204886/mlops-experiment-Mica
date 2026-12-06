@@ -261,31 +261,36 @@ align_mlflow_to_deployed_version() {
     "${py}" src/training/sync_mlflow.py || echo "[kind_cluster:mlflow] Note: MLflow version alignment skipped."
 }
 
-# Builds `docker/Dockerfile.relay` (`donegal-mica-relay:local`) and loads it into KinD nodes.
+# Builds `docker/Dockerfile.relay` (`${RELAY_IMAGE_NAME}:v<RELAY_VERSION>-g<sha7>`) and loads it into KinD nodes.
 build_and_load_relay_image() {
-  echo "[kind_cluster:relay] Building and loading donegal-mica-relay:local..."
-  docker build -f docker/Dockerfile.relay -t donegal-mica-relay:local . >/dev/null
-  kind load docker-image donegal-mica-relay:local --name "${CLUSTER_NAME}" >/dev/null
+  local relay_ver="${RELAY_VERSION}"
+  local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"
+  echo "[kind_cluster:relay] Building and loading ${RELAY_IMAGE_NAME}:${relay_tag}..."
+  docker build --build-arg RELAY_VERSION="${relay_ver}" -f docker/Dockerfile.relay -t "${RELAY_IMAGE_NAME}:${relay_tag}" -t "${RELAY_IMAGE_NAME}:v${relay_ver}" . >/dev/null
+  kind load docker-image "${RELAY_IMAGE_NAME}:${relay_tag}" "${RELAY_IMAGE_NAME}:v${relay_ver}" --name "${CLUSTER_NAME}" >/dev/null
 }
 
-# Rebuilds the relay container image, applies `k8s/infra`, cleans up any legacy ConfigMap, and restarts the relay.
+# Rebuilds the local relay container image, stamps `k8s/relay`, deletes any legacy ConfigMap, and rolls out `github-dispatch-relay`.
 deploy_relay() {
+  local relay_ver="${RELAY_VERSION}"
+  local relay_tag="${RELAY_IMAGE_TAG:-v${relay_ver}-g${SHORT_SHA}}"
   build_and_load_relay_image
   kubectl delete configmap github-dispatch-relay-script -n "${INFRA_NAMESPACE}" --ignore-not-found >/dev/null 2>&1 || true
-  kubectl apply -k k8s/infra
-  kubectl rollout restart deployment/github-dispatch-relay -n "${INFRA_NAMESPACE}" >/dev/null
+  kubectl apply -k k8s/relay
+  kubectl set image deployment/github-dispatch-relay github-dispatch-relay="${RELAY_IMAGE_NAME}:${relay_tag}" -n "${INFRA_NAMESPACE}" >/dev/null
   wait_rollout "${INFRA_NAMESPACE}" "github-dispatch-relay" "120s"
 }
 
 # Boots the Last Known Good Container from `origin/gitops` + Docker Hub via ArgoCD (or builds monotonic `v1.2.<floor+1>` if missing/regressed).
 bootstrap_and_promote() {
-  echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana, Auto-Heal Relay)..."
-  build_and_load_relay_image
+  echo "[kind_cluster] Applying infrastructure (MLflow, Prometheus, Grafana)..."
   kubectl apply -k k8s/infra
   [[ "${INSTALL_RUNNER}" == "true" ]] && register_in_cluster_runner
 
   wait_rollout "${INFRA_NAMESPACE}" "mlflow-tracking" "120s"
-  wait_rollout "${INFRA_NAMESPACE}" "github-dispatch-relay" "120s"
+  if [[ "${INSTALL_ARGOCD}" != "true" ]] || ! git cat-file -e "origin/${GITOPS_BRANCH}:k8s/relay/kustomization.yaml" >/dev/null 2>&1; then
+    deploy_relay
+  fi
   wait_https_health "${MLFLOW_HOST}" "/health"
 
   local last_good_prod last_good_test floor prod_ver=0
@@ -318,6 +323,7 @@ bootstrap_and_promote() {
       kubectl get deployment donegal-mica-api -n "${TESTING_NAMESPACE}" >/dev/null 2>&1 && break
       sleep 2
     done
+    wait_rollout "${INFRA_NAMESPACE}" "github-dispatch-relay" "120s"
     wait_rollout "${TESTING_NAMESPACE}" "donegal-mica-api" "120s"
     wait_rollout "${PRODUCTION_NAMESPACE}" "donegal-mica-api" "120s"
     wait_https_health "${APP_TEST_HOST}"
