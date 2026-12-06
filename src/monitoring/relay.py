@@ -12,8 +12,8 @@ Pipeline Role (runs inside `mlops-infra` as `Deployment/github-dispatch-relay`):
    so Prometheus and Grafana render live `WF1 / WF2 / WF3` pipeline tiles without storing
    GitHub credentials in Grafana or serving pods.
 
-Runtime Constraint: Uses Python standard library modules ONLY so it runs directly inside
-a stock `python:3.11-slim` container mounted via ConfigMap (`k8s/infra/relay.yaml`).
+Runtime Constraint: Uses Python standard library modules ONLY so it packages
+cleanly into `docker/Dockerfile.relay` (`donegal-mica-relay:local` on `python:3.11-slim`).
 """
 
 from __future__ import annotations

@@ -10,8 +10,8 @@
 #   2. Grafana Unified Alerting (`MicaDataDriftAutoHeal`): Evaluates `mica_drift_share`
 #      every 10s (`for: 10s`, `> 0.299`) and POSTs firing alerts to
 #      `http://github-dispatch-relay.mlops-infra.svc.cluster.local:9095/webhook`.
-#   3. Standalone Relay (`k8s/infra/relay.yaml` <- `src/monitoring/relay.py`): Keeps
-#      `GITHUB_PAT` isolated in `mlops-infra` with its own Pod lifecycle.
+#   3. Standalone Relay (`k8s/infra/relay.yaml` + `docker/Dockerfile.relay`): Keeps
+#      `GITHUB_PAT` isolated in `mlops-infra` with its own Pod and image lifecycle.
 # ==============================================================================
 # 1. Prometheus Read-Only Pod Discovery RBAC & ConfigMap
 apiVersion: v1

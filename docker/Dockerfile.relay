@@ -1,0 +1,21 @@
+# Module:      DATA_IT901 - Big Data Architecture (2026/27)
+# Assessment:  Final MLOps Pipeline
+# Author:      Eamon Foy (L00204886)
+# ==============================================================================
+# Standalone Grafana Webhook Relay Container (`docker/Dockerfile.relay`)
+# ==============================================================================
+# Packages `src/monitoring/relay.py` directly so `k8s/infra/relay.yaml` needs
+# zero embedded Python ConfigMaps or `make configure` code synchronization.
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+COPY src/monitoring/relay.py ./relay.py
+
+EXPOSE 9095
+
+CMD ["python3", "-u", "/app/relay.py"]
