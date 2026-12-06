@@ -14,7 +14,7 @@ labels:
     includeTemplates: true
     pairs:
       app.kubernetes.io/component: auto-heal-relay
-      app.kubernetes.io/version: "v1.0.0-g5594053"
+      app.kubernetes.io/version: "v1.0.0-g9f5e631"
 
 resources:
   - deployment.yaml
@@ -22,4 +22,4 @@ resources:
 images:
   - name: l00204886/donegal-mica-relay
     newName: l00204886/donegal-mica-relay
-    newTag: "v1.0.0-g5594053"
+    newTag: "v1.0.0-g9f5e631"
