@@ -304,17 +304,20 @@ run_docker_build_push() {
   local semver_tag="v${SEMVER}"
   local platforms="${DOCKER_PLATFORMS:-linux/amd64,linux/arm64}"
 
-  # Build native-arch image and pre-load KinD when running locally so pods start immediately.
-  local kind_clusters=""
-  command -v kind >/dev/null 2>&1 && kind_clusters=$(kind get clusters 2>/dev/null || true)
-  if [[ $'\n'"${kind_clusters}"$'\n' == *$'\n'"${CLUSTER_NAME}"$'\n'* ]]; then
-    echo "[pipeline:docker] Building local image and loading into KinD cluster '${CLUSTER_NAME}'..."
+  # Native-arch local build tagged `IMAGE_TAG`, `vX.Y.N`, and `latest` (reused by all non-buildx paths).
+  _docker_build_local() {
     docker build \
       -f docker/Dockerfile \
       -t "${IMAGE_NAME}:${IMAGE_TAG}" \
       -t "${IMAGE_NAME}:${semver_tag}" \
       -t "${IMAGE_NAME}:latest" \
       .
+  }
+
+  # Build native-arch image and pre-load KinD when running locally so pods start immediately.
+  if kind_cluster_exists; then
+    echo "[pipeline:docker] Building local image and loading into KinD cluster '${CLUSTER_NAME}'..."
+    _docker_build_local
     kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:${semver_tag}" "${IMAGE_NAME}:latest" --name "${CLUSTER_NAME}"
   fi
 
@@ -354,28 +357,14 @@ run_docker_build_push() {
       echo "${inspect_out}" >&2
       exit 1
     else
-      if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
-        docker build \
-          -f docker/Dockerfile \
-          -t "${IMAGE_NAME}:${IMAGE_TAG}" \
-          -t "${IMAGE_NAME}:${semver_tag}" \
-          -t "${IMAGE_NAME}:latest" \
-          .
-      fi
+      docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1 || _docker_build_local
       docker push "${IMAGE_NAME}:${IMAGE_TAG}"
       docker push "${IMAGE_NAME}:${semver_tag}"
       docker push "${IMAGE_NAME}:latest"
       verify_remote_image_manifest "${IMAGE_NAME}" "${IMAGE_TAG}" "${platforms}"
     fi
   else
-    if ! docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
-      docker build \
-        -f docker/Dockerfile \
-        -t "${IMAGE_NAME}:${IMAGE_TAG}" \
-        -t "${IMAGE_NAME}:${semver_tag}" \
-        -t "${IMAGE_NAME}:latest" \
-        .
-    fi
+    docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1 || _docker_build_local
     echo "[pipeline:docker] DOCKERHUB_USERNAME / DOCKERHUB_TOKEN not set; skipping remote Docker Hub push."
   fi
 }

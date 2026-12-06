@@ -182,7 +182,7 @@ register_in_cluster_runner() {
 # Creates (or upgrades) the 3-node KinD cluster with host ports 80/443 mapped to `control-plane`.
 ensure_cluster_topology() {
   # Recreate an older cluster if it lacks 3 nodes or host port 443 mapping.
-  if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  if kind_cluster_exists; then
     local node_count has_443
     node_count=$(get_cluster_nodes | wc -l | tr -d ' ')
     has_443=$(docker port "${CLUSTER_NAME}-control-plane" 2>/dev/null | grep -c ":443$" || true)
@@ -192,7 +192,7 @@ ensure_cluster_topology() {
     fi
   fi
 
-  if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  if ! kind_cluster_exists; then
     mkdir -p .mlflow-data
     echo "[kind_cluster] Creating 3-node KinD cluster '${CLUSTER_NAME}' (persisting MLflow in ./.mlflow-data)..."
     kind create cluster --config kind-config.yaml
@@ -368,7 +368,7 @@ start_cluster() {
 
 # Deletes the KinD cluster if it currently exists (preserving `.mlflow-data` on host).
 delete_cluster() {
-  if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+  if kind_cluster_exists; then
     # Snapshot in-pod `/mlflow` once if upgrading from an older pre-mount cluster without `.mlflow-data/mlflow.db`.
     if [[ ! -f ".mlflow-data/mlflow.db" ]] && is_k8s_cluster_reachable; then
       local mpod

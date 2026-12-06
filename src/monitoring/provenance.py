@@ -14,7 +14,6 @@ import json
 import os
 from pathlib import Path
 import re
-import ssl
 import time
 from typing import Any
 import urllib.parse as urlparse
@@ -22,10 +21,14 @@ import urllib.request
 
 from flask import Flask
 
-from src.common.domain import REGISTERED_MODEL_NAME, detect_major_minor
+from src.common.domain import (
+    REGISTERED_MODEL_NAME,
+    build_local_ssl_context,
+    compute_file_sha256,
+    detect_major_minor,
+)
 from src.monitoring.metrics import (
     MODEL_ALIGNMENT_GAUGE,
-    compute_onnx_sha256,
     set_build_info_gauge,
 )
 
@@ -39,16 +42,7 @@ DEFAULT_CLUSTER_MLFLOW_URI = "http://mlflow-tracking.mlops-infra.svc.cluster.loc
 def _http_get_json(url: str, timeout: float = 1.5) -> tuple[int, dict[str, Any]]:
     """Fetch JSON over HTTP/HTTPS using stdlib `urllib`."""
     req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
-    ctx: ssl.SSLContext | None = None
-    if url.startswith("https://"):
-        ca_file = os.environ.get("SSL_CERT_FILE") or (
-            str(Path("certs/rootCA.pem")) if Path("certs/rootCA.pem").exists() else None
-        )
-        ctx = (
-            ssl.create_default_context(cafile=ca_file)
-            if (ca_file and Path(ca_file).exists())
-            else ssl._create_unverified_context()
-        )
+    ctx = build_local_ssl_context() if url.startswith("https://") else None
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             raw = resp.read().decode("utf-8")
@@ -149,7 +143,7 @@ class MLflowProvenanceTracker:
         """Compute live ONNX SHA-256 and update Prometheus alignment + build_info gauges."""
         onnx_file: Path = self.app.config["MODEL_ONNX_PATH"]
         meta_file: Path = onnx_file.parent / "model_metadata.json"
-        live_sha = compute_onnx_sha256(onnx_file)
+        live_sha = compute_file_sha256(onnx_file)
 
         baked_meta: dict[str, Any] = {}
         if meta_file.exists():

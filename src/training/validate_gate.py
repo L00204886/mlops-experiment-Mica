@@ -31,8 +31,6 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
-import ssl
 import sys
 import time
 
@@ -51,6 +49,8 @@ from src.common.domain import (
     EXPERIMENT_NAME,
     REGISTERED_MODEL_NAME,
     VALIDATION_SCENARIOS as GOLDEN_SCENARIOS,
+    build_local_ssl_context,
+    resolve_headless_pod_ips,
 )
 from src.training.reporting import configure_mlflow_tls
 
@@ -88,15 +88,7 @@ def _make_http_requester(
             headers["Content-Type"] = "application/json"
 
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
-        ssl_ctx: ssl.SSLContext | None = None
-        if url.startswith("https://"):
-            ca_file = os.environ.get("SSL_CERT_FILE") or (
-                str(Path("certs/rootCA.pem")) if Path("certs/rootCA.pem").exists() else None
-            )
-            if ca_file and Path(ca_file).exists():
-                ssl_ctx = ssl.create_default_context(cafile=ca_file)
-            else:
-                ssl_ctx = ssl._create_unverified_context()
+        ssl_ctx = build_local_ssl_context() if url.startswith("https://") else None
         try:
             with urllib.request.urlopen(req, timeout=8, context=ssl_ctx) as resp:
                 raw = resp.read().decode("utf-8")
@@ -367,7 +359,6 @@ def finalize_production_rollout(
     app_host = os.environ.get("APP_HOST", "mica-prod.localtest.me")
     ingress_https_port = os.environ.get("INGRESS_HTTPS_PORT", "443")
     https_suffix = "" if ingress_https_port == "443" else f":{ingress_https_port}"
-    headless_host = f"{app_name}-headless.{prod_ns}.svc.cluster.local"
 
     req_fn: Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any] | str]] | None = None
     for base_url, hdr in (
@@ -392,11 +383,7 @@ def finalize_production_rollout(
             live_versions = []
             # Query the headless service A-records so we verify EVERY anti-affinity replica IP
             # in `production` (not just whichever single pod ClusterIP round-robin hits first).
-            try:
-                infos = socket.getaddrinfo(headless_host, 5000, socket.AF_INET, socket.SOCK_STREAM)
-                pod_ips = sorted({item[4][0] for item in infos if item[4][0] != "127.0.0.1"})
-            except Exception:
-                pod_ips = []
+            pod_ips = resolve_headless_pod_ips(app_name, prod_ns)
 
             if pod_ips:
                 all_matched = True

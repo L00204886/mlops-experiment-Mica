@@ -19,13 +19,11 @@ hollow `bootstrap-sync-v*` dummy runs:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -43,6 +41,8 @@ from src.common.domain import (
     FEATURE_COLUMNS,
     REGISTERED_MODEL_NAME,
     TARGET_COLUMN,
+    build_local_ssl_context,
+    compute_file_sha256,
     detect_major_minor,
 )
 from src.training.reporting import (
@@ -73,18 +73,9 @@ import pandas as pd
 # ==============================================================================
 # 1. Live Container Provenance Probe & Baked Artifact Extraction
 # ==============================================================================
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _fetch_deployed_provenance(app_host: str) -> dict[str, Any]:
     """Query `https://<app_host>/health/deep` for the live production container's provenance."""
-    ca = Path("certs/rootCA.pem")
-    ctx = ssl.create_default_context(cafile=str(ca)) if ca.exists() else ssl._create_unverified_context()
+    ctx = build_local_ssl_context()
     with urlrequest.urlopen(f"https://{app_host}/health/deep", timeout=5, context=ctx) as resp:
         deep = json.loads(resp.read().decode("utf-8"))
     prov = deep.get("model_provenance", {})
@@ -255,7 +246,7 @@ def sync_deployed_model_to_mlflow(
         ref_df = pd.read_csv(ref_path) if ref_path.exists() else eval_df[FEATURE_COLUMNS].copy()
 
         X_eval = ref_df[FEATURE_COLUMNS].astype(np.float32) if len(ref_df) > 0 else pd.DataFrame(columns=FEATURE_COLUMNS)
-        onnx_sha = _sha256(onnx_path) if onnx_path.exists() else str(meta.get("onnx_sha256", ""))
+        onnx_sha = compute_file_sha256(onnx_path) or str(meta.get("onnx_sha256", ""))
         onnx_kb = round(onnx_path.stat().st_size / 1024.0, 2) if onnx_path.exists() else 450.0
 
         t0 = time.perf_counter()
@@ -310,7 +301,7 @@ def sync_deployed_model_to_mlflow(
         }
 
         git_sha = str(meta.get("git_sha") or (release_tag.split("-g")[-1] if "-g" in release_tag else "gitops"))
-        dataset_sha = str(meta.get("dataset_sha256") or (_sha256(ref_path) if ref_path.exists() else "baked-reference"))
+        dataset_sha = str(meta.get("dataset_sha256") or (compute_file_sha256(ref_path) or "baked-reference"))
         dataset_rows = int(meta.get("dataset_rows") or (len(eval_df) if len(eval_df) > 0 else len(ref_df)))
         trigger_src = str(meta.get("trigger_reason", "gitops_container_hydration"))
 

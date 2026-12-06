@@ -104,10 +104,6 @@ def build_model_version_description(
     return f"{release_tag} — Holdout R²={r2:.4f}, RMSE={rmse:.4f} (ONNX SHA-256: {onnx_sha[:12]})"
 
 
-EXPERIMENT_DESCRIPTION_MD = build_experiment_description()
-REGISTERED_MODEL_DESCRIPTION_MD = build_registered_model_description()
-
-
 # ==============================================================================
 # 3. Diagnostic Matplotlib Figures & Run Overview Markdown Card
 # ==============================================================================
