@@ -77,9 +77,6 @@ flowchart LR
 ├── RELAY_VERSION                # Semantic version source (`X.Y.Z`) for `donegal-mica-relay`
 ├── VERSION                      # Fallback `Major.Minor` seed (auto-detected via Git tags/overlays)
 ├── kind-config.yaml             # 3-node KinD topology mapping ports 80 & 443 + `.mlflow-data` hostPath
-├── artifacts/
-│   ├── model.onnx               # Exported RandomForest ONNX graph (`opset=15`, parity `< 1e-4`)
-│   └── reference_data.csv       # Baseline training feature distribution baked for KS & Evidently drift checks
 ├── data/
 │   ├── raw/mica_houses.csv      # Raw Donegal dwelling dataset (505 rows with seeded quality defects)
 │   └── processed/clean_mica.csv # Deduplicated, imputed, leakage-free 500-row Pandera-validated dataset
